@@ -1,0 +1,17 @@
+{
+    "name": "TikTokBattleChaos.Application",
+    "rootNamespace": "TikTokBattleChaos.Application",
+    "references": [
+        "TikTokBattleChaos.Core",
+        "TikTokBattleChaos.Integration"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

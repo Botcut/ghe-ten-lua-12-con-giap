@@ -1,0 +1,23 @@
+{
+    "name": "TikTokBattleChaos.Tests.EditMode",
+    "rootNamespace": "TikTokBattleChaos.Tests.EditMode",
+    "references": [
+        "TikTokBattleChaos.Core",
+        "TikTokBattleChaos.Integration",
+        "TikTokBattleChaos.Application"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false,
+    "optionalUnityReferences": [
+        "TestAssemblies"
+    ]
+}

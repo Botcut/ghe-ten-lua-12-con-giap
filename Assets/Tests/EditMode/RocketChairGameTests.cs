@@ -1,0 +1,384 @@
+using System.Linq;
+using NUnit.Framework;
+using TikTokBattleChaos.Core;
+
+namespace TikTokBattleChaos.Tests.EditMode
+{
+    [TestFixture]
+    public class RocketChairGameTests
+    {
+        [Test]
+        public void StartMatch_CreatesLargeBalanced96CardDeck_AndCsprngVaries()
+        {
+            var e1 = new RocketChairGameEngine();
+            e1.StartNewOfflineMatch("Minh", 3, botCount: 3, deterministicSeed: 101);
+
+            Assert.AreEqual(4, e1.Players.Count);
+            foreach (var p in e1.Players)
+            {
+                Assert.AreEqual(6, p.Hand.Count, "Every player starts with 1 DapLua + 5 action cards.");
+                Assert.GreaterOrEqual(p.CountCards(RocketCardType.DapLua), 1);
+                Assert.AreEqual(0, p.FuseTurns);
+                Assert.AreEqual(2, p.MaxFuseMemory);
+                Assert.IsFalse(p.IsOiled);
+            }
+
+            int total = e1.DrawPile.Count + e1.Players.Sum(p => p.Hand.Count);
+            Assert.AreEqual(96, total, "4-player v2.0 balanced deck must total 96 cards.");
+            Assert.AreEqual(6, e1.DrawPile.Count(c => c.Type == RocketCardType.DotLua));
+            Assert.AreEqual(6, e1.DrawPile.Count(c => c.Type == RocketCardType.DoDau));
+
+            // Verify 100% unbiased CSPRNG produces distinct shuffles across unseeded matches
+            var a = new RocketChairGameEngine();
+            a.StartNewOfflineMatch("A", 0, botCount: 3, deterministicSeed: null);
+            var b = new RocketChairGameEngine();
+            b.StartNewOfflineMatch("B", 0, botCount: 3, deterministicSeed: null);
+            bool different = !a.DrawPile.Select(c => c.Type).SequenceEqual(b.DrawPile.Select(c => c.Type));
+            Assert.IsTrue(different, "Unseeded CSPRNG shuffles must produce distinct card orders.");
+        }
+
+        [Test]
+        public void FuseCountdown_TicksAtTurnStart_AndDapLuaDoesNotResetShortenedFuse()
+        {
+            var engine = new RocketChairGameEngine();
+            engine.StartNewOfflineMatch("Minh", 3, botCount: 2, deterministicSeed: 88);
+            var p0 = engine.Players[0];
+            var p1 = engine.Players[1];
+            p0.Hand.Clear();
+            p0.Hand.Add(new RocketCard(800, RocketCardType.DapLua));
+            p1.Hand.Clear();
+            p1.FuseTurns = 2;
+
+            // Turn moves from p0 -> p1: p1's fuse ticks 2 -> 1 (MaxFuseMemory permanently drops to 1!)
+            engine.DrawPile.Insert(0, new RocketCard(901, RocketCardType.XaoTronTuongLai));
+            Assert.IsTrue(engine.DrawCard(0, out _));
+            Assert.AreEqual(1, engine.CurrentPlayerId);
+            Assert.AreEqual(1, p1.FuseTurns);
+            Assert.AreEqual(1, p1.MaxFuseMemory, "Burning down to 1 round must shorten MaxFuseMemory to 1.");
+
+            // p1 uses DapLua to extinguish safely -> fire out, BUT MaxFuseMemory MUST STAY 1!
+            var dap = new RocketCard(902, RocketCardType.DapLua);
+            p1.Hand.Add(dap);
+            Assert.IsTrue(engine.PlayCard(1, dap.Id, -1, out _));
+            Assert.AreEqual(0, p1.FuseTurns);
+            Assert.AreEqual(1, p1.MaxFuseMemory, "DapLua must NOT reset shortened fuse memory!");
+
+            // p1 draws DotLua again without DapLua -> fuse must resume at 1 (not 2!)
+            engine.DrawPile.Insert(0, new RocketCard(903, RocketCardType.DotLua));
+            Assert.IsTrue(engine.DrawCard(1, out _));
+            Assert.AreEqual(1, p1.FuseTurns, "Re-ignited chair with shortened fuse must start at 1 round.");
+        }
+
+        [Test]
+        public void FireOilCombo_Case1_BurningThenDoDau_LaunchesImmediately_BlocksParachute()
+        {
+            var engine = new RocketChairGameEngine();
+            engine.StartNewOfflineMatch("Minh", 3, botCount: 1, deterministicSeed: 12);
+            var p0 = engine.Players[0];
+            p0.Hand.Clear();
+            p0.Hand.Add(new RocketCard(801, RocketCardType.DapLua));
+            p0.Hand.Add(new RocketCard(802, RocketCardType.DuCuuSinh));
+            p0.FuseTurns = 2;
+
+            engine.DrawPile.Insert(0, new RocketCard(910, RocketCardType.DoDau));
+            Assert.IsTrue(engine.DrawCard(0, out _));
+
+            Assert.IsTrue(p0.IsEliminated, "Burning + DoDau must launch immediately without DapLua or Parachute!");
+            Assert.IsTrue(engine.EventLog.Any(e => (RocketAnimEventKind)e.Kind == RocketAnimEventKind.OilFireLaunch));
+        }
+
+        [Test]
+        public void FireOilCombo_Case2_DoDauOnlyOils_TamXaPhongCleans_OiledThenDotLuaBurnsBoth()
+        {
+            var engine = new RocketChairGameEngine();
+            engine.StartNewOfflineMatch("Minh", 3, botCount: 1, deterministicSeed: 15);
+            var p0 = engine.Players[0];
+            var p1 = engine.Players[1];
+            p0.Hand.Clear();
+            p1.Hand.Clear();
+
+            // Drawing DoDau on clean chair ONLY pours oil (never ignites!)
+            engine.DrawPile.Insert(0, new RocketCard(920, RocketCardType.DoDau));
+            Assert.IsTrue(engine.DrawCard(0, out _));
+            Assert.IsTrue(p0.IsOiled);
+            Assert.AreEqual(0, p0.FuseTurns, "DoDau alone must NOT ignite fire.");
+            Assert.IsFalse(p0.IsEliminated);
+
+            // p1 draws safe so turn returns to p0
+            engine.DrawPile.Insert(0, new RocketCard(921, RocketCardType.XaoTronTuongLai));
+            Assert.IsTrue(engine.DrawCard(1, out _));
+
+            // TamXaPhong removes oil completely!
+            var soap = new RocketCard(922, RocketCardType.TamXaPhong);
+            p0.Hand.Add(soap);
+            Assert.IsTrue(engine.PlayCard(0, soap.Id, -1, out _));
+            Assert.IsFalse(p0.IsOiled, "TamXaPhong must wash off oil.");
+
+            // Re-oil p0, give Parachute + DapLua, then draw DotLua -> BOTH rocket & person burn -> instant launch!
+            p0.IsOiled = true;
+            p0.Hand.Add(new RocketCard(923, RocketCardType.DapLua));
+            p0.Hand.Add(new RocketCard(924, RocketCardType.DuCuuSinh));
+            engine.DrawPile.Insert(0, new RocketCard(925, RocketCardType.DotLua));
+            Assert.IsTrue(engine.DrawCard(0, out _));
+
+            Assert.IsTrue(p0.IsEliminated, "Oiled + DotLua must launch immediately with NO defuse and NO parachute!");
+            Assert.IsTrue(engine.EventLog.Any(e =>
+                (RocketAnimEventKind)e.Kind == RocketAnimEventKind.OilFireLaunch && e.IsOilAndPersonFire));
+        }
+
+        [Test]
+        public void DuCuuSinh_AutoRescuesPureDotLuaLaunch_AndResetsChairTo2()
+        {
+            var engine = new RocketChairGameEngine();
+            engine.StartNewOfflineMatch("Minh", 3, botCount: 1, deterministicSeed: 20);
+            var p0 = engine.Players[0];
+            var p1 = engine.Players[1];
+            p1.Hand.Clear();
+            p1.Hand.Add(new RocketCard(930, RocketCardType.DuCuuSinh));
+            p1.FuseTurns = 1;
+            p1.MaxFuseMemory = 1;
+
+            // p0 ends turn -> p1's turn starts -> fuse ticks 1 -> 0 -> Parachute auto-triggers!
+            engine.DrawPile.Insert(0, new RocketCard(931, RocketCardType.XaoTronTuongLai));
+            Assert.IsTrue(engine.DrawCard(0, out _));
+
+            Assert.IsFalse(p1.IsEliminated, "DuCuuSinh must rescue pure DotLua launch!");
+            Assert.AreEqual(0, p1.FuseTurns);
+            Assert.AreEqual(2, p1.MaxFuseMemory, "New chair from Parachute must reset MaxFuseMemory to 2!");
+            Assert.AreEqual(0, p1.CountCards(RocketCardType.DuCuuSinh), "Parachute card is consumed.");
+            Assert.IsTrue(engine.EventLog.Any(e => (RocketAnimEventKind)e.Kind == RocketAnimEventKind.ParachuteRescue));
+        }
+
+        [Test]
+        public void QuatGio_LowersAllBurningFusesWithoutReversing_AndDaoChieuReversesOnly()
+        {
+            var engine = new RocketChairGameEngine();
+            engine.StartNewOfflineMatch("Minh", 3, botCount: 3, deterministicSeed: 22);
+            engine.Players[1].Hand.Clear();
+            engine.Players[1].FuseTurns = 2;
+            engine.Players[2].Hand.Clear();
+            engine.Players[2].FuseTurns = 1;
+            var fan = new RocketCard(940, RocketCardType.QuatGio);
+            var rev = new RocketCard(941, RocketCardType.DaoChieu);
+            engine.Players[0].Hand.Add(fan);
+            engine.Players[0].Hand.Add(rev);
+
+            Assert.IsTrue(engine.PlayCard(0, fan.Id, -1, out _, skipReactionWindow: true));
+            Assert.AreEqual(1, engine.PlayDirection, "QuatGio must NOT reverse play direction anymore.");
+            Assert.AreEqual(1, engine.Players[1].FuseTurns);
+            Assert.IsTrue(engine.Players[2].IsEliminated, "Burning fuse 1 fanned by QuatGio must launch!");
+
+            Assert.IsTrue(engine.PlayCard(0, rev.Id, -1, out _, skipReactionWindow: true));
+            Assert.AreEqual(-1, engine.PlayDirection, "DaoChieu must reverse play direction.");
+        }
+
+        [Test]
+        public void PriorityReactionWindow_CancelMeme_AndCounterSwap_WorkBeforeAttackResolves()
+        {
+            var engine = new RocketChairGameEngine();
+            engine.StartNewOfflineMatch("P0", 0, botCount: 1, deterministicSeed: 31);
+            var p0 = engine.Players[0];
+            var p1 = engine.Players[1];
+            p1.IsBot = false; // Human rival so ReactionWindow stays open for explicit control!
+            p0.Hand.Clear();
+            p1.Hand.Clear();
+
+            // 1. Test Cancel ("STOP") cancelling DaoChieu
+            var rev = new RocketCard(950, RocketCardType.DaoChieu);
+            var stop = new RocketCard(951, RocketCardType.ChanDon, 3); // STOP!
+            p0.Hand.Add(rev);
+            p1.Hand.Add(stop);
+
+            Assert.IsTrue(engine.PlayCard(0, rev.Id, -1, out _));
+            Assert.AreEqual(RocketInteractionKind.ReactionWindow, engine.ActiveInteraction);
+            Assert.AreEqual(1, engine.PlayDirection, "Card must NOT resolve before ReactionWindow closes!");
+            Assert.IsTrue(engine.CanPlayerReactCancel(1));
+
+            Assert.IsTrue(engine.PlayCard(1, stop.Id, -1, out _));
+            Assert.AreEqual(RocketInteractionKind.None, engine.ActiveInteraction);
+            Assert.AreEqual(1, engine.PlayDirection, "Cancelled DaoChieu must not reverse direction.");
+
+            // 2. Test Counter ("Hoán đổi thân phận") reversing NiemVuiNhanDoi back onto p0!
+            var gift = new RocketCard(952, RocketCardType.NiemVuiNhanDoi);
+            var counter = new RocketCard(953, RocketCardType.PhanDon, 0);
+            p0.Hand.Add(gift);
+            p1.Hand.Add(counter);
+
+            Assert.IsTrue(engine.PlayCard(0, gift.Id, -1, out _));
+            Assert.AreEqual(RocketInteractionKind.ReactionWindow, engine.ActiveInteraction);
+            Assert.IsTrue(engine.CanPlayerReactCounter(1));
+
+            Assert.IsTrue(engine.PlayCard(1, counter.Id, -1, out _));
+            Assert.AreEqual(0, engine.CurrentPlayerId, "Countered NiemVuiNhanDoi must force attacker p0 to take 2 turns!");
+            Assert.AreEqual(2, p0.TurnsRemaining);
+            Assert.IsTrue(engine.EventLog.Any(e => (RocketAnimEventKind)e.Kind == RocketAnimEventKind.CounterSwapAttack));
+        }
+
+        [Test]
+        public void AttackStacking_NiemVuiStacks_AndPhatSungStacksOnlyUnderNiemVui()
+        {
+            var engine = new RocketChairGameEngine();
+            engine.StartNewOfflineMatch("P0", 0, botCount: 2, deterministicSeed: 40);
+            var p0 = engine.Players[0];
+            var p1 = engine.Players[1];
+            var p2 = engine.Players[2];
+            p0.Hand.Clear(); p1.Hand.Clear(); p2.Hand.Clear();
+
+            // Put safe cards on top of draw pile
+            for (int i = 0; i < 8; i++) engine.DrawPile.Insert(0, new RocketCard(960 + i, RocketCardType.XaoTronTuongLai));
+
+            // p0 attacks p1 with NiemVuiNhanDoi -> p1 has 2 turns & InNormalAttackChain=true
+            var a1 = new RocketCard(970, RocketCardType.NiemVuiNhanDoi);
+            p0.Hand.Add(a1);
+            Assert.IsTrue(engine.PlayCard(0, a1.Id, -1, out _, skipReactionWindow: true));
+            Assert.AreEqual(1, engine.CurrentPlayerId);
+            Assert.AreEqual(2, p1.TurnsRemaining);
+            Assert.IsTrue(p1.InNormalAttackChain);
+
+            // p1 chains PhatSungBatNgo onto p2 -> stacks 2+2 = 4 cards directly into p2's hand!
+            var sniper = new RocketCard(971, RocketCardType.PhatSungBatNgo);
+            p1.Hand.Add(sniper);
+            int p2Before = p2.Hand.Count;
+            Assert.IsTrue(engine.PlayCard(1, sniper.Id, p2.Id, out _, skipReactionWindow: true));
+            Assert.AreEqual(p2Before + 4, p2.Hand.Count, "PhatSungBatNgo played while under NiemVuiNhanDoi must stack (2+2=4 cards)!");
+            Assert.IsFalse(p2.InNormalAttackChain, "Targeted sniper does not create a normal attack chain.");
+        }
+
+        [Test]
+        public void ChichDien_CanBeEscapedOrReflectedDuringShock()
+        {
+            var engine = new RocketChairGameEngine();
+            engine.StartNewOfflineMatch("P0", 0, botCount: 1, deterministicSeed: 55);
+            var p0 = engine.Players[0];
+            var p1 = engine.Players[1];
+            p1.IsBot = false;
+            p0.Hand.Clear(); p1.Hand.Clear();
+
+            var zap = new RocketCard(980, RocketCardType.ChichDien);
+            p0.Hand.Add(zap);
+            Assert.IsTrue(engine.PlayCard(0, zap.Id, -1, out _, skipReactionWindow: true));
+            Assert.AreEqual(1, engine.ShockTargetId);
+            Assert.AreEqual(1, engine.CurrentPlayerId);
+
+            // p1 receives a PhanDon mid-shock and plays it -> reflects shock straight onto p0!
+            var reflect = new RocketCard(981, RocketCardType.PhanDon, 1);
+            p1.Hand.Add(reflect);
+            Assert.IsTrue(engine.PlayCard(1, reflect.Id, -1, out _));
+            Assert.AreEqual(0, engine.ShockTargetId, "PhanDon during shock must reflect shock onto original attacker!");
+            Assert.AreEqual(0, engine.CurrentPlayerId);
+
+            // p0 escapes with ChanDon!
+            var cancel = new RocketCard(982, RocketCardType.ChanDon, 0);
+            p0.Hand.Add(cancel);
+            Assert.IsTrue(engine.PlayCard(0, cancel.Id, -1, out _));
+            Assert.AreEqual(-1, engine.ShockTargetId, "ChanDon during shock must cancel shock cleanly!");
+        }
+
+        [Test]
+        public void HoiChieuTroiMua_Unblockable_Forces5DrawsOnRandomAlivePlayer()
+        {
+            var engine = new RocketChairGameEngine();
+            engine.StartNewOfflineMatch("P0", 0, botCount: 2, deterministicSeed: 60);
+            foreach (var p in engine.Players)
+            {
+                p.IsBot = false;
+                p.Hand.Clear();
+                p.Hand.Add(new RocketCard(990 + p.Id, RocketCardType.ChanDon, 0));
+                p.Hand.Add(new RocketCard(995 + p.Id, RocketCardType.PhanDon, 0));
+            }
+            for (int i = 0; i < 6; i++) engine.DrawPile.Insert(0, new RocketCard(1000 + i, RocketCardType.XaoTronTuongLai));
+
+            var rain = new RocketCard(1010, RocketCardType.HoiChieuTroiMua);
+            engine.Players[0].Hand.Add(rain);
+            int beforeTotal = engine.Players.Sum(p => p.Hand.Count) - 1; // excluding played rain card
+
+            Assert.IsTrue(engine.PlayCard(0, rain.Id, -1, out _));
+            Assert.AreEqual(RocketInteractionKind.None, engine.ActiveInteraction, "HoiChieuTroiMua must bypass ReactionWindow (unblockable)!");
+            Assert.AreEqual(beforeTotal + 5, engine.Players.Sum(p => p.Hand.Count), "Exactly 5 cards must be forced onto the struck player.");
+        }
+
+        [Test]
+        public void ThreePeekTiers_AndThreeStealTiers_PreserveStrictPrivacy()
+        {
+            var engine = new RocketChairGameEngine();
+            engine.StartNewOfflineMatch("P0", 0, botCount: 1, deterministicSeed: 70);
+            var p0 = engine.Players[0];
+            var p1 = engine.Players[1];
+            p1.IsBot = false;
+            p0.Hand.Clear(); p1.Hand.Clear();
+
+            var cTop1 = new RocketCard(1101, RocketCardType.DapLua);
+            var cTop2 = new RocketCard(1102, RocketCardType.QuatGio);
+            var cTop3 = new RocketCard(1103, RocketCardType.TamXaPhong);
+            engine.DrawPile.Insert(0, cTop3);
+            engine.DrawPile.Insert(0, cTop2);
+            engine.DrawPile.Insert(0, cTop1);
+
+            // 1. ThienNhan (5 steps) + Privacy check
+            var eye = new RocketCard(1110, RocketCardType.ThienNhan);
+            p0.Hand.Add(eye);
+            Assert.IsTrue(engine.PlayCard(0, eye.Id, -1, out _, skipReactionWindow: true));
+            Assert.AreEqual(RocketInteractionKind.HeavenEyeStep, engine.ActiveInteraction);
+            Assert.AreEqual(1, engine.CreatePrivateSnapshot(0).PrivateRevealCards.Length);
+            Assert.AreEqual(0, engine.CreatePrivateSnapshot(1).PrivateRevealCards.Length, "Opponent must NEVER receive owner's peek cards!");
+            for (int step = 0; step < 5; step++) Assert.IsTrue(engine.AdvanceHeavenEye(0));
+            Assert.AreEqual(RocketInteractionKind.None, engine.ActiveInteraction);
+
+            // 2. TietLoCoDuyen (Reorder top 3)
+            var but = new RocketCard(1111, RocketCardType.TietLoCoDuyen);
+            p0.Hand.Add(but);
+            Assert.IsTrue(engine.PlayCard(0, but.Id, -1, out _, skipReactionWindow: true));
+            Assert.IsTrue(engine.ResolveButReorder(0, new[] { cTop3.Id, cTop1.Id, cTop2.Id }));
+            Assert.AreEqual(cTop3.Id, engine.DrawPile[0].Id);
+            Assert.AreEqual(cTop1.Id, engine.DrawPile[1].Id);
+
+            // 3. ChonVuiKhoBau (Bury index 0 to very bottom!)
+            var chest = new RocketCard(1112, RocketCardType.ChonVuiKhoBau);
+            p0.Hand.Add(chest);
+            Assert.IsTrue(engine.PlayCard(0, chest.Id, -1, out _, skipReactionWindow: true));
+            Assert.IsTrue(engine.ResolveTreasureBury(0, 0));
+            Assert.AreEqual(cTop3.Id, engine.DrawPile[engine.DrawPile.Count - 1].Id, "Buried card must sit at very bottom of deck!");
+
+            // 4. MuonTho (Infinity pick + privacy)
+            var secret = new RocketCard(1120, RocketCardType.DuCuuSinh);
+            p1.Hand.Add(secret);
+            var gauntlet = new RocketCard(1121, RocketCardType.MuonTho);
+            p0.Hand.Add(gauntlet);
+            Assert.IsTrue(engine.PlayCard(0, gauntlet.Id, p1.Id, out _, skipReactionWindow: true));
+            Assert.AreEqual(1, engine.CreatePrivateSnapshot(0).PrivateRevealCards.Length);
+            Assert.AreEqual(0, engine.CreatePrivateSnapshot(1).PrivateRevealCards.Length);
+            Assert.IsTrue(engine.ResolveInfinityPick(0, secret.Id));
+            Assert.IsTrue(p0.Hand.Any(c => c.Id == secret.Id));
+        }
+
+        [Test]
+        public void EmptyDrawPile_TriggersTrapdoorRefillEvent()
+        {
+            var engine = new RocketChairGameEngine();
+            engine.StartNewOfflineMatch("P0", 0, botCount: 1, deterministicSeed: 80);
+            engine.DrawPile.Clear();
+            Assert.AreEqual(0, engine.DeckRefillCount);
+
+            Assert.IsTrue(engine.DrawCard(0, out _));
+            Assert.AreEqual(1, engine.DeckRefillCount);
+            Assert.Greater(engine.DrawPile.Count, 70, "Trapdoor refill must push a brand-new large balanced deck up!");
+            Assert.IsTrue(engine.EventLog.Any(e => (RocketAnimEventKind)e.Kind == RocketAnimEventKind.DeckRefillTrapdoor));
+        }
+
+        [Test]
+        public void Full4BotMatch_CompletesCleanlyToSingleWinner()
+        {
+            var engine = new RocketChairGameEngine();
+            engine.StartNewOfflineMatch("Bot0", 0, botCount: 3, deterministicSeed: 777);
+            foreach (var p in engine.Players) p.IsBot = true;
+
+            int safety = 1200;
+            while (!engine.IsFinished && safety-- > 0)
+                engine.ExecuteBotStep();
+
+            Assert.IsTrue(engine.IsFinished, "Full 4-bot v2.0 match must conclude cleanly.");
+            Assert.AreEqual(1, engine.AliveCount);
+            Assert.IsNotNull(engine.Winner);
+        }
+    }
+}

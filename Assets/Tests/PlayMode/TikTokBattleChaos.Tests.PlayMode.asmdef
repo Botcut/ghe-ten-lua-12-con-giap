@@ -1,0 +1,22 @@
+{
+    "name": "TikTokBattleChaos.Tests.PlayMode",
+    "rootNamespace": "TikTokBattleChaos.Tests.PlayMode",
+    "references": [
+        "TikTokBattleChaos.Core",
+        "TikTokBattleChaos.Integration",
+        "TikTokBattleChaos.Application",
+        "TikTokBattleChaos.Presentation"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false,
+    "optionalUnityReferences": [
+        "TestAssemblies"
+    ]
+}
