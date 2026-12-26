@@ -1364,19 +1364,7 @@ namespace TikTokBattleChaos.Presentation
             CollectFadeRenderers(body, fadeTargets, saveOrigToRestoreList: true);
             CollectFadeRenderers(peace, fadeTargets, saveOrigToRestoreList: false);
 
-            // Soft rising ghost-shimmer wisps while fading completely invisible!
-            var wisps = new List<(Transform tr, Material mat, Vector3 startPos, float phase)>();
-            Color wispBase = variant == 4 ? new Color(0.82f, 0.58f, 1f, 0.55f) : new Color(0.76f, 0.94f, 1f, 0.52f);
-            for (int i = 0; i < 14; i++)
-            {
-                float a = (i / 14f) * Mathf.PI * 2f;
-                Vector3 wp = p + new Vector3(Mathf.Cos(a) * (0.28f + (i % 3) * 0.16f), 0.72f + (i % 4) * 0.28f, Mathf.Sin(a) * (0.28f + (i % 3) * 0.16f));
-                GameObject w = CreateGlassSphere(r, "FadeWisp_" + i, wp, Vector3.one * 0.14f, wispBase);
-                w.SetActive(false);
-                wisps.Add((w.transform, w.GetComponent<Renderer>().sharedMaterial, wp, i * 0.14f));
-            }
-
-            // Beat 3: Smooth, silky TRUE ALPHA FADE-OUT (1.0 -> 0.0 over 1.55s at 100% FULL SIZE!)
+            // Beat 3: Pure, clean gradual alpha fade-out (1.0 -> 0.0 over 1.55s at 100% FULL SIZE, no extra effects!)
             float fadeDur = 1.55f;
             el = 0f;
             while (el < fadeDur)
@@ -1385,23 +1373,6 @@ namespace TikTokBattleChaos.Presentation
                 // Smooth ease-in-out fade curve so mid-transparency (0.75 -> 0.45 -> 0.18 -> 0.0) is clearly visible!
                 float alpha = 1f - (u * u * (3f - 2f * u));
                 ApplyAlphaToFadeTargets(fadeTargets, alpha);
-
-                // Subtle cool float on ✌️ hand only; character body remains 100% full-sized & still!
-                peace.position = peaceBasePos + Vector3.up * (u * 0.14f);
-
-                // Gentle ethereal wisps drifting upward as the character turns transparent
-                for (int i = 0; i < wisps.Count; i++)
-                {
-                    var w = wisps[i];
-                    if (w.tr == null) continue;
-                    w.tr.gameObject.SetActive(u > 0.08f && u < 0.96f);
-                    float cyc = (el * 0.95f + w.phase) % 1f;
-                    w.tr.position = w.startPos + new Vector3(Mathf.Sin(el * 3.5f + i) * 0.12f, cyc * 1.15f, Mathf.Cos(el * 3.2f + i) * 0.12f);
-                    float wAlpha = Mathf.Sin(cyc * Mathf.PI) * Mathf.Sin(u * Mathf.PI) * 0.55f;
-                    Color wc = new Color(wispBase.r, wispBase.g, wispBase.b, wAlpha);
-                    w.mat.color = wc;
-                    if (w.mat.HasProperty("_BaseColor")) w.mat.SetColor("_BaseColor", wc);
-                }
 
                 // Meme label gently fades near the end of the vanish
                 if (memeText != null)
@@ -1416,7 +1387,6 @@ namespace TikTokBattleChaos.Presentation
 
             // Hold completely INVISIBLE (empty chair comedic beat!)
             ApplyAlphaToFadeTargets(fadeTargets, 0f);
-            foreach (var w in wisps) if (w.tr != null) w.tr.gameObject.SetActive(false);
             DestroyObj(memeText);
             yield return WaitSec(0.45f);
 
