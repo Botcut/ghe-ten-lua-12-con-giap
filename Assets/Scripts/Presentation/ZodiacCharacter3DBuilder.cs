@@ -71,8 +71,11 @@ namespace TikTokBattleChaos.Presentation
         private readonly Dictionary<string, Material> _materials = new Dictionary<string, Material>();
         private readonly List<Mesh> _ownedMeshes = new List<Mesh>();
         private readonly Shader _litShader;
+        private readonly Shader _plushShader;
         private Mesh _coneMesh;
         private Mesh _roundedConeMesh;
+        private Mesh _plushSphereMesh;
+        private Mesh _extraFluffyMesh;
 
         private static readonly Color EyeDark = new Color(0.08f, 0.07f, 0.11f);
         private static readonly Color CheekPink = new Color(0.98f, 0.56f, 0.60f);
@@ -85,6 +88,12 @@ namespace TikTokBattleChaos.Presentation
         {
             _litShader = Shader.Find("Universal Render Pipeline/Lit");
             if (_litShader == null) _litShader = Shader.Find("Standard");
+            _plushShader = Shader.Find("GheTenLua/PlushVelvetFur");
+            if (_plushShader == null)
+            {
+                Material m = Resources.Load<Material>("GheTenLuaShaders/GheTenLua_PlushVelvetFur");
+                if (m != null) _plushShader = m.shader;
+            }
         }
 
         public GameObject BuildCharacter(int zodiacId, Transform parent = null)
@@ -123,6 +132,8 @@ namespace TikTokBattleChaos.Presentation
             _ownedMeshes.Clear();
             _coneMesh = null;
             _roundedConeMesh = null;
+            _plushSphereMesh = null;
+            _extraFluffyMesh = null;
         }
 
         private static void SafeDestroy(UnityEngine.Object obj)
@@ -773,40 +784,74 @@ namespace TikTokBattleChaos.Presentation
         // ============================================================
         private void BuildSeatedBody(Transform root, Color bodyColor, Color bellyColor, Color pawColor, float widthScale = 1f)
         {
-            // Plump seated torso
-            AddSphere(root, "Body", new Vector3(0f, 0.52f, 0f),
-                new Vector3(0.76f * widthScale, 0.78f, 0.68f * widthScale), bodyColor, 0.24f);
-            // Soft belly patch
-            AddSphere(root, "Belly", new Vector3(0f, 0.51f, 0.24f * widthScale),
-                new Vector3(0.46f * widthScale, 0.50f, 0.24f), bellyColor, 0.2f);
-            // Cute stubby seated legs facing +Z
+            // Plump fluffy plush seated torso
+            AddPlushBall(root, "Body", new Vector3(0f, 0.52f, 0f),
+                new Vector3(0.80f * widthScale, 0.80f, 0.72f * widthScale), bodyColor, extraFluffy: false);
+            // Cloud-soft plush belly patch + subtle chest fur ruff!
+            AddPlushBall(root, "Belly", new Vector3(0f, 0.50f, 0.25f * widthScale),
+                new Vector3(0.50f * widthScale, 0.52f, 0.26f), bellyColor, extraFluffy: true);
+            for (int i = -2; i <= 2; i++)
+            {
+                float x = i * 0.11f * widthScale;
+                float z = 0.28f * widthScale - Mathf.Abs(i) * 0.032f;
+                AddPlushBall(root, "ChestFluff_" + (i + 2), new Vector3(x, 0.78f - Mathf.Abs(i) * 0.018f, z),
+                    new Vector3(0.18f, 0.17f, 0.15f), bellyColor, extraFluffy: true);
+            }
+            // Fluffy hip/shoulder puffs for extra-huggable plush silhouette!
             for (int s = -1; s <= 1; s += 2)
             {
-                AddSphere(root, s < 0 ? "LegL" : "LegR",
+                AddPlushBall(root, s < 0 ? "HipFluffL" : "HipFluffR",
+                    new Vector3(s * 0.36f * widthScale, 0.30f, -0.02f),
+                    new Vector3(0.26f, 0.24f, 0.26f), bodyColor, extraFluffy: true);
+                AddPlushBall(root, s < 0 ? "LegL" : "LegR",
                     new Vector3(s * 0.21f * widthScale, 0.16f, 0.24f),
-                    new Vector3(0.24f, 0.24f, 0.36f), bodyColor, 0.24f);
-                AddSphere(root, s < 0 ? "PawL" : "PawR",
-                    new Vector3(s * 0.21f * widthScale, 0.13f, 0.38f),
-                    new Vector3(0.21f, 0.18f, 0.14f), pawColor, 0.22f);
-                // Stubby arms resting forward (ready to hold cards / grip chair!)
-                AddSphere(root, s < 0 ? "ArmL" : "ArmR",
-                    new Vector3(s * 0.39f * widthScale, 0.54f, 0.14f),
-                    new Vector3(0.20f, 0.30f, 0.22f), bodyColor, 0.24f,
+                    new Vector3(0.26f, 0.26f, 0.38f), bodyColor, extraFluffy: false);
+                AddPlushBall(root, s < 0 ? "PawL" : "PawR",
+                    new Vector3(s * 0.21f * widthScale, 0.13f, 0.39f),
+                    new Vector3(0.23f, 0.20f, 0.16f), pawColor, extraFluffy: false);
+                // Adorable soft pink plush toe-bean pad on bottom-front of paws!
+                AddSphere(root, s < 0 ? "PawPadL" : "PawPadR",
+                    new Vector3(s * 0.21f * widthScale, 0.125f, 0.455f),
+                    new Vector3(0.11f, 0.095f, 0.045f), InnerEarPink, 0.22f);
+                // Stubby fluffy arms resting forward (ready to hold cards / grip chair!)
+                AddPlushBall(root, s < 0 ? "ArmL" : "ArmR",
+                    new Vector3(s * 0.40f * widthScale, 0.54f, 0.14f),
+                    new Vector3(0.23f, 0.32f, 0.24f), bodyColor, extraFluffy: false,
                     Quaternion.Euler(26f, 0f, s * 20f));
-                AddSphere(root, s < 0 ? "HandL" : "HandR",
-                    new Vector3(s * 0.42f * widthScale, 0.44f, 0.26f),
-                    new Vector3(0.16f, 0.15f, 0.16f), pawColor, 0.22f);
+                AddPlushBall(root, s < 0 ? "HandL" : "HandR",
+                    new Vector3(s * 0.43f * widthScale, 0.44f, 0.27f),
+                    new Vector3(0.18f, 0.17f, 0.18f), pawColor, extraFluffy: false);
             }
         }
 
         private void BuildNeckTrim(Transform root, Color color, float radius)
         {
-            AddTorus(root, "NeckTrim", new Vector3(0f, 0.85f, 0.02f), Quaternion.identity, radius * 0.86f, 0.055f, color, 0.25f);
+            AddTorus(root, "NeckTrim", new Vector3(0f, 0.85f, 0.02f), Quaternion.identity, radius * 0.86f, 0.062f, color, 0.14f);
         }
 
         private void BuildHead(Transform root, Color headColor, float centerY, Vector3 scale)
         {
-            AddSphere(root, "Head", new Vector3(0f, centerY, 0.02f), scale, headColor, 0.24f);
+            // Fluffy plush sculpted main head
+            AddPlushBall(root, "Head", new Vector3(0f, centerY, 0.02f), scale * 1.03f, headColor, extraFluffy: false);
+
+            // Soft fuzzy cheek tufts flanking both sides of the face for unmistakable plush silhouette!
+            float cheekX = scale.x * 0.46f;
+            for (int s = -1; s <= 1; s += 2)
+            {
+                AddPlushBall(root, s < 0 ? "CheekTuftL1" : "CheekTuftR1",
+                    new Vector3(s * cheekX, centerY - 0.12f, 0.08f),
+                    new Vector3(0.24f, 0.20f, 0.22f), headColor, extraFluffy: true,
+                    Quaternion.Euler(0f, s * 14f, s * -16f));
+                AddPlushBall(root, s < 0 ? "CheekTuftL2" : "CheekTuftR2",
+                    new Vector3(s * (cheekX - 0.04f), centerY - 0.22f, 0.14f),
+                    new Vector3(0.19f, 0.16f, 0.18f), headColor, extraFluffy: true,
+                    Quaternion.Euler(0f, s * 20f, s * -28f));
+            }
+            // Cute tiny fluffy crown tuft right on top of the head!
+            AddPlushBall(root, "CrownFluffA", new Vector3(-0.04f, centerY + scale.y * 0.48f, 0.05f),
+                new Vector3(0.22f, 0.18f, 0.20f), headColor, extraFluffy: true, Quaternion.Euler(10f, 0f, 16f));
+            AddPlushBall(root, "CrownFluffB", new Vector3(0.06f, centerY + scale.y * 0.47f, 0.02f),
+                new Vector3(0.18f, 0.15f, 0.18f), headColor, extraFluffy: true, Quaternion.Euler(-8f, 0f, -18f));
         }
 
         private void BuildBowTie(Transform root, Vector3 pos, Color color)
@@ -872,8 +917,25 @@ namespace TikTokBattleChaos.Presentation
             return go.transform;
         }
 
+        private void AddPlushBall(Transform parent, string name, Vector3 pos, Vector3 scale, Color color, bool extraFluffy, Quaternion? rot = null)
+        {
+            GameObject go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = pos;
+            go.transform.localRotation = rot ?? Quaternion.identity;
+            go.transform.localScale = scale;
+            go.AddComponent<MeshFilter>().sharedMesh = extraFluffy ? GetExtraFluffyMesh() : GetPlushSphereMesh();
+            go.AddComponent<MeshRenderer>().sharedMaterial = GetMaterial(color, extraFluffy ? 0.04f : 0.08f);
+        }
+
         private void AddSphere(Transform parent, string name, Vector3 pos, Vector3 scale, Color color, float smoothness, Quaternion? rot = null)
         {
+            // Automatically give soft/fur spheres (smoothness <= 0.34) sculpted plush geometry & velvet fur shading!
+            if (smoothness <= 0.34f)
+            {
+                AddPlushBall(parent, name, pos, scale, color, smoothness <= 0.16f, rot);
+                return;
+            }
             GameObject go = GameObject.CreatePrimitive(PrimitiveType.Sphere);
             go.name = name;
             go.transform.SetParent(parent, false);
@@ -950,14 +1012,96 @@ namespace TikTokBattleChaos.Presentation
 
         private Material GetMaterial(Color color, float smoothness)
         {
-            string key = $"{Mathf.RoundToInt(color.r * 255)}_{Mathf.RoundToInt(color.g * 255)}_{Mathf.RoundToInt(color.b * 255)}_{Mathf.RoundToInt(smoothness * 100)}";
+            bool usePlush = _plushShader != null && smoothness <= 0.34f;
+            string key = $"{(usePlush ? "P" : "L")}_{Mathf.RoundToInt(color.r * 255)}_{Mathf.RoundToInt(color.g * 255)}_{Mathf.RoundToInt(color.b * 255)}_{Mathf.RoundToInt(smoothness * 100)}";
             if (_materials.TryGetValue(key, out Material cached) && cached != null) return cached;
-            Material mat = new Material(_litShader) { color = color };
+
+            Material mat = new Material(usePlush ? _plushShader : _litShader) { color = color };
             if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", color);
-            if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", smoothness);
-            if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", smoothness > 0.8f ? 0.25f : 0.0f);
+            if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", usePlush ? 0.04f : smoothness);
+            if (usePlush)
+            {
+                // Soft warm peach-fuzz backlit rim color + dense cozy micro-fleece fibers!
+                Color fuzzCol = Color.Lerp(color, new Color(1f, 0.97f, 0.94f), 0.62f);
+                if (mat.HasProperty("_FuzzColor")) mat.SetColor("_FuzzColor", fuzzCol);
+                if (mat.HasProperty("_FuzzStrength")) mat.SetFloat("_FuzzStrength", smoothness <= 0.16f ? 0.92f : 0.76f);
+                if (mat.HasProperty("_FuzzPower")) mat.SetFloat("_FuzzPower", 1.95f);
+                if (mat.HasProperty("_FurScale")) mat.SetFloat("_FurScale", smoothness <= 0.16f ? 38f : 50f);
+                if (mat.HasProperty("_FurGrain")) mat.SetFloat("_FurGrain", smoothness <= 0.16f ? 0.15f : 0.11f);
+                if (mat.HasProperty("_Wrap")) mat.SetFloat("_Wrap", 0.62f);
+            }
+            else if (mat.HasProperty("_Metallic"))
+            {
+                mat.SetFloat("_Metallic", smoothness > 0.8f ? 0.25f : 0.0f);
+            }
             _materials[key] = mat;
             return mat;
+        }
+
+        private Mesh GetPlushSphereMesh()
+        {
+            if (_plushSphereMesh != null) return _plushSphereMesh;
+            _plushSphereMesh = CreateFluffySphereMesh(0.036f, 6f, 24, 18, "PlushSphere");
+            _ownedMeshes.Add(_plushSphereMesh);
+            return _plushSphereMesh;
+        }
+
+        private Mesh GetExtraFluffyMesh()
+        {
+            if (_extraFluffyMesh != null) return _extraFluffyMesh;
+            _extraFluffyMesh = CreateFluffySphereMesh(0.072f, 5.2f, 24, 18, "ExtraFluffyBall");
+            _ownedMeshes.Add(_extraFluffyMesh);
+            return _extraFluffyMesh;
+        }
+
+        /// <summary>
+        /// Generates a soft, organically bumpy cotton-puff sphere mesh (diameter 1.0)
+        /// whose silhouette looks genuinely fluffy & plush instead of hard CAD plastic!
+        /// </summary>
+        private static Mesh CreateFluffySphereMesh(float puffAmp, float freq, int lonSegs, int latSegs, string name)
+        {
+            var verts = new List<Vector3>((latSegs + 1) * (lonSegs + 1));
+            var tris = new List<int>(latSegs * lonSegs * 6);
+
+            for (int y = 0; y <= latSegs; y++)
+            {
+                float v = y / (float)latSegs;
+                float phi = v * Mathf.PI;
+                float sinPhi = Mathf.Sin(phi);
+                float cosPhi = Mathf.Cos(phi);
+
+                for (int x = 0; x <= lonSegs; x++)
+                {
+                    float u = x / (float)lonSegs;
+                    float theta = u * Mathf.PI * 2f;
+                    Vector3 dir = new Vector3(sinPhi * Mathf.Cos(theta), cosPhi, sinPhi * Mathf.Sin(theta));
+
+                    // Multi-octave soft trigonometric wool puffs (100% seamless across poles & meridian!)
+                    float n1 = Mathf.Sin(dir.x * freq + 0.5f) * Mathf.Cos(dir.y * freq - 0.3f) * Mathf.Sin(dir.z * freq + 1.1f);
+                    float n2 = Mathf.Sin((dir.x + dir.y) * (freq * 1.65f)) * Mathf.Cos((dir.z - dir.x) * (freq * 1.45f));
+                    float r = 0.5f * (1f + (n1 * 0.65f + n2 * 0.35f) * puffAmp);
+                    verts.Add(dir * r);
+                }
+            }
+
+            int stride = lonSegs + 1;
+            for (int y = 0; y < latSegs; y++)
+            for (int x = 0; x < lonSegs; x++)
+            {
+                int a = y * stride + x;
+                int b = a + 1;
+                int c = a + stride;
+                int d = c + 1;
+                tris.Add(a); tris.Add(b); tris.Add(c);
+                tris.Add(b); tris.Add(d); tris.Add(c);
+            }
+
+            Mesh m = new Mesh { name = name };
+            m.SetVertices(verts);
+            m.SetTriangles(tris, 0);
+            m.RecalculateNormals();
+            m.RecalculateBounds();
+            return m;
         }
 
         private Mesh GetConeMesh()

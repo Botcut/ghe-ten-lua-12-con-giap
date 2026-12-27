@@ -32,8 +32,8 @@ namespace TikTokBattleChaos.Editor
             Scene scene = BuildScene(out _);
             EditorSceneManager.SaveScene(scene, ScenePath);
 
-            // 2. Ensure URP Lit & Unlit shaders are ALWAYS included so runtime procedural meshes never turn pink!
-            EnsureShadersIncluded("Universal Render Pipeline/Lit", "Universal Render Pipeline/Unlit");
+            // 2. Ensure URP Lit, Unlit & PlushVelvetFur shaders are ALWAYS included so runtime procedural meshes never turn pink!
+            EnsureShadersIncluded("Universal Render Pipeline/Lit", "Universal Render Pipeline/Unlit", "GheTenLua/PlushVelvetFur");
 
             // 3. Configure convenient windowed test player settings
             PlayerSettings.productName = "Ghe Ten Lua - 12 Con Giap v2";
@@ -793,6 +793,126 @@ namespace TikTokBattleChaos.Editor
             string json = "{\"fps\":" + fps + ",\"frames\":" + frameIdx + ",\"cues\":[" + string.Join(",", cues) + "]}";
             File.WriteAllText(Path.Combine(frameDir, "audio_cues.json"), json, Encoding.UTF8);
             Debug.Log($"[GheTenLua] Recorded Electric clip: {frameIdx} frames, {cues.Count} cues");
+        }
+
+        /// <summary>
+        /// Renders: (1) Close-up showcase of all 12 fluffy plush Zodiac characters,
+        /// (2) Chest-POV table gameplay view with fluffy characters,
+        /// (3) Representative peak keyframes of the newly upgraded animations.
+        /// </summary>
+        public static void RenderPlushAndUpgradedAnims()
+        {
+            string outDir = Path.GetFullPath(Path.Combine(UnityEngine.Application.dataPath, "..", "Tools", "FullGamePreviews", "plush_upgrade"));
+            if (Directory.Exists(outDir)) Directory.Delete(outDir, true);
+            Directory.CreateDirectory(outDir);
+
+            // Ensure custom PlushVelvetFur shader is imported & linked into Resources material!
+            AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+            EnsureShadersIncluded("Universal Render Pipeline/Lit", "Universal Render Pipeline/Unlit", "GheTenLua/PlushVelvetFur");
+
+            // 1. Render all 12 fluffy plush Zodiac characters in a crisp 4x3 studio portrait lineup!
+            Scene studio = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            GameObject camGo = new GameObject("StudioCam");
+            camGo.tag = "MainCamera";
+            Camera studioCam = camGo.AddComponent<Camera>();
+            studioCam.clearFlags = CameraClearFlags.SolidColor;
+            studioCam.backgroundColor = new Color(0.11f, 0.13f, 0.20f);
+            studioCam.fieldOfView = 34f;
+            studioCam.transform.position = new Vector3(0f, 3.1f, 11.4f);
+            studioCam.transform.LookAt(new Vector3(0f, 2.75f, 0f));
+
+            RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
+            RenderSettings.ambientLight = new Color(0.42f, 0.42f, 0.48f);
+            GameObject kl = new GameObject("KeyLight");
+            kl.transform.rotation = Quaternion.Euler(32f, 148f, 0f);
+            Light l = kl.AddComponent<Light>();
+            l.type = LightType.Directional;
+            l.color = new Color(1f, 0.96f, 0.88f);
+            l.intensity = 1.45f;
+
+            var builder = new ZodiacCharacter3DBuilder();
+            for (int i = 0; i < 12; i++)
+            {
+                int col = i % 4;
+                int row = i / 4;
+                GameObject ch = builder.BuildCharacter(i);
+                ch.transform.position = new Vector3((col - 1.5f) * 2.45f, (2 - row) * 2.15f + 0.1f, 0f);
+                ch.transform.rotation = Quaternion.Euler(0f, (col - 1.5f) * -6f, 0f);
+            }
+
+            RenderTexture rt12 = new RenderTexture(1280, 720, 24, RenderTextureFormat.ARGB32) { antiAliasing = 4 };
+            Texture2D tex12 = new Texture2D(1280, 720, TextureFormat.RGB24, false);
+            Warmup(studioCam);
+            CaptureJpg(studioCam, rt12, tex12, Path.Combine(outDir, "plush_12_zodiac.jpg"));
+            studioCam.targetTexture = null;
+            rt12.Release();
+            Object.DestroyImmediate(rt12);
+            Object.DestroyImmediate(tex12);
+            builder.Dispose();
+
+            // 2. Render Chest-POV Gameplay Table + Peak Keyframes of 6 newly upgraded card animations!
+            Scene gameScene = BuildScene(out GheTenLuaGameView view);
+            Camera cam = Camera.main;
+            view.InitializeAll();
+            Canvas canvas = view.GetComponentInChildren<Canvas>(true);
+            canvas.renderMode = RenderMode.ScreenSpaceCamera;
+            canvas.worldCamera = cam;
+            canvas.planeDistance = 1.0f;
+            view.ShowAnimationShowcase();
+            Warmup(cam);
+
+            RenderTexture rt = new RenderTexture(960, 540, 24, RenderTextureFormat.ARGB32) { antiAliasing = 2 };
+            Texture2D tex = new Texture2D(960, 540, TextureFormat.RGB24, false);
+            CaptureJpg(cam, rt, tex, Path.Combine(outDir, "table_chest_plush.jpg"));
+
+            RocketAudioManager audio = view.GetComponent<RocketAudioManager>();
+            RocketCardVfx3D.OverrideDeltaTime = 1f / 20f;
+            try
+            {
+                var demos = new (string name, RocketAnimEvent ev, int targetFrame, RocketChair3D[] extras)[]
+                {
+                    ("rain_lightning", MakeReelEv(RocketAnimEventKind.RainLightningStrike, RocketCardType.HoiChieuTroiMua, 0, 1, "HỒI CHIỀU TRỜI MƯA"), 36, new[]{view.GetChair(0), view.GetChair(1), view.GetChair(2), view.GetChair(3)}),
+                    ("muon_tho", MakeReelEv(RocketAnimEventKind.CardEffect, RocketCardType.MuonTho, 0, 1, "MƯỢN THỌ"), 24, System.Array.Empty<RocketChair3D>()),
+                    ("thien_nhan", MakeReelEv(RocketAnimEventKind.CardEffect, RocketCardType.ThienNhan, 0, 0, "THIÊN NHÃN"), 30, System.Array.Empty<RocketChair3D>()),
+                    ("tiet_lo", MakeReelEv(RocketAnimEventKind.CardEffect, RocketCardType.TietLoCoDuyen, 0, 0, "TIẾT LỘ CƠ DUYÊN"), 28, System.Array.Empty<RocketChair3D>()),
+                    ("kho_bau", MakeReelEv(RocketAnimEventKind.CardEffect, RocketCardType.ChonVuiKhoBau, 0, 0, "CHÔN VÙI KHO BÁU"), 36, System.Array.Empty<RocketChair3D>()),
+                    ("xao_tron", MakeReelEv(RocketAnimEventKind.CardEffect, RocketCardType.XaoTronTuongLai, 0, 0, "XÁO TRỘN TƯƠNG LAI"), 26, System.Array.Empty<RocketChair3D>())
+                };
+
+                foreach (var d in demos)
+                {
+                    IEnumerator root = view.CardVfx.CreateEventEnumerator(d.ev, view.GetChair(d.ev.ActorId), view.GetChair(d.ev.TargetId),
+                        d.extras, cam, new Vector3(-1.35f, 0.90f, -0.1f), audio, view.StageRoot);
+                    var stack = new Stack<IEnumerator>();
+                    stack.Push(root);
+                    int f = 0;
+                    while (stack.Count > 0 && f <= d.targetFrame + 2)
+                    {
+                        IEnumerator top = stack.Peek();
+                        if (top.MoveNext())
+                        {
+                            if (top.Current is IEnumerator nested) stack.Push(nested);
+                            else
+                            {
+                                if (f == d.targetFrame)
+                                    CaptureJpg(cam, rt, tex, Path.Combine(outDir, $"anim_{d.name}.jpg"));
+                                f++;
+                            }
+                        }
+                        else stack.Pop();
+                    }
+                    view.CardVfx.ClearVfx();
+                }
+            }
+            finally
+            {
+                RocketCardVfx3D.OverrideDeltaTime = -1f;
+                cam.targetTexture = null;
+                rt.Release();
+                Object.DestroyImmediate(rt);
+                Object.DestroyImmediate(tex);
+            }
+            Debug.Log($"[GheTenLua] Rendered plush 12-Zodiac showcase + 6 upgraded animation frames to {outDir}");
         }
 
         private static void StepRoutine(IEnumerator root, Camera cam, RenderTexture rt, Texture2D tex, string frameDir, ref int frameIdx, int maxFrames)

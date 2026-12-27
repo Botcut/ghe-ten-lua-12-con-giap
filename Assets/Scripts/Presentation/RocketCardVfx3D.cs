@@ -291,18 +291,20 @@ namespace TikTokBattleChaos.Presentation
 
             // Events that already orchestrate their own full camera movement stay untouched
             if (kind == RocketAnimEventKind.DotLuaIgnite ||
+                kind == RocketAnimEventKind.DoDauPour ||
                 kind == RocketAnimEventKind.CancelMeme ||
                 kind == RocketAnimEventKind.ElectricShockStart ||
                 kind == RocketAnimEventKind.ElectricShockTick ||
+                kind == RocketAnimEventKind.RainLightningStrike ||
                 kind == RocketAnimEventKind.DeckRefillTrapdoor ||
                 kind == RocketAnimEventKind.CardDraw) yield break;
             if (kind == RocketAnimEventKind.CardEffect &&
                 (cardType == RocketCardType.QuatGio || cardType == RocketCardType.DapLua ||
                  cardType == RocketCardType.DaoChieu || cardType == RocketCardType.PhatSungBatNgo ||
-                 cardType == RocketCardType.NiemVuiNhanDoi ||
-                 cardType == RocketCardType.XaoTronTuongLai || cardType == RocketCardType.ThienNhan ||
-                 cardType == RocketCardType.TietLoCoDuyen || cardType == RocketCardType.ChonVuiKhoBau ||
-                 cardType == RocketCardType.MoKimDayBe)) yield break;
+                 cardType == RocketCardType.NiemVuiNhanDoi || cardType == RocketCardType.AiBietGiDau ||
+                 cardType == RocketCardType.MuonTho || cardType == RocketCardType.XaoTronTuongLai ||
+                 cardType == RocketCardType.ThienNhan || cardType == RocketCardType.TietLoCoDuyen ||
+                 cardType == RocketCardType.ChonVuiKhoBau || cardType == RocketCardType.MoKimDayBe)) yield break;
 
             // Rain & Lightning involves ALL 4 chairs (including our own!) -> pull out to scenic wide arena view
             if (kind == RocketAnimEventKind.RainLightningStrike)
@@ -439,38 +441,99 @@ namespace TikTokBattleChaos.Presentation
         }
 
         // ============================================================
-        // 2. ĐỔ DẦU — Glossy dark oil pours onto chair & rocket (does NOT ignite by itself!)
+        // 2. ĐỔ DẦU — 3/4 close-up: Vintage red-gold oil jug drops in, pours a continuous glossy dark-amber
+        //             oil stream soaking chair & rocket with physics oil splashes & expanding floor oil slick!
         // ============================================================
         private IEnumerator AnimDoDauPour(Transform r, RocketChair3D chair, RocketAudioManager audio)
         {
             if (chair == null) yield break;
+            SaveCamera();
             Vector3 p = chair.transform.position;
-            GameObject can = CreateOilCan(r, p + Vector3.up * 4.2f);
-            float el = 0f;
-            while (el < 0.52f)
-            {
-                can.transform.position = Vector3.Lerp(p + Vector3.up * 4.2f, p + Vector3.up * 2.45f, Mathf.SmoothStep(0f, 1f, el / 0.52f));
-                el += Dt;
-                yield return null;
-            }
-            if (audio != null) audio.Play("oil_pour", 0.95f);
-            SpawnWorldPopText(r, "ĐỔ DẦU!", p + Vector3.up * 3.15f, new Color(1f, 0.72f, 0.22f));
+            Vector3 fwd = chair.transform.forward;
+            Vector3 right = chair.transform.right;
+            Quaternion chairRot = chair.transform.rotation;
 
-            Color oilColor = new Color(0.16f, 0.10f, 0.05f);
-            el = 0f;
-            while (el < 1.32f)
+            // Unobstructed 3/4 view framing character, rocket pack & pouring oil jug!
+            Vector3 heroFocus = p - fwd * 0.25f + Vector3.up * 1.60f;
+            Vector3 refCam = _cam != null ? _cam.transform.position : (p + right * 4.5f + fwd * 2.5f + Vector3.up * 2.5f);
+            float sideSign = Vector3.Dot(refCam - p, right) >= 0f ? 1f : -1f;
+            Vector3 heroCamPos = p + right * (sideSign * 4.45f) + fwd * 2.45f + Vector3.up * 2.45f;
+            Quaternion heroCamRot = Quaternion.LookRotation((heroFocus - heroCamPos).normalized);
+
+            Vector3 canTop = p - fwd * 0.22f + right * 0.35f + Vector3.up * 5.0f;
+            Vector3 canHover = p - fwd * 0.22f + right * 0.35f + Vector3.up * 2.75f;
+            GameObject can = CreateOilCan(r, canTop);
+            can.transform.rotation = chairRot;
+
+            Vector3 camStartPos = _cam != null ? _cam.transform.position : heroCamPos;
+            Quaternion camStartRot = _cam != null ? _cam.transform.rotation : heroCamRot;
+            float camStartFov = _cam != null ? _cam.fieldOfView : 64f;
+
+            float el = 0f;
+            while (el < 0.48f)
             {
-                float u = el / 1.32f;
-                can.transform.rotation = Quaternion.Euler(0f, 0f, Mathf.Lerp(0f, -68f, Mathf.Clamp01(u * 2.2f)));
-                if (Mathf.FloorToInt(el * 18f) % 2 == 0)
+                float u = Mathf.Clamp01(el / 0.48f);
+                float s = u * u * (3f - 2f * u);
+                can.transform.position = Vector3.Lerp(canTop, canHover, s);
+                if (_cam != null)
                 {
-                    Vector3 dropPos = p + new Vector3(Mathf.Sin(el * 17f) * 0.25f, Mathf.Lerp(2.1f, 0.65f, (el * 2.6f) % 1f), -0.35f + Mathf.Cos(el * 13f) * 0.22f);
-                    CreateSphere(r, "OilDrop", dropPos, new Vector3(0.18f, 0.26f, 0.18f), oilColor, false);
+                    _cam.transform.position = Vector3.Lerp(camStartPos, heroCamPos, s);
+                    _cam.transform.rotation = Quaternion.Slerp(camStartRot, heroCamRot, s);
+                    _cam.fieldOfView = Mathf.Lerp(camStartFov, 45f, s);
                 }
                 el += Dt;
                 yield return null;
             }
-            yield return WaitSec(0.32f);
+
+            if (audio != null) audio.Play("oil_pour", 1.0f);
+            GameObject pop = SpawnWorldPopText(r, "ĐỔ DẦU!", p + Vector3.up * 2.85f, new Color(1f, 0.72f, 0.22f));
+
+            // Continuous glossy dark-amber oil stream + expanding glossy floor oil slick + physics oil droplets!
+            Color oilDark = new Color(0.14f, 0.08f, 0.03f, 0.90f);
+            Color oilSheen = new Color(0.45f, 0.26f, 0.08f, 0.78f);
+            GameObject oilStream = CreateGlassCylinder(r, "OilStream", canHover + Vector3.down * 1.05f - right * 0.32f,
+                new Vector3(0.16f, 1.05f, 0.16f), oilDark);
+            GameObject oilCore = CreateGlassCylinder(r, "OilCore", canHover + Vector3.down * 1.05f - right * 0.32f,
+                new Vector3(0.08f, 1.04f, 0.08f), oilSheen);
+            GameObject oilPuddle = CreateGlassCylinder(r, "OilSlickFloor", new Vector3(p.x, 0.035f, p.z) - fwd * 0.22f,
+                new Vector3(0.25f, 0.015f, 0.25f), oilDark);
+
+            var splashes = new List<(Transform tr, Vector3 orig, Vector3 vel, float delay, float life)>();
+            for (int i = 0; i < 18; i++)
+            {
+                float a = (i / 18f) * Mathf.PI * 2f;
+                Vector3 orig = p - fwd * (i % 2 == 0 ? 0.65f : 0.0f) + Vector3.up * 1.65f;
+                GameObject d = CreateSphere(r, "OilDrop_" + i, orig, new Vector3(0.11f, 0.16f, 0.11f), new Color(0.16f, 0.09f, 0.04f), false);
+                d.SetActive(false);
+                splashes.Add((d.transform, orig, new Vector3(Mathf.Cos(a) * (1.0f + (i % 3) * 0.35f), 1.15f + (i % 3) * 0.35f, Mathf.Sin(a) * (1.0f + (i % 3) * 0.35f)), (i % 6) * 0.16f, 0.56f));
+            }
+
+            float pourDur = 1.38f;
+            el = 0f;
+            while (el < pourDur)
+            {
+                float u = Mathf.Clamp01(el / pourDur);
+                float tilt = Mathf.Lerp(0f, 82f, Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(u * 2.1f)));
+                can.transform.rotation = chairRot * Quaternion.Euler(0f, 0f, tilt);
+
+                float flow = Mathf.Sin(Mathf.Clamp01((u - 0.06f) / 0.88f) * Mathf.PI);
+                float pulse = 1f + Mathf.Sin(el * 28f) * 0.14f;
+                oilStream.SetActive(flow > 0.04f);
+                oilCore.SetActive(flow > 0.04f);
+                oilStream.transform.localScale = new Vector3(0.17f * flow * pulse, 1.05f * Mathf.Clamp01(flow * 1.4f), 0.17f * flow * pulse);
+                oilCore.transform.localScale = new Vector3(0.08f * flow, 1.04f * Mathf.Clamp01(flow * 1.4f), 0.08f * flow);
+
+                float pudSc = Mathf.SmoothStep(0.3f, 2.35f, Mathf.Clamp01((u - 0.15f) / 0.72f));
+                oilPuddle.transform.localScale = new Vector3(pudSc, 0.015f, pudSc);
+                UpdatePhysicsDroplets(splashes, el, -10.5f);
+                el += Dt;
+                yield return null;
+            }
+            DestroyObj(oilStream);
+            DestroyObj(oilCore);
+            DestroyObj(pop);
+            foreach (var sp in splashes) if (sp.tr != null) DestroyObj(sp.tr.gameObject);
+            yield return EaseCameraBack(0.34f);
         }
 
         // ============================================================
@@ -2589,154 +2652,316 @@ namespace TikTokBattleChaos.Presentation
         }
 
         // ============================================================
-        // 10. HỒI CHIỀU TRỜI MƯA — Stormy rain + ALL alive chairs open umbrellas -> Random LIGHTNING x5!
+        // 10. HỒI CHIỀU TRỜI MƯA — Rolling dark storm clouds + Sculpted 8-panel umbrellas pop open over
+        //     ALL alive players + dense slanted rain curtains & splash ripples -> MASSIVE branching
+        //     sky-to-ground lightning bolt + blinding flash + charred smoking umbrella & soot-face victim!
         // ============================================================
         private IEnumerator AnimRainLightningStrike(Transform r, RocketChair3D[] aliveChairs, RocketChair3D struckChair, RocketAudioManager audio)
         {
             SaveCamera();
-            if (_cam != null) _cam.backgroundColor = new Color(0.03f, 0.045f, 0.085f);
-            if (audio != null) audio.PlayAmbient("rain_storm", 0.90f);
+            Vector3 widePos = new Vector3(0f, 5.4f, -11.4f);
+            Quaternion wideRot = Quaternion.LookRotation((new Vector3(0f, 1.85f, 0.15f) - widePos).normalized);
+            yield return GlideCameraTo(widePos, wideRot, 48f, 0.26f);
 
-            // Pop colorful umbrellas over EVERY alive chair with real umbrella pop-open sound!
-            if (audio != null) audio.PlayMicro("umbrella_open_pop", 0.96f);
-            Color[] colors = { new Color(0.22f, 0.66f, 0.96f), new Color(0.95f, 0.34f, 0.34f), new Color(0.26f, 0.82f, 0.52f), new Color(0.96f, 0.76f, 0.22f) };
+            Color stormBg = new Color(0.025f, 0.038f, 0.075f);
+            if (_cam != null) _cam.backgroundColor = stormBg;
+            if (audio != null) audio.PlayAmbient("rain_storm", 0.92f);
+
+            // Rolling 3D dark storm clouds drifting overhead across the arena!
+            Transform clouds = new GameObject("StormClouds").transform;
+            clouds.SetParent(r, false);
+            for (int c = 0; c < 14; c++)
+            {
+                float cx = (c % 7 - 3) * 2.4f + (c % 2) * 0.6f;
+                float cz = (c / 7 - 0.5f) * 4.5f;
+                CreateSphere(clouds, "Cloud_" + c, new Vector3(cx, 6.8f + (c % 3) * 0.45f, cz),
+                    new Vector3(3.4f + (c % 3) * 0.7f, 1.35f, 2.8f),
+                    c % 2 == 0 ? new Color(0.14f, 0.16f, 0.24f) : new Color(0.19f, 0.22f, 0.30f), false);
+            }
+
+            // Sculpted 8-panel colorful umbrellas pop open with crisp elastic spring over EVERY alive chair!
+            if (audio != null) audio.PlayMicro("umbrella_open_pop", 1.0f);
+            Color[] colors = { new Color(0.22f, 0.68f, 0.98f), new Color(0.96f, 0.32f, 0.32f), new Color(0.24f, 0.84f, 0.52f), new Color(0.98f, 0.76f, 0.20f) };
             var umbrellas = new List<Transform>();
             Transform victimUmbrella = null;
             for (int i = 0; i < aliveChairs.Length; i++)
             {
                 if (aliveChairs[i] == null) continue;
                 Transform umb = BuildUmbrella(r, aliveChairs[i].transform.position + Vector3.up * 2.55f, colors[i % colors.Length]);
+                umb.localScale = new Vector3(0.12f, 1f, 0.12f);
                 umbrellas.Add(umb);
                 if (aliveChairs[i] == struckChair) victimUmbrella = umb;
             }
 
-            // Falling rain streaks across the arena (0.85s suspense!)
+            // 54 dense slanted translucent rain streaks + 12 floor splash rings!
             var rainDrops = new List<Transform>();
-            for (int i = 0; i < 36; i++)
+            for (int i = 0; i < 54; i++)
             {
-                Vector3 rp = new Vector3((i % 9 - 4) * 1.45f, 1f + (i % 5) * 1.7f, (i / 9 - 1.5f) * 2.2f);
-                rainDrops.Add(CreateBox(r, "Rain_" + i, rp, new Vector3(0.03f, 0.72f, 0.03f), new Color(0.65f, 0.85f, 1f), true, Quaternion.Euler(0f, 0f, 10f)).transform);
+                Vector3 rp = new Vector3((i % 9 - 4) * 1.65f + (i % 3) * 0.35f, 0.5f + (i % 6) * 1.25f, (i / 9 - 2.5f) * 1.9f);
+                rainDrops.Add(CreateGlassBox(r, "Rain_" + i, rp, new Vector3(0.032f, 0.92f, 0.032f),
+                    new Color(0.72f, 0.88f, 1f, 0.58f)).transform);
+                rainDrops[i].rotation = Quaternion.Euler(0f, 0f, 11f);
+            }
+            var rainRipples = new List<(Transform tr, float phase)>();
+            for (int i = 0; i < 10; i++)
+            {
+                float a = (i / 10f) * Mathf.PI * 2f;
+                GameObject rp = CreateGlassCylinder(r, "RainRip_" + i, new Vector3(Mathf.Cos(a) * 3.8f, 0.04f, Mathf.Sin(a) * 2.8f),
+                    new Vector3(0.2f, 0.01f, 0.2f), new Color(0.75f, 0.92f, 1f, 0.45f));
+                rainRipples.Add((rp.transform, i * 0.19f));
             }
 
+            float rainDur = 1.42f;
             float el = 0f;
-            while (el < 1.35f)
+            while (el < rainDur)
             {
+                // Pop-open spring on umbrellas during first 0.28s
+                float uPop = Mathf.Clamp01(el / 0.28f);
+                float umbW = uPop < 0.7f ? Mathf.Lerp(0.12f, 1.14f, uPop / 0.7f) : Mathf.Lerp(1.14f, 1.0f, (uPop - 0.7f) / 0.3f);
+                for (int i = 0; i < umbrellas.Count; i++)
+                    if (umbrellas[i] != null)
+                        umbrellas[i].localScale = new Vector3(umbW, 1f, umbW);
+
+                clouds.position = new Vector3(Mathf.Sin(el * 0.8f) * 0.65f, 0f, 0f);
                 foreach (Transform rd in rainDrops)
                 {
-                    rd.position += new Vector3(-0.6f, -11f, 0f) * Dt;
-                    if (rd.position.y < 0.2f) rd.position = new Vector3(rd.position.x + 0.5f, 8.5f, rd.position.z);
+                    rd.position += new Vector3(-2.4f, -13.5f, 0f) * Dt;
+                    if (rd.position.y < 0.1f) rd.position = new Vector3(rd.position.x + 1.2f, 7.6f, rd.position.z);
+                }
+                for (int i = 0; i < rainRipples.Count; i++)
+                {
+                    float cyc = (el * 2.2f + rainRipples[i].phase) % 1f;
+                    float rs = Mathf.Lerp(0.15f, 0.95f, cyc);
+                    rainRipples[i].tr.localScale = new Vector3(rs, 0.01f, rs);
+                }
+
+                // Tense pre-strike sky rumble flicker!
+                if (_cam != null)
+                {
+                    bool preFlash = (el > 0.92f && el < 0.99f);
+                    _cam.backgroundColor = preFlash ? new Color(0.24f, 0.28f, 0.42f) : stormBg;
                 }
                 el += Dt;
                 yield return null;
             }
 
-            // LIGHTNING STRIKE "ĐOÀNG!" on the randomly struck player!
+            // MASSIVE BRANCHING HIGH-VOLTAGE LIGHTNING STRIKE "ĐOÀNG!" ON THE UNLUCKY PLAYER!
             if (struckChair != null)
             {
                 if (audio != null) audio.Play("thunder_strike", 1.0f);
-                if (_cam != null) _cam.backgroundColor = new Color(0.45f, 0.50f, 0.65f);
-                Vector3 hitTop = struckChair.transform.position + Vector3.up * 2.5f;
-                Transform bolt = BuildLightningBolt(r, hitTop + Vector3.up * 7.5f, hitTop);
-                SpawnWorldPopText(r, "ĐOÀNG! BỐC 5 LÁ!", hitTop + Vector3.up * 1.2f, new Color(1f, 0.94f, 0.28f));
+                Vector3 hitTop = struckChair.transform.position + Vector3.up * 2.55f;
+                Vector3 skyTop = hitTop + new Vector3(0.45f, 5.8f, 0f);
 
-                // Char the struck umbrella black!
+                // Blinding real lightning PointLight!
+                GameObject lGo = new GameObject("ThunderLight");
+                lGo.transform.SetParent(r, false);
+                lGo.transform.position = hitTop + Vector3.up * 1.2f;
+                Light tLight = lGo.AddComponent<Light>();
+                tLight.type = LightType.Point;
+                tLight.color = new Color(0.92f, 0.97f, 1f);
+                tLight.range = 18f;
+                tLight.intensity = 15f;
+
+                Transform bolt = BuildLightningBolt(r, skyTop, hitTop);
+                GameObject strikeRing = CreateGlassCylinder(r, "ThunderRing", hitTop, new Vector3(0.5f, 0.05f, 0.5f), new Color(1f, 0.96f, 0.45f, 0.86f));
+                GameObject popTxt = SpawnWorldPopText(r, "ĐOÀNG! BỐC 5 LÁ!", hitTop + Vector3.up * 1.25f, new Color(1f, 0.95f, 0.28f));
+
+                // Char the struck umbrella black & briefly char victim's face with rising smoke!
                 if (victimUmbrella != null)
                 {
                     foreach (Renderer ren in victimUmbrella.GetComponentsInChildren<Renderer>())
-                        ren.sharedMaterial = GetMat(new Color(0.10f, 0.10f, 0.12f), false);
+                        ren.sharedMaterial = GetMat(new Color(0.08f, 0.08f, 0.10f), false);
                 }
-                yield return ExpandBurst(r, hitTop, new Color(1f, 0.94f, 0.35f), 18, 2.2f, 0.95f);
+                Transform vBody = struckChair.CharacterHolder ?? struckChair.ChairAssembly;
+                SaveTransform(vBody);
+                ApplyCharredSootFace(vBody);
+                SpawnBurst(r, hitTop, new Color(1f, 0.95f, 0.42f), 16, 2.2f, unlit: true);
+
+                float strikeDur = 1.15f;
+                el = 0f;
+                while (el < strikeDur)
+                {
+                    float u = el / strikeDur;
+                    bool boltOn = el < 0.46f && (Mathf.FloorToInt(el * 28f) % 2 == 0 || el < 0.16f);
+                    bolt.gameObject.SetActive(boltOn);
+                    tLight.intensity = boltOn ? 15f : Mathf.Lerp(5f, 0f, u);
+                    if (_cam != null)
+                    {
+                        _cam.backgroundColor = boltOn ? new Color(0.52f, 0.58f, 0.78f) : stormBg;
+                        float sh = Mathf.Pow(1f - Mathf.Clamp01(el / 0.55f), 1.6f);
+                        _cam.transform.position = widePos + new Vector3(Mathf.Sin(el * 95f) * 0.26f, Mathf.Cos(el * 110f) * 0.24f, 0f) * sh;
+                    }
+                    float rSc = Mathf.Lerp(0.5f, 4.2f, Mathf.Clamp01(el / 0.48f));
+                    strikeRing.SetActive(el < 0.48f);
+                    strikeRing.transform.localScale = new Vector3(rSc, 0.05f, rSc);
+                    if (vBody != null && el < 0.55f)
+                        vBody.localRotation = Quaternion.Euler(0f, Mathf.Sin(el * 82f) * 18f, Mathf.Cos(el * 74f) * 12f);
+                    if (victimUmbrella != null && el > 0.20f)
+                        victimUmbrella.rotation = Quaternion.Euler(Mathf.Lerp(0f, 24f, u), 0f, Mathf.Lerp(0f, -18f, u));
+                    el += Dt;
+                    yield return null;
+                }
                 DestroyObj(bolt.gameObject);
-                yield return WaitSec(0.35f);
+                DestroyObj(strikeRing);
+                DestroyObj(lGo);
+                DestroyObj(popTxt);
+                RestoreSavedTransforms();
             }
             if (_cam != null) _cam.backgroundColor = _savedCamBg;
+            yield return EaseCameraBack(0.32f);
         }
 
         // ============================================================
-        // 11. AI BIẾT GÌ ĐÂU — 3 Random Comedy Animations (0=phone+whistle, 1=belly run, 2=goofy arms!)
+        // 11. AI BIẾT GÌ ĐÂU — Hero close-up on 3 Random Comedy Skits!
+        //     0 = glowing smartphone + floating 3D notes ♪♫ while whistling away,
+        //     1 = stomach-rumble wave rings + frantic dust-cloud sprint off-stage & back,
+        //     2 = hilarious springy arm-flailing goofy dance with bouncing comic stars!
         // ============================================================
         private IEnumerator AnimAiBietGiDau(Transform r, RocketChair3D chair, int variant, RocketAudioManager audio)
         {
             if (chair == null) yield break;
+            SaveCamera();
             int v = ((variant % 3) + 3) % 3;
             Transform body = chair.CharacterHolder ?? chair.ChairAssembly;
             SaveTransform(body);
             Vector3 p = chair.transform.position;
+            Vector3 fwd = chair.transform.forward;
+            Vector3 right = chair.transform.right;
+
+            Vector3 heroCamPos = p + fwd * 4.45f + right * 0.65f + Vector3.up * 2.05f;
+            Quaternion heroCamRot = Quaternion.LookRotation((p + Vector3.up * 1.42f - heroCamPos).normalized);
+            yield return GlideCameraTo(heroCamPos, heroCamRot, 46f, 0.24f);
 
             if (v == 0)
             {
-                // Fake phone call ring + pickup -> looking away whistling musical notes!
-                if (audio != null) audio.PlayMicro("phone_ring_short", 0.92f);
-                GameObject phone = CreateBox(r, "Phone", p + chair.transform.right * 0.48f + Vector3.up * 1.65f,
-                    new Vector3(0.08f, 0.34f, 0.18f), new Color(0.15f, 0.18f, 0.24f), false);
-                SpawnWorldPopText(r, "Alo? ♪ ♫", p + Vector3.up * 2.75f, new Color(0.62f, 0.95f, 1f));
-                yield return WaitSec(0.48f);
-                if (audio != null) audio.Play("whistle_skip", 0.95f);
-                float el = 0f;
-                while (el < 1.65f)
+                // Glowing smartphone + floating 3D cyan-gold musical notes while looking away whistling!
+                if (audio != null) audio.PlayMicro("phone_ring_short", 0.96f);
+                Transform phone = new GameObject("SmartPhone").transform;
+                phone.SetParent(r, false);
+                phone.position = p + right * 0.56f + fwd * 0.22f + Vector3.up * 1.62f;
+                phone.rotation = chair.transform.rotation * Quaternion.Euler(0f, -20f, -14f);
+                CreateBox(phone, "Case", Vector3.zero, new Vector3(0.06f, 0.36f, 0.20f), new Color(0.14f, 0.16f, 0.22f), false);
+                CreateBox(phone, "Screen", new Vector3(-0.032f, 0f, 0f), new Vector3(0.01f, 0.30f, 0.16f), new Color(0.38f, 0.88f, 1f), true);
+
+                GameObject txt = SpawnWorldPopText(r, "Alo? ♪ ♫", p + Vector3.up * 2.52f, new Color(0.55f, 0.95f, 1f));
+                float ringEl = 0f;
+                while (ringEl < 0.44f)
                 {
-                    if (body != null) body.localRotation = Quaternion.Euler(0f, Mathf.Lerp(0f, 65f, Mathf.Clamp01(el * 2f)), Mathf.Sin(el * 7f) * 6f);
+                    phone.localRotation = chair.transform.rotation * Quaternion.Euler(0f, -20f, -14f + Mathf.Sin(ringEl * 65f) * 10f);
+                    ringEl += Dt;
+                    yield return null;
+                }
+                if (audio != null) audio.Play("whistle_skip", 0.96f);
+                var notes = new List<Transform>();
+                for (int n = 0; n < 4; n++)
+                {
+                    GameObject nt = SpawnWorldPopText(r, n % 2 == 0 ? "♪" : "♫", p + Vector3.up * 1.85f, n % 2 == 0 ? new Color(1f, 0.90f, 0.32f) : new Color(0.45f, 0.95f, 1f));
+                    notes.Add(nt.transform);
+                }
+                float el = 0f;
+                while (el < 1.55f)
+                {
+                    if (body != null) body.localRotation = Quaternion.Euler(Mathf.Sin(el * 6f) * 5f, Mathf.SmoothStep(0f, 68f, Mathf.Clamp01(el * 2.2f)), Mathf.Sin(el * 7f) * 7f);
+                    for (int n = 0; n < notes.Count; n++)
+                    {
+                        float cyc = (el * 0.85f + n * 0.25f) % 1f;
+                        notes[n].position = p + right * (0.25f + cyc * 0.75f + Mathf.Sin(el * 6f + n) * 0.15f) + Vector3.up * (1.75f + cyc * 1.15f);
+                        notes[n].localScale = Vector3.one * Mathf.Sin(cyc * Mathf.PI);
+                    }
                     el += Dt;
                     yield return null;
                 }
-                DestroyObj(phone);
+                DestroyObj(phone.gameObject);
+                DestroyObj(txt);
+                foreach (Transform nt in notes) if (nt != null) DestroyObj(nt.gameObject);
             }
             else if (v == 1)
             {
-                // Loud stomach rumble -> clutch belly & frantic sprint off-stage pretending to need toilet, then sprint back!
-                if (audio != null) audio.PlayMicro("stomach_growl", 0.96f);
-                SpawnWorldPopText(r, "Ọc ọc! Đau bụng quá!!", p + Vector3.up * 2.75f, new Color(1f, 0.82f, 0.32f));
-                yield return WaitSec(0.58f);
-                if (audio != null) audio.Play("cartoon_run", 0.95f);
-                Vector3 awayLocal = new Vector3(0f, 0.65f, -5.8f);
+                // Pulsing stomach rumble wave rings -> clutch belly & frantic cartoon dust-cloud sprint!
+                if (audio != null) audio.PlayMicro("stomach_growl", 1.0f);
+                GameObject txt = SpawnWorldPopText(r, "Ọc ọc! Đau bụng quá!!", p + Vector3.up * 2.52f, new Color(1f, 0.82f, 0.30f));
+                GameObject rumbleRing = CreateGlassCylinder(r, "RumbleRing", p + fwd * 0.42f + Vector3.up * 1.15f,
+                    new Vector3(0.3f, 0.04f, 0.3f), new Color(0.65f, 0.95f, 0.32f, 0.72f), chair.transform.rotation * Quaternion.Euler(90f, 0f, 0f));
                 float el = 0f;
-                while (el < 0.72f)
+                while (el < 0.58f)
                 {
-                    float u = el / 0.72f;
-                    if (body != null)
-                    {
-                        body.localPosition = Vector3.Lerp(new Vector3(0f, 0.65f, 0.04f), awayLocal, u) + Vector3.up * Mathf.Abs(Mathf.Sin(el * 24f)) * 0.25f;
-                        body.localRotation = Quaternion.Euler(24f, 180f, 0f);
-                    }
+                    float rs = 0.25f + ((el * 3.5f) % 1f) * 1.15f;
+                    rumbleRing.transform.localScale = new Vector3(rs, 0.04f, rs);
+                    if (body != null) body.localRotation = Quaternion.Euler(14f, Mathf.Sin(el * 45f) * 8f, 0f);
                     el += Dt;
                     yield return null;
                 }
-                yield return WaitSec(0.38f);
+                DestroyObj(rumbleRing);
+
+                if (audio != null) audio.Play("cartoon_run", 1.0f);
+                Vector3 awayLocal = new Vector3(0f, 0.65f, -5.8f);
+                int lastStep = -1;
                 el = 0f;
-                while (el < 0.68f)
+                while (el < 0.70f)
                 {
-                    float u = el / 0.68f;
+                    float u = el / 0.70f;
                     if (body != null)
                     {
-                        body.localPosition = Vector3.Lerp(awayLocal, new Vector3(0f, 0.65f, 0.04f), u) + Vector3.up * Mathf.Abs(Mathf.Sin(el * 24f)) * 0.22f;
-                        body.localRotation = Quaternion.Euler(14f, 0f, 0f);
+                        body.localPosition = Vector3.Lerp(new Vector3(0f, 0.65f, 0.04f), awayLocal, u) + Vector3.up * Mathf.Abs(Mathf.Sin(el * 26f)) * 0.28f;
+                        body.localRotation = Quaternion.Euler(26f, 180f, Mathf.Sin(el * 24f) * 10f);
+                        int st = Mathf.FloorToInt(u * 5f);
+                        if (st != lastStep) { lastStep = st; SpawnDustPuff(r, body.position + Vector3.down * 0.45f, 0.32f); }
                     }
                     el += Dt;
                     yield return null;
                 }
+                yield return WaitSec(0.32f);
+                el = 0f;
+                while (el < 0.66f)
+                {
+                    float u = el / 0.66f;
+                    if (body != null)
+                    {
+                        body.localPosition = Vector3.Lerp(awayLocal, new Vector3(0f, 0.65f, 0.04f), u) + Vector3.up * Mathf.Abs(Mathf.Sin(el * 26f)) * 0.24f;
+                        body.localRotation = Quaternion.Euler(14f, 0f, Mathf.Sin(el * 24f) * 8f);
+                    }
+                    el += Dt;
+                    yield return null;
+                }
+                DestroyObj(txt);
             }
             else
             {
-                // Wave goofy cartoon arms & wobble innocently!
-                if (audio != null) audio.Play("goofy_boing", 0.95f);
-                SpawnWorldPopText(r, "Ai biết gì đâu~", p + Vector3.up * 2.75f, new Color(0.95f, 0.72f, 1f));
+                // Hilarious springy goofy dance + bouncing comic "?" stars!
+                if (audio != null) audio.Play("goofy_boing", 1.0f);
+                GameObject txt = SpawnWorldPopText(r, "Ai biết gì đâu~", p + Vector3.up * 2.52f, new Color(0.95f, 0.70f, 1f));
+                var qMarks = new List<Transform>();
+                for (int q = 0; q < 4; q++)
+                    qMarks.Add(SpawnWorldPopText(r, "?", p + Vector3.up * 1.9f, q % 2 == 0 ? new Color(1f, 0.88f, 0.30f) : new Color(0.95f, 0.55f, 1f)).transform);
+
                 float el = 0f;
-                while (el < 1.85f)
+                while (el < 1.75f)
                 {
                     if (body != null)
                     {
-                        body.localRotation = Quaternion.Euler(Mathf.Sin(el * 14f) * 14f, Mathf.Sin(el * 9f) * 35f, Mathf.Cos(el * 14f) * 22f);
-                        body.localPosition = new Vector3(0f, 0.65f + Mathf.Abs(Mathf.Sin(el * 11f)) * 0.28f, 0.04f);
+                        float bounce = Mathf.Abs(Mathf.Sin(el * 11f));
+                        body.localRotation = Quaternion.Euler(Mathf.Sin(el * 14f) * 15f, Mathf.Sin(el * 9f) * 38f, Mathf.Cos(el * 14f) * 24f);
+                        body.localPosition = new Vector3(0f, 0.65f + bounce * 0.30f, 0.04f);
+                        body.localScale = new Vector3(1f + (1f - bounce) * 0.08f, 1f + bounce * 0.10f, 1f + (1f - bounce) * 0.08f);
+                    }
+                    for (int q = 0; q < qMarks.Count; q++)
+                    {
+                        float a = el * 3.8f + q * (Mathf.PI * 0.5f);
+                        qMarks[q].position = p + new Vector3(Mathf.Cos(a) * 0.85f, 1.85f + Mathf.Sin(el * 7f + q) * 0.22f, Mathf.Sin(a) * 0.65f);
                     }
                     el += Dt;
                     yield return null;
                 }
+                DestroyObj(txt);
+                foreach (Transform qm in qMarks) if (qm != null) DestroyObj(qm.gameObject);
             }
             RestoreSavedTransforms();
+            yield return EaseCameraBack(0.30f);
         }
 
         // ============================================================
-        // 12. ĂN MÀY — phase 1: plate + bright smile; phase 2: target gives card + censored middle finger + BEEP!; phase 0: both!
+        // 12. ĂN MÀY — Ceramic begging bowl + sparkling pleading puppy-eye stars -> card drops ->
+        //              shaking pixel-mosaic censored hand + red [BEEP!] shockwave!
         // ============================================================
         private IEnumerator AnimAnMay(Transform r, RocketChair3D actorChair, RocketChair3D targetChair, int phase, RocketAudioManager audio)
         {
@@ -2744,85 +2969,134 @@ namespace TikTokBattleChaos.Presentation
             Vector3 a = actorChair.transform.position;
             Vector3 t = targetChair.transform.position;
 
-            GameObject plate = CreateCylinder(r, "BegPlate", a + actorChair.transform.forward * 1.1f + Vector3.up * 1.15f,
-                new Vector3(0.75f, 0.04f, 0.75f), new Color(0.98f, 0.98f, 0.96f), false);
+            // Detailed ceramic begging bowl with rim & shiny coin inside!
+            Transform plate = new GameObject("BegBowl").transform;
+            plate.SetParent(r, false);
+            plate.position = a + actorChair.transform.forward * 1.15f + Vector3.up * 1.15f;
+            CreateCylinder(plate, "DishOuter", Vector3.zero, new Vector3(0.84f, 0.04f, 0.84f), new Color(0.95f, 0.93f, 0.88f), false);
+            CreateCylinder(plate, "DishRim", new Vector3(0f, 0.045f, 0f), new Vector3(0.76f, 0.03f, 0.76f), new Color(0.28f, 0.56f, 0.84f), false);
+            CreateCylinder(plate, "DishCenter", new Vector3(0f, 0.055f, 0f), new Vector3(0.64f, 0.025f, 0.64f), new Color(0.98f, 0.98f, 0.96f), false);
 
             if (phase == 0 || phase == 1)
             {
-                if (audio != null) audio.Play("coin_plate", 0.95f);
-                SpawnWorldPopText(r, "Xin 1 lá nha :D", a + Vector3.up * 2.65f, new Color(1f, 0.88f, 0.36f));
+                if (audio != null) audio.Play("coin_plate", 0.98f);
+                GameObject askTxt = SpawnWorldPopText(r, "Xin 1 lá nha :D", a + Vector3.up * 2.55f, new Color(1f, 0.88f, 0.36f));
+                var puppySparkles = SpawnOrbitSparkles(r, a + Vector3.up * 1.75f, 8);
                 Transform body = actorChair.CharacterHolder;
                 SaveTransform(body);
                 float el = 0f;
-                while (el < 0.95f)
+                while (el < 0.98f)
                 {
-                    if (body != null) body.localPosition = new Vector3(0f, 0.65f + Mathf.Abs(Mathf.Sin(el * 10f)) * 0.18f, 0.04f);
+                    if (body != null) body.localPosition = new Vector3(0f, 0.65f + Mathf.Abs(Mathf.Sin(el * 11f)) * 0.22f, 0.04f);
+                    plate.localPosition = a + actorChair.transform.forward * (1.10f + Mathf.Sin(el * 11f) * 0.14f) + Vector3.up * (1.15f + Mathf.Abs(Mathf.Sin(el * 11f)) * 0.08f);
+                    UpdateOrbitSparkles(puppySparkles, a + Vector3.up * 1.65f, el, 1f);
                     el += Dt;
                     yield return null;
                 }
+                DestroyObj(askTxt);
+                foreach (Transform sp in puppySparkles) if (sp != null) DestroyObj(sp.gameObject);
                 RestoreSavedTransforms();
                 if (phase == 1) yield break;
             }
 
-            // Card drops from target onto the begging plate
-            GameObject card = CreateBox(r, "GiftCard", t + Vector3.up * 1.25f, new Vector3(0.58f, 0.05f, 0.84f), new Color(0.95f, 0.86f, 0.52f), true);
-            yield return ArcMove(card, t + Vector3.up * 1.25f, plate.transform.position + Vector3.up * 0.08f, 1.3f, 0.72f);
+            // Card drops from target onto the begging bowl with golden sparkle!
+            GameObject card = CreateBox(r, "GiftCard", t + Vector3.up * 1.25f, new Vector3(0.58f, 0.05f, 0.84f), new Color(0.96f, 0.86f, 0.48f), true);
+            yield return ArcMove(card, t + Vector3.up * 1.25f, plate.position + Vector3.up * 0.10f, 1.35f, 0.68f);
 
-            // Pixel-censored cartoon hand gesture pops up above target with TV censor BEEP!
-            if (audio != null) audio.PlayMicro("censor_beep", 0.96f);
-            Transform censored = BuildCensoredMiddleFinger(r, t + Vector3.up * 2.35f, targetChair.transform.rotation);
-            SpawnWorldPopText(r, "[BEEP!]", t + Vector3.up * 3.15f, new Color(1f, 0.42f, 0.42f));
-            yield return WaitSec(1.22f);
+            // Pixel-censored cartoon hand pops up angrily shaking with red [BEEP!] & shock ring!
+            if (audio != null) audio.PlayMicro("censor_beep", 1.0f);
+            Transform censored = BuildCensoredMiddleFinger(r, t + Vector3.up * 2.25f, targetChair.transform.rotation);
+            GameObject beepTxt = SpawnWorldPopText(r, "[BEEP!]", t + Vector3.up * 3.10f, new Color(1f, 0.34f, 0.34f));
+            GameObject beepRing = CreateGlassCylinder(r, "BeepRing", t + Vector3.up * 2.55f, new Vector3(0.3f, 0.04f, 0.3f), new Color(1f, 0.24f, 0.24f, 0.72f), Quaternion.Euler(90f, 0f, 0f));
+
+            float bel = 0f;
+            while (bel < 1.15f)
+            {
+                float u = bel / 1.15f;
+                censored.localScale = Vector3.one * (bel < 0.2f ? Mathf.Lerp(0.2f, 1.2f, bel / 0.2f) : 1.05f);
+                censored.rotation = targetChair.transform.rotation * Quaternion.Euler(0f, 0f, Mathf.Sin(bel * 32f) * 10f);
+                float rSc = Mathf.Lerp(0.35f, 2.2f, Mathf.Clamp01(u * 2f));
+                beepRing.SetActive(u < 0.5f);
+                beepRing.transform.localScale = new Vector3(rSc, 0.04f, rSc);
+                bel += Dt;
+                yield return null;
+            }
             DestroyObj(censored.gameObject);
+            DestroyObj(beepTxt);
+            DestroyObj(beepRing);
         }
 
         // ============================================================
-        // 13. NHẮM MẮT CHỌN BỪA — phase 1: magic wave + black cards fly in; phase 2: pick + return; phase 0: full!
+        // 13. NHẮM MẮT CHỌN BỪA — Violet magician rune circle + pitch-black shadow-flame fanning cards ->
+        //                         mysterious shuffle -> chosen card flashes gold & zips to player!
         // ============================================================
         private IEnumerator AnimNhamMatChonBua(Transform r, RocketChair3D actorChair, RocketChair3D targetChair, int phase, RocketAudioManager audio)
         {
             if (actorChair == null || targetChair == null) yield break;
-            Vector3 a = actorChair.transform.position + actorChair.transform.forward * 1.25f + Vector3.up * 1.65f;
+            Vector3 a = actorChair.transform.position + actorChair.transform.forward * 1.45f + Vector3.up * 1.65f;
             Vector3 t = targetChair.transform.position + Vector3.up * 1.35f;
+
+            Transform runeCircle = BuildTimeRing(r, actorChair.transform.position + Vector3.up * 1.55f + actorChair.transform.forward * 0.65f, new Color(0.76f, 0.32f, 1f));
+            runeCircle.localScale = Vector3.one * 0.72f;
 
             GameObject[] darkCards = new GameObject[4];
             for (int i = 0; i < 4; i++)
-                darkCards[i] = CreateBox(r, "BlackCard_" + i, phase == 2 ? a + actorChair.transform.right * ((i - 1.5f) * 0.65f) : t,
-                    new Vector3(0.55f, 0.05f, 0.82f), new Color(0.08f, 0.08f, 0.12f), true);
+            {
+                darkCards[i] = CreateBox(r, "BlackCard_" + i, phase == 2 ? a + actorChair.transform.right * ((i - 1.5f) * 0.68f) : t,
+                    new Vector3(0.56f, 0.055f, 0.84f), new Color(0.06f, 0.05f, 0.10f), true);
+                CreateBox(darkCards[i].transform, "Border", Vector3.zero, new Vector3(1.06f, 0.7f, 1.05f), new Color(0.68f, 0.26f, 1f), true);
+            }
 
             if (phase == 0 || phase == 1)
             {
                 if (audio != null)
                 {
-                    audio.Play("peek_chime", 0.92f);
-                    audio.PlayMicro("magic_whoosh_cards", 0.92f);
+                    audio.Play("peek_chime", 0.94f);
+                    audio.PlayMicro("magic_whoosh_cards", 0.96f);
                 }
-                SpawnBurst(r, actorChair.transform.position + Vector3.up * 1.55f, new Color(0.72f, 0.36f, 1f), 10, 1.0f, unlit: true);
+                SpawnBurst(r, actorChair.transform.position + Vector3.up * 1.55f, new Color(0.76f, 0.34f, 1f), 14, 1.25f, unlit: true);
 
                 float el = 0f;
-                while (el < 0.85f)
+                while (el < 0.88f)
                 {
-                    float u = Mathf.SmoothStep(0f, 1f, el / 0.85f);
+                    float u = Mathf.SmoothStep(0f, 1f, el / 0.88f);
+                    runeCircle.Rotate(0f, Dt * 260f, 0f);
                     for (int i = 0; i < 4; i++)
                     {
-                        Vector3 fan = a + actorChair.transform.right * ((i - 1.5f) * 0.65f);
-                        darkCards[i].transform.position = Vector3.Lerp(t, fan, u) + Vector3.up * Mathf.Sin(u * Mathf.PI) * 0.85f;
+                        Vector3 fan = a + actorChair.transform.right * ((i - 1.5f) * 0.68f) + Vector3.up * (Mathf.Sin((i / 3f) * Mathf.PI) * 0.18f);
+                        darkCards[i].transform.position = Vector3.Lerp(t, fan, u) + Vector3.up * Mathf.Sin(u * Mathf.PI) * 0.95f;
+                        darkCards[i].transform.rotation = actorChair.transform.rotation * Quaternion.Euler(72f, 0f, (1.5f - i) * 10f);
                     }
                     el += Dt;
                     yield return null;
                 }
-                yield return WaitSec(0.45f);
+                // Mysterious back-and-forth shadow shuffle!
+                el = 0f;
+                while (el < 0.55f)
+                {
+                    runeCircle.Rotate(0f, Dt * 340f, 0f);
+                    for (int i = 0; i < 4; i++)
+                    {
+                        float sway = Mathf.Sin(el * 12f + i * 1.4f) * 0.20f;
+                        darkCards[i].transform.position = a + actorChair.transform.right * ((i - 1.5f) * 0.68f + sway) + Vector3.up * (0.12f + Mathf.Cos(el * 10f + i) * 0.10f);
+                    }
+                    el += Dt;
+                    yield return null;
+                }
                 if (phase == 1) yield break;
             }
 
-            // Pick 1 card (turns gold) & remaining 3 fly back!
-            darkCards[1].GetComponent<Renderer>().sharedMaterial = GetMat(new Color(1f, 0.84f, 0.24f), true);
-            if (audio != null) audio.PlayMicro("magic_whoosh_cards", 0.88f, 1.12f);
-            yield return WaitSec(0.55f);
+            // Chosen card flashes blazing gold & zooms to player while the other 3 vanish back!
+            darkCards[1].GetComponent<Renderer>().sharedMaterial = GetMat(new Color(1f, 0.86f, 0.22f), true);
+            SpawnBurst(r, darkCards[1].transform.position, new Color(1f, 0.88f, 0.30f), 12, 1.0f, unlit: true);
+            if (audio != null) audio.PlayMicro("magic_whoosh_cards", 0.92f, 1.15f);
+            yield return WaitSec(0.38f);
             float el2 = 0f;
-            while (el2 < 0.75f)
+            while (el2 < 0.72f)
             {
-                float u = Mathf.SmoothStep(0f, 1f, el2 / 0.75f);
+                float u = Mathf.SmoothStep(0f, 1f, el2 / 0.72f);
+                runeCircle.Rotate(0f, -Dt * 420f, 0f);
+                runeCircle.localScale = Vector3.one * Mathf.Lerp(0.72f, 0.05f, u);
                 darkCards[1].transform.position = Vector3.Lerp(darkCards[1].transform.position, actorChair.transform.position + Vector3.up * 1.15f, u);
                 for (int i = 0; i < 4; i++)
                 {
@@ -2835,149 +3109,388 @@ namespace TikTokBattleChaos.Presentation
         }
 
         // ============================================================
-        // 14. MƯỢN THỌ — phase 1: Gauntlet clank + SNAP reveal; phase 2: pick + 2nd SNAP Time Rewind; phase 0: full!
+        // 14. MƯỢN THỌ — Close-up golden Infinity Gauntlet with 5 pulsing Infinity Stones ->
+        //                1st SNAP shockwave ("TÁCH!") + golden flash -> card theft ->
+        //                2nd SNAP + 3-ring counter-rotating Emerald Time-Rewind Mandala!
         // ============================================================
         private IEnumerator AnimMuonTho(Transform r, RocketChair3D actorChair, RocketChair3D targetChair, int phase, RocketAudioManager audio)
         {
             if (actorChair == null || targetChair == null) yield break;
+            SaveCamera();
             Vector3 a = actorChair.transform.position;
             Vector3 t = targetChair.transform.position;
+            Vector3 aFwd = actorChair.transform.forward;
+            Vector3 aRight = actorChair.transform.right;
 
-            Transform gauntlet = BuildInfinityGauntlet(r, a + actorChair.transform.right * 0.95f + Vector3.up * 1.75f, actorChair.transform.rotation);
+            Vector3 gPos = a + aRight * 0.92f + aFwd * 0.45f + Vector3.up * 1.62f;
+            Transform gauntlet = BuildInfinityGauntlet(r, gPos, actorChair.transform.rotation);
 
             if (phase == 0 || phase == 1)
             {
-                if (audio != null) audio.PlayMicro("gauntlet_clank", 0.96f);
-                yield return WaitSec(0.75f);
+                Vector3 closePos = gPos + aFwd * 3.15f + aRight * 0.55f + Vector3.up * 0.45f;
+                yield return GlideCameraTo(closePos, Quaternion.LookRotation((gPos - closePos).normalized), 42f, 0.24f);
 
-                // FIRST SNAP!
+                if (audio != null) audio.PlayMicro("gauntlet_clank", 1.0f);
+                // Pulse all 5 Infinity Stones brightly in sequence!
+                float chargeDur = 0.72f;
+                float cel = 0f;
+                while (cel < chargeDur)
+                {
+                    float u = cel / chargeDur;
+                    gauntlet.position = gPos + Vector3.up * (Mathf.Sin(u * Mathf.PI) * 0.14f);
+                    for (int s = 0; s < 5; s++)
+                    {
+                        Transform st = gauntlet.Find("Stone_" + s);
+                        if (st == null) continue;
+                        float pulse = u * 5f >= s ? (1.25f + Mathf.Sin(cel * 28f + s) * 0.28f) : 0.75f;
+                        st.localScale = Vector3.one * (0.13f * pulse);
+                    }
+                    cel += Dt;
+                    yield return null;
+                }
+
+                // FIRST SNAP! Golden PointLight + expanding shockwave ring + "TÁCH!"
                 if (audio != null) audio.Play("thanos_snap", 1.0f);
-                SpawnWorldPopText(r, "TÁCH!", a + Vector3.up * 2.95f, new Color(1f, 0.86f, 0.24f));
-                yield return ExpandBurst(r, gauntlet.position, new Color(1f, 0.92f, 0.38f), 14, 1.65f, 0.62f);
-                if (phase == 1) yield break;
+                GameObject snapLightGo = new GameObject("SnapLight");
+                snapLightGo.transform.SetParent(r, false);
+                snapLightGo.transform.position = gPos;
+                Light snapLight = snapLightGo.AddComponent<Light>();
+                snapLight.type = LightType.Point;
+                snapLight.color = new Color(1f, 0.88f, 0.32f);
+                snapLight.range = 12f;
+                snapLight.intensity = 12f;
+
+                GameObject snapRing = CreateGlassCylinder(r, "SnapRing", gPos, new Vector3(0.3f, 0.04f, 0.3f), new Color(1f, 0.90f, 0.35f, 0.38f), Quaternion.LookRotation((closePos - gPos).normalized) * Quaternion.Euler(90f, 0f, 0f));
+                GameObject popTxt = SpawnWorldPopText(r, "TÁCH!", a + Vector3.up * 2.28f, new Color(1f, 0.88f, 0.24f));
+                SpawnBurst(r, gPos, new Color(1f, 0.92f, 0.38f), 18, 1.85f, unlit: true);
+
+                float sel = 0f;
+                while (sel < 0.56f)
+                {
+                    float u = sel / 0.56f;
+                    snapLight.intensity = (1f - u) * 12f;
+                    float rs = Mathf.Lerp(0.35f, 3.8f, u);
+                    snapRing.transform.localScale = new Vector3(rs, 0.04f, rs);
+                    gauntlet.rotation = actorChair.transform.rotation * Quaternion.Euler(-16f * Mathf.Sin(u * Mathf.PI), 0f, 0f);
+                    sel += Dt;
+                    yield return null;
+                }
+                DestroyObj(snapLightGo);
+                DestroyObj(snapRing);
+                DestroyObj(popTxt);
+                if (phase == 1) { yield return EaseCameraBack(0.28f); yield break; }
             }
 
-            // Chosen card zooms to actor
-            GameObject card = CreateBox(r, "SoulCard", t + Vector3.up * 1.35f, new Vector3(0.60f, 0.05f, 0.88f), new Color(1f, 0.80f, 0.24f), true);
-            yield return ArcMove(card, t + Vector3.up * 1.35f, a + Vector3.up * 1.25f, 1.4f, 0.68f);
+            // Wide shot for golden card flight + 2nd SNAP Emerald Time-Rewind Mandala!
+            Vector3 midPt = (a + t) * 0.5f + Vector3.up * 1.45f;
+            ComputeViewerSideCam(midPt, 7.2f, 3.1f, out Vector3 midCamPos, out Quaternion midCamRot);
+            yield return GlideCameraTo(midCamPos, midCamRot, 48f, 0.24f);
 
-            // SECOND SNAP + EMERALD TIME-REWIND VORTEX!
+            GameObject card = CreateBox(r, "SoulCard", t + Vector3.up * 1.35f, new Vector3(0.62f, 0.055f, 0.90f), new Color(1f, 0.84f, 0.22f), true);
+            yield return ArcMove(card, t + Vector3.up * 1.35f, a + Vector3.up * 1.25f, 1.55f, 0.62f);
+
+            // SECOND SNAP + 3-RING COUNTER-ROTATING EMERALD TIME-REWIND MANDALA!
             if (audio != null)
             {
-                audio.PlayMicro("thanos_snap", 0.92f, 1.06f);
-                audio.Play("time_rewind", 0.96f);
+                audio.PlayMicro("thanos_snap", 0.96f, 1.06f);
+                audio.Play("time_rewind", 1.0f);
             }
-            Transform rewind = BuildTimeRing(r, t + Vector3.up * 1.45f, new Color(0.22f, 0.96f, 0.56f));
+            GameObject timeLightGo = new GameObject("TimeRewindLight");
+            timeLightGo.transform.SetParent(r, false);
+            timeLightGo.transform.position = t + Vector3.up * 1.65f;
+            Light timeLight = timeLightGo.AddComponent<Light>();
+            timeLight.type = LightType.Point;
+            timeLight.color = new Color(0.20f, 1f, 0.56f);
+            timeLight.range = 10f;
+            timeLight.intensity = 9f;
+
+            Transform ringOuter = BuildTimeRing(r, t + Vector3.up * 1.55f, new Color(0.18f, 0.98f, 0.52f));
+            Transform ringMid = BuildTimeRing(r, t + Vector3.up * 1.55f, new Color(0.55f, 1f, 0.72f));
+            ringMid.localScale = Vector3.one * 0.72f;
+            GameObject rewindPop = SpawnWorldPopText(r, "TUA NGƯỢC THỜI GIAN!", t + Vector3.up * 2.85f, new Color(0.32f, 1f, 0.62f));
+
             float el = 0f;
-            while (el < 1.15f)
+            while (el < 1.18f)
             {
-                rewind.Rotate(0f, -Dt * 580f, 0f);
-                rewind.localScale = Vector3.one * Mathf.Lerp(1.65f, 0.2f, el / 1.15f);
+                float u = el / 1.18f;
+                float env = Mathf.Sin(u * Mathf.PI);
+                ringOuter.Rotate(0f, -Dt * 520f, Dt * 60f);
+                ringMid.Rotate(0f, Dt * 680f, -Dt * 80f);
+                ringOuter.localScale = Vector3.one * Mathf.Lerp(1.75f, 0.18f, u);
+                ringMid.localScale = Vector3.one * Mathf.Lerp(1.25f, 0.10f, u);
+                timeLight.intensity = 9f * env;
                 el += Dt;
                 yield return null;
             }
+            DestroyObj(timeLightGo);
+            DestroyObj(rewindPop);
+            yield return EaseCameraBack(0.32f);
         }
 
         // ============================================================
-        // 15. THIÊN NHÃN — Mechanical shutter opens -> Giant Sky Eye X-ray scans deck!
+        // 15. THIÊN NHÃN — Mechanical brass-steel sky eye with sliding shutters & rotating gears
+        //     locks onto Draw Deck -> Translucent cyan X-Ray scan cone + sweeping laser plane
+        //     illuminates 5 floating hologram card silhouettes!
         // ============================================================
         private IEnumerator AnimThienNhan(Transform r, Vector3 deckPos, RocketAudioManager audio)
         {
-            if (audio != null) audio.PlayMicro("mech_shutter_open", 0.96f);
-            Transform eye = BuildMechanicalSkyEye(r, deckPos + Vector3.up * 4.8f, deckPos);
-            yield return WaitSec(0.55f);
-            if (audio != null) audio.Play("eye_scan", 0.95f);
+            SaveCamera();
+            Vector3 eyePos = deckPos + Vector3.up * 4.25f;
+            ComputeViewerSideCam(deckPos + Vector3.up * 2.15f, 7.6f, 2.35f, out Vector3 eyeCamPos, out Quaternion eyeCamRot);
+            yield return GlideCameraTo(eyeCamPos, eyeCamRot, 50f, 0.26f);
+
+            if (audio != null) audio.PlayMicro("mech_shutter_open", 1.0f);
+            Transform eye = BuildMechanicalSkyEye(r, eyePos, deckPos);
+            Transform shutterL = eye.Find("ShutterL");
+            Transform shutterR = eye.Find("ShutterR");
+            Transform gearOuter = eye.Find("OuterGear");
+            Transform iris = eye.Find("Iris");
+            Transform beam = eye.Find("ScanCone");
+            if (beam != null) beam.gameObject.SetActive(false);
+
+            // Real cyan X-ray spotlight effect above the deck!
+            GameObject eyeLightGo = new GameObject("SkyEyeLight");
+            eyeLightGo.transform.SetParent(r, false);
+            eyeLightGo.transform.position = deckPos + Vector3.up * 1.6f;
+            Light eyeLight = eyeLightGo.AddComponent<Light>();
+            eyeLight.type = LightType.Point;
+            eyeLight.color = new Color(0.24f, 0.94f, 1f);
+            eyeLight.range = 8f;
+            eyeLight.intensity = 0f;
+
+            // Phase 1: Mechanical iris shutters slide dramatically apart (0.48s)
+            float openDur = 0.48f;
             float el = 0f;
-            while (el < 1.75f)
+            while (el < openDur)
             {
-                Transform iris = eye.Find("Iris");
-                if (iris != null) iris.Rotate(0f, 0f, Dt * 210f);
-                Transform beam = eye.Find("ScanCone");
+                float u = Mathf.SmoothStep(0f, 1f, el / openDur);
+                if (shutterL != null) shutterL.localPosition = new Vector3(Mathf.Lerp(-0.28f, -1.05f, u), -0.42f, 0f);
+                if (shutterR != null) shutterR.localPosition = new Vector3(Mathf.Lerp(0.28f, 1.05f, u), -0.42f, 0f);
+                if (gearOuter != null) gearOuter.Rotate(0f, Dt * 140f, 0f);
+                el += Dt;
+                yield return null;
+            }
+
+            // Phase 2: X-Ray cone fires down + horizontal laser scan plane reveals 5 floating hologram cards!
+            if (audio != null) audio.Play("eye_scan", 1.0f);
+            if (beam != null) beam.gameObject.SetActive(true);
+            GameObject scanPlane = CreateGlassCylinder(r, "XRayScanPlane", deckPos + Vector3.up * 0.2f,
+                new Vector3(1.85f, 0.03f, 1.85f), new Color(0.42f, 0.98f, 1f, 0.72f));
+            GameObject popTxt = SpawnWorldPopText(r, "THIÊN NHÃN SOI 5 LÁ!", deckPos + Vector3.up * 2.85f, new Color(0.38f, 0.96f, 1f));
+
+            var holoCards = new GameObject[5];
+            for (int i = 0; i < 5; i++)
+                holoCards[i] = CreateGlassBox(r, "HoloCard_" + i, deckPos + Vector3.up * (0.35f + i * 0.34f),
+                    new Vector3(0.88f, 0.04f, 1.24f), new Color(0.34f, 0.95f, 1f, 0.56f));
+
+            el = 0f;
+            while (el < 1.80f)
+            {
+                float u = el / 1.80f;
+                if (iris != null) iris.Rotate(0f, Dt * 260f, 0f);
+                if (gearOuter != null) gearOuter.Rotate(0f, -Dt * 180f, 0f);
                 if (beam != null)
                 {
-                    float s = 0.85f + Mathf.Sin(el * 18f) * 0.15f;
-                    beam.localScale = new Vector3(1.6f * s, 2.3f, 1.6f * s);
+                    float s = 0.92f + Mathf.Sin(el * 20f) * 0.12f;
+                    beam.localScale = new Vector3(1.85f * s, 2.05f, 1.85f * s);
+                }
+                // Sweeping scan laser ring runs smoothly up & down through the 5 hologram cards!
+                float scanY = 0.25f + Mathf.PingPong(el * 2.2f, 1.95f);
+                scanPlane.transform.position = deckPos + Vector3.up * scanY;
+                eyeLight.intensity = 5.5f + Mathf.Sin(el * 22f) * 1.5f;
+
+                for (int i = 0; i < 5; i++)
+                {
+                    float spread = Mathf.Sin(u * Mathf.PI);
+                    holoCards[i].transform.position = deckPos + Vector3.up * (0.38f + i * 0.38f * spread);
+                    holoCards[i].transform.rotation = Quaternion.Euler(0f, el * 75f + i * 24f, 0f);
                 }
                 el += Dt;
                 yield return null;
             }
+            DestroyObj(eyeLightGo);
+            DestroyObj(scanPlane);
+            DestroyObj(popTxt);
+            yield return EaseCameraBack(0.30f);
         }
 
         // ============================================================
-        // 16. TIẾT LỘ CƠ DUYÊN — Ông Bụt appears beside actor levitating top 3 cards!
+        // 16. TIẾT LỘ CƠ DUYÊN — Golden cloud & lotus aura -> Ông Bụt waves glowing bamboo staff ->
+        //     3 radiant golden cards levitate into a mystical fan with orbiting rune ring & smoothly swap!
         // ============================================================
         private IEnumerator AnimTietLoCoDuyen(Transform r, RocketChair3D actorChair, Vector3 deckPos, RocketAudioManager audio)
         {
+            SaveCamera();
             Vector3 butPos = actorChair != null
-                ? actorChair.transform.position + actorChair.transform.right * 1.55f
+                ? actorChair.transform.position + actorChair.transform.right * 1.65f
                 : deckPos + Vector3.right * 2.2f;
             Quaternion rot = actorChair != null ? actorChair.transform.rotation : Quaternion.identity;
 
+            ComputeViewerSideCam(Vector3.Lerp(deckPos, butPos, 0.45f) + Vector3.up * 1.45f, 7.0f, 2.85f, out Vector3 camP, out Quaternion camR);
+            yield return GlideCameraTo(camP, camR, 48f, 0.26f);
+
             if (audio != null)
             {
-                audio.Play("magic_but", 0.95f);
-                audio.PlayMicro("magic_whoosh_cards", 0.85f);
+                audio.Play("magic_but", 1.0f);
+                audio.PlayMicro("magic_whoosh_cards", 0.90f);
             }
             Transform but = BuildOngBut(r, butPos, rot);
-            GameObject[] cards = new GameObject[3];
-            for (int i = 0; i < 3; i++)
-                cards[i] = CreateBox(r, "ButCard_" + i, deckPos + Vector3.up * 0.2f, new Vector3(0.62f, 0.05f, 0.90f), new Color(1f, 0.90f, 0.45f), true);
+            Transform staff = but.Find("BambooStaff");
+            Transform halo = but.Find("Halo");
+            but.localScale = Vector3.one * 0.1f;
 
+            GameObject butLightGo = new GameObject("ButGoldLight");
+            butLightGo.transform.SetParent(r, false);
+            butLightGo.transform.position = deckPos + Vector3.up * 1.75f;
+            Light butLight = butLightGo.AddComponent<Light>();
+            butLight.type = LightType.Point;
+            butLight.color = new Color(1f, 0.90f, 0.42f);
+            butLight.range = 9f;
+            butLight.intensity = 6f;
+
+            Transform deckRune = BuildTimeRing(r, deckPos + Vector3.up * 0.18f, new Color(1f, 0.88f, 0.34f));
+            deckRune.localScale = Vector3.one * 0.85f;
+            var sparkles = SpawnOrbitSparkles(r, deckPos + Vector3.up * 1.45f, 12);
+            GameObject popTxt = SpawnWorldPopText(r, "TIẾT LỘ CƠ DUYÊN!", deckPos + Vector3.up * 2.65f, new Color(1f, 0.92f, 0.38f));
+
+            GameObject[] cards = new GameObject[3];
+            Color[] cardCols = { new Color(1f, 0.92f, 0.42f), new Color(0.58f, 0.94f, 1f), new Color(1f, 0.68f, 0.42f) };
+            for (int i = 0; i < 3; i++)
+                cards[i] = CreateBox(r, "ButCard_" + i, deckPos + Vector3.up * 0.2f, new Vector3(0.66f, 0.055f, 0.96f), cardCols[i], true);
+
+            float dur = 2.30f;
             float el = 0f;
-            while (el < 2.20f)
+            while (el < dur)
             {
-                float u = el / 2.20f;
+                float u = el / dur;
+                float appear = Mathf.Clamp01(u / 0.18f);
+                but.localScale = Vector3.one * (appear * appear * (3f - 2f * appear));
+                but.position = butPos + Vector3.up * (Mathf.Sin(el * 4.5f) * 0.14f);
+                if (halo != null) halo.Rotate(0f, 0f, Dt * 65f);
+                if (staff != null) staff.localRotation = Quaternion.Euler(Mathf.Sin(el * 6f) * 14f, 0f, Mathf.Cos(el * 5f) * 8f);
+                deckRune.Rotate(0f, Dt * 160f, 0f);
+                UpdateOrbitSparkles(sparkles, deckPos + Vector3.up * 1.55f, el, Mathf.Sin(u * Mathf.PI));
+
                 float lift = Mathf.Sin(u * Mathf.PI) * 1.75f;
                 for (int i = 0; i < 3; i++)
                 {
+                    // Rise into crisp fan -> graceful circular swap -> glide smoothly back!
                     float a = u * Mathf.PI * 2.4f + i * (Mathf.PI * 2f / 3f);
-                    cards[i].transform.position = deckPos + new Vector3(Mathf.Cos(a) * 0.95f * Mathf.Sin(u * Mathf.PI), 0.35f + lift, Mathf.Sin(a) * 0.65f * Mathf.Sin(u * Mathf.PI));
+                    float spread = Mathf.Sin(u * Mathf.PI);
+                    cards[i].transform.position = deckPos + new Vector3(Mathf.Cos(a) * 1.05f * spread, 0.32f + lift, Mathf.Sin(a) * 0.72f * spread);
+                    cards[i].transform.rotation = Quaternion.Euler(65f * spread, el * 90f + i * 120f, 0f);
                 }
-                but.position = butPos + Vector3.up * (Mathf.Sin(el * 4.5f) * 0.14f);
                 el += Dt;
                 yield return null;
             }
+            DestroyObj(butLightGo);
+            DestroyObj(popTxt);
+            foreach (Transform sp in sparkles) if (sp != null) DestroyObj(sp.gameObject);
+            yield return EaseCameraBack(0.30f);
         }
 
         // ============================================================
-        // 17. CHÔN VÙI KHO BÁU — Chest thud -> Map unfolds -> Shovel digs burying chest while 1 card slides to bottom!
+        // 17. CHÔN VÙI KHO BÁU — Banded pirate chest slams -> hinged lid swings open with golden glow ->
+        //     treasure map unrolls -> 3D shovel digs throwing dirt clods while chest sinks & secret card dives to deck bottom!
         // ============================================================
         private IEnumerator AnimChonVuiKhoBau(Transform r, RocketChair3D actorChair, Vector3 deckPos, RocketAudioManager audio)
         {
+            SaveCamera();
             Vector3 cPos = actorChair != null
-                ? actorChair.transform.position + actorChair.transform.forward * 1.35f
+                ? actorChair.transform.position + actorChair.transform.forward * 1.45f
                 : deckPos + Vector3.right * 1.5f;
+            ComputeViewerSideCam(Vector3.Lerp(cPos, deckPos, 0.45f) + Vector3.up * 1.05f, 6.8f, 3.0f, out Vector3 camP, out Quaternion camR);
+            yield return GlideCameraTo(camP, camR, 48f, 0.24f);
 
-            Transform chest = BuildTreasureChest(r, cPos + Vector3.up * 3.8f);
+            Transform chest = BuildTreasureChest(r, cPos + Vector3.up * 4.2f);
+            Transform lidPivot = chest.Find("LidPivot");
             float el = 0f;
-            while (el < 0.48f)
+            while (el < 0.42f)
             {
-                chest.position = Vector3.Lerp(cPos + Vector3.up * 3.8f, cPos + Vector3.up * 0.35f, Mathf.Pow(el / 0.48f, 2f));
+                float u = el / 0.42f;
+                chest.position = Vector3.Lerp(cPos + Vector3.up * 4.2f, cPos + Vector3.up * 0.35f, u * u);
                 el += Dt;
                 yield return null;
             }
-            if (audio != null) audio.PlayMicro("booth_slam", 0.85f, 1.15f);
+            chest.position = cPos + Vector3.up * 0.35f;
+            if (audio != null) audio.PlayMicro("booth_slam", 0.92f, 1.12f);
+            SpawnBurst(r, cPos + Vector3.up * 0.15f, new Color(0.86f, 0.78f, 0.62f), 10, 1.05f, unlit: false);
 
-            // Golden treasure map unfolds + 1 secret card slides silently under deck bottom!
-            if (audio != null) audio.Play("map_unfold", 0.95f);
-            GameObject map = CreateBox(r, "TreasureMap", cPos + Vector3.up * 1.15f, new Vector3(0.95f, 0.04f, 0.65f), new Color(0.96f, 0.84f, 0.52f), true);
-            yield return WaitSec(0.75f);
+            // Hinged lid swings open + golden glow + scroll treasure map with red X unrolls!
+            if (audio != null) audio.Play("map_unfold", 1.0f);
+            GameObject goldLightGo = new GameObject("ChestGoldLight");
+            goldLightGo.transform.SetParent(r, false);
+            goldLightGo.transform.position = cPos + Vector3.up * 0.95f;
+            Light goldLight = goldLightGo.AddComponent<Light>();
+            goldLight.type = LightType.Point;
+            goldLight.color = new Color(1f, 0.84f, 0.26f);
+            goldLight.range = 7f;
+            goldLight.intensity = 6f;
 
-            if (audio != null) audio.PlayMicro("shovel_dig_dirt", 0.96f);
-            GameObject secretCard = CreateBox(r, "BuriedCard", deckPos + Vector3.up * 0.45f, new Vector3(0.62f, 0.05f, 0.90f), new Color(0.42f, 0.72f, 1f), true);
-            GameObject dirt = CreateSphere(r, "DirtMound", cPos + Vector3.up * 0.05f, new Vector3(0.2f, 0.1f, 0.2f), new Color(0.42f, 0.28f, 0.16f), false);
+            Transform map = new GameObject("TreasureMap").transform;
+            map.SetParent(r, false);
+            map.position = cPos + Vector3.up * 1.25f;
+            CreateBox(map, "Parchment", Vector3.zero, new Vector3(1.12f, 0.04f, 0.72f), new Color(0.96f, 0.84f, 0.54f), true);
+            CreateBox(map, "RedX1", new Vector3(0.22f, 0.03f, 0.05f), new Vector3(0.32f, 0.02f, 0.07f), new Color(0.92f, 0.16f, 0.16f), true, Quaternion.Euler(0f, 45f, 0f));
+            CreateBox(map, "RedX2", new Vector3(0.22f, 0.03f, 0.05f), new Vector3(0.32f, 0.02f, 0.07f), new Color(0.92f, 0.16f, 0.16f), true, Quaternion.Euler(0f, -45f, 0f));
+            map.localScale = new Vector3(0.1f, 1f, 1f);
+
+            GameObject popTxt = SpawnWorldPopText(r, "CHÔN XUỐNG ĐÁY!", cPos + Vector3.up * 2.25f, new Color(1f, 0.86f, 0.34f));
 
             el = 0f;
-            while (el < 1.32f)
+            while (el < 0.72f)
             {
-                float u = el / 1.32f;
-                chest.position = Vector3.Lerp(cPos + Vector3.up * 0.35f, cPos + Vector3.down * 0.38f, u);
-                dirt.transform.localScale = Vector3.Lerp(new Vector3(0.3f, 0.15f, 0.3f), new Vector3(1.55f, 0.55f, 1.55f), u);
-                map.transform.localScale = Vector3.one * Mathf.Lerp(1f, 0.05f, u);
-                secretCard.transform.position = Vector3.Lerp(deckPos + Vector3.up * 0.45f, deckPos + Vector3.down * 0.20f, u);
+                float u = Mathf.SmoothStep(0f, 1f, el / 0.72f);
+                if (lidPivot != null) lidPivot.localRotation = Quaternion.Euler(Mathf.Lerp(0f, -72f, u), 0f, 0f);
+                map.localScale = new Vector3(Mathf.Lerp(0.1f, 1.0f, u), 1f, 1f);
+                map.position = cPos + Vector3.up * (1.15f + Mathf.Sin(el * 5f) * 0.08f);
                 el += Dt;
                 yield return null;
             }
+
+            // 3D Shovel digs tossing flying dirt clods while chest sinks & secret card dives under deck bottom!
+            if (audio != null) audio.PlayMicro("shovel_dig_dirt", 1.0f);
+            Transform shovel = new GameObject("DigShovel").transform;
+            shovel.SetParent(r, false);
+            shovel.position = cPos + Vector3.right * 0.85f + Vector3.up * 0.95f;
+            CreateCylinder(shovel, "Handle", new Vector3(0f, 0.35f, 0f), new Vector3(0.06f, 0.55f, 0.06f), new Color(0.58f, 0.36f, 0.16f), false);
+            CreateBox(shovel, "Blade", new Vector3(0f, -0.25f, 0f), new Vector3(0.28f, 0.36f, 0.05f), new Color(0.68f, 0.72f, 0.78f), false);
+
+            GameObject secretCard = CreateBox(r, "BuriedCard", deckPos + Vector3.up * 0.52f, new Vector3(0.66f, 0.055f, 0.96f), new Color(0.36f, 0.84f, 1f), true);
+            GameObject dirt = CreateSphere(r, "DirtMound", cPos + Vector3.up * 0.05f, new Vector3(0.2f, 0.1f, 0.2f), new Color(0.40f, 0.26f, 0.14f), false);
+
+            var clods = new List<(Transform tr, Vector3 orig, Vector3 vel, float delay, float life)>();
+            for (int i = 0; i < 14; i++)
+            {
+                float a = (i / 14f) * Mathf.PI * 2f;
+                GameObject cl = CreateBox(r, "DirtClod_" + i, cPos + Vector3.up * 0.25f, Vector3.one * 0.14f, new Color(0.38f, 0.24f, 0.12f), false);
+                cl.SetActive(false);
+                clods.Add((cl.transform, cPos + Vector3.up * 0.25f, new Vector3(Mathf.Cos(a) * 1.8f, 2.2f + (i % 3) * 0.55f, Mathf.Sin(a) * 1.8f), (i % 5) * 0.20f, 0.52f));
+            }
+
+            el = 0f;
+            while (el < 1.35f)
+            {
+                float u = el / 1.35f;
+                if (lidPivot != null) lidPivot.localRotation = Quaternion.Euler(Mathf.Lerp(-72f, 0f, Mathf.Clamp01(u * 2.5f)), 0f, 0f);
+                chest.position = Vector3.Lerp(cPos + Vector3.up * 0.35f, cPos + Vector3.down * 0.45f, u);
+                dirt.transform.localScale = Vector3.Lerp(new Vector3(0.3f, 0.15f, 0.3f), new Vector3(1.65f, 0.58f, 1.65f), u);
+                map.localScale = Vector3.one * Mathf.Lerp(1f, 0.02f, Mathf.Clamp01(u * 1.6f));
+                shovel.rotation = Quaternion.Euler(0f, 0f, 25f + Mathf.Sin(el * 18f) * 32f);
+                goldLight.intensity = 6f * (1f - u);
+
+                // Secret card gracefully arcs outward & dives straight underneath the bottom of the Draw Deck!
+                float diveX = Mathf.Sin(u * Mathf.PI) * 0.95f;
+                secretCard.transform.position = Vector3.Lerp(deckPos + Vector3.up * 0.52f, deckPos + Vector3.down * 0.18f, u) + Vector3.right * diveX;
+                UpdatePhysicsDroplets(clods, el, -10f);
+                el += Dt;
+                yield return null;
+            }
+            DestroyObj(shovel.gameObject);
+            DestroyObj(goldLightGo);
+            DestroyObj(popTxt);
+            foreach (var cl in clods) if (cl.tr != null) DestroyObj(cl.tr.gameObject);
+            yield return EaseCameraBack(0.30f);
         }
 
         // ============================================================
@@ -3202,74 +3715,164 @@ namespace TikTokBattleChaos.Presentation
         }
 
         // ============================================================
-        // 19. XÁO TRỘN TƯƠNG LAI — Fast clock ticking + Golden time vortex spins above deck!
+        // 19. XÁO TRỘN TƯƠNG LAI — Glowing golden celestial clockface + 16 cards erupt into a twin-helix
+        //     golden tornado vortex spinning around fast clock hands -> snap-slam back into deck!
         // ============================================================
         private IEnumerator AnimXaoTronTuongLai(Transform r, Vector3 deckPos, RocketAudioManager audio)
         {
+            SaveCamera();
+            ComputeViewerSideCam(deckPos + Vector3.up * 1.45f, 6.4f, 2.75f, out Vector3 camP, out Quaternion camR);
+            yield return GlideCameraTo(camP, camR, 48f, 0.24f);
+
             if (audio != null)
             {
-                audio.PlayMicro("clock_tick_fast", 0.95f);
-                audio.Play("card_shuffle", 0.92f);
+                audio.PlayMicro("clock_tick_fast", 1.0f);
+                audio.Play("card_shuffle", 0.96f);
             }
-            Transform clock = BuildTimeRing(r, deckPos + Vector3.up * 1.45f, new Color(1f, 0.82f, 0.24f));
-            GameObject[] orbitCards = new GameObject[10];
-            for (int i = 0; i < 10; i++)
-                orbitCards[i] = CreateBox(r, "OrbCard_" + i, deckPos, new Vector3(0.52f, 0.04f, 0.76f), new Color(0.98f, 0.90f, 0.68f), true);
 
+            GameObject clockLightGo = new GameObject("ClockGoldLight");
+            clockLightGo.transform.SetParent(r, false);
+            clockLightGo.transform.position = deckPos + Vector3.up * 1.65f;
+            Light clockLight = clockLightGo.AddComponent<Light>();
+            clockLight.type = LightType.Point;
+            clockLight.color = new Color(1f, 0.85f, 0.30f);
+            clockLight.range = 8f;
+            clockLight.intensity = 6f;
+
+            Transform clock = BuildTimeRing(r, deckPos + Vector3.up * 1.55f, new Color(1f, 0.84f, 0.24f));
+            Transform handH = clock.Find("HandH");
+            Transform handM = clock.Find("HandM");
+            GameObject popTxt = SpawnWorldPopText(r, "XÁO TRỘN TƯƠNG LAI!", deckPos + Vector3.up * 2.85f, new Color(1f, 0.88f, 0.30f));
+
+            const int cardN = 16;
+            GameObject[] orbitCards = new GameObject[cardN];
+            for (int i = 0; i < cardN; i++)
+                orbitCards[i] = CreateBox(r, "OrbCard_" + i, deckPos, new Vector3(0.54f, 0.045f, 0.78f),
+                    i % 2 == 0 ? new Color(1f, 0.90f, 0.56f) : new Color(0.96f, 0.52f, 0.26f), true);
+
+            float dur = 2.05f;
             float el = 0f;
-            while (el < 1.95f)
+            while (el < dur)
             {
-                float u = el / 1.95f;
-                float spread = Mathf.Sin(u * Mathf.PI) * 1.55f;
-                clock.Rotate(0f, Dt * 380f, 0f);
-                for (int i = 0; i < 10; i++)
+                float u = el / dur;
+                float env = Mathf.Sin(u * Mathf.PI);
+                float spread = env * 1.85f;
+                clock.Rotate(0f, Dt * 210f, 0f);
+                clock.localScale = Vector3.one * (0.4f + env * 0.95f);
+                if (handH != null) handH.Rotate(0f, Dt * 420f, 0f);
+                if (handM != null) handM.Rotate(0f, Dt * 1100f, 0f);
+                clockLight.intensity = 7f * env;
+
+                for (int i = 0; i < cardN; i++)
                 {
-                    float a = u * Mathf.PI * 4.5f + i * (Mathf.PI * 2f / 10f);
-                    orbitCards[i].transform.position = deckPos + new Vector3(Mathf.Cos(a) * spread, 0.25f + (i * 0.14f) * Mathf.Sin(u * Mathf.PI), Mathf.Sin(a) * spread);
-                    orbitCards[i].transform.Rotate(0f, Dt * 300f, 0f);
+                    float helix = (i % 2 == 0 ? 1f : -1f);
+                    float a = u * Mathf.PI * 5.2f * helix + i * (Mathf.PI * 2f / cardN);
+                    float y = 0.25f + (i / (float)cardN) * 2.15f * env;
+                    orbitCards[i].transform.position = deckPos + new Vector3(Mathf.Cos(a) * spread, y, Mathf.Sin(a) * spread);
+                    orbitCards[i].transform.rotation = Quaternion.Euler(45f * env, -a * Mathf.Rad2Deg, 25f * env * helix);
                 }
                 el += Dt;
                 yield return null;
             }
+
+            // Golden shockwave ring as all 16 cards snap cleanly back into deck!
+            GameObject snapRing = CreateGlassCylinder(r, "ShuffleSnapRing", deckPos + Vector3.up * 0.15f,
+                new Vector3(0.4f, 0.03f, 0.4f), new Color(1f, 0.88f, 0.32f, 0.80f));
+            float sel = 0f;
+            while (sel < 0.34f)
+            {
+                float su = sel / 0.34f;
+                float rs = Mathf.Lerp(0.5f, 3.2f, su);
+                snapRing.transform.localScale = new Vector3(rs, 0.03f, rs);
+                sel += Dt;
+                yield return null;
+            }
+            DestroyObj(snapRing);
+            DestroyObj(clockLightGo);
+            DestroyObj(popTxt);
+            yield return EaseCameraBack(0.28f);
         }
 
         // ============================================================
-        // 20. MÒ KIM ĐÁY BỂ — Spider-Man "THWIP!" web shoots to bottom card of deck & yanks it back!
+        // 20. MÒ KIM ĐÁY BỂ — Spider-Man 🤟 wrist pose shoots triple-strand braided silk web with web-splat
+        //     rings underneath Draw Deck, builds elastic pull tension & whips glowing bottom card straight back!
         // ============================================================
         private IEnumerator AnimMoKimDayBe(Transform r, RocketChair3D actorChair, Vector3 deckPos, RocketAudioManager audio)
         {
-            Vector3 handPos = actorChair != null ? actorChair.transform.position + Vector3.up * 1.35f : new Vector3(0f, 1.35f, -3.55f);
-            Vector3 botDeck = deckPos + Vector3.down * 0.18f;
+            SaveCamera();
+            Vector3 handPos = actorChair != null
+                ? actorChair.transform.position + actorChair.transform.forward * 0.65f + Vector3.up * 1.42f
+                : new Vector3(0f, 1.42f, -3.55f);
+            Vector3 botDeck = deckPos + Vector3.down * 0.14f;
+            Vector3 dirToDeck = (botDeck - handPos).normalized;
 
+            ComputeViewerSideCam(Vector3.Lerp(handPos, botDeck, 0.50f) + Vector3.up * 0.65f, 6.2f, 2.55f, out Vector3 camP, out Quaternion camR);
+            yield return GlideCameraTo(camP, camR, 48f, 0.22f);
+
+            // Spider-Man 🤟 wrist pose!
+            Transform webHand = BuildWebShooterHand(r, handPos, Quaternion.LookRotation(dirToDeck));
             if (audio != null) audio.PlayMicro("spider_thwip", 1.0f);
-            GameObject web = CreateBeam(r, "SpiderWeb", handPos, handPos, 0.065f, new Color(0.96f, 0.97f, 1f));
-            GameObject botCard = CreateBox(r, "BottomCard", botDeck, new Vector3(0.68f, 0.06f, 0.96f), new Color(0.32f, 0.94f, 0.62f), true);
 
-            // Shoot web outward cleanly (0.52s)
+            // Triple-strand braided silk web beams!
+            GameObject webMain = CreateBeam(r, "SpiderWebMain", handPos, handPos, 0.055f, Color.white);
+            GameObject webStrandA = CreateBeam(r, "SpiderWebA", handPos, handPos, 0.028f, new Color(0.92f, 0.96f, 1f));
+            GameObject webStrandB = CreateBeam(r, "SpiderWebB", handPos, handPos, 0.028f, new Color(0.92f, 0.96f, 1f));
+            GameObject botCard = CreateBox(r, "BottomCard", botDeck, new Vector3(0.68f, 0.06f, 0.98f), new Color(0.28f, 0.96f, 0.62f), true);
+
+            // Shoot braided silk web straight under the deck (0.44s)
             float el = 0f;
-            while (el < 0.52f)
+            while (el < 0.44f)
             {
-                UpdateBeam(web, handPos, Vector3.Lerp(handPos, botDeck, el / 0.52f), 0.065f);
+                float u = el / 0.44f;
+                Vector3 tip = Vector3.Lerp(handPos, botDeck, u);
+                UpdateBeam(webMain, handPos, tip, 0.052f);
+                Vector3 side = Vector3.Cross(dirToDeck, Vector3.up).normalized;
+                UpdateBeam(webStrandA, handPos + side * 0.06f, tip + side * (Mathf.Sin(u * 14f) * 0.08f) + Vector3.up * 0.05f, 0.026f);
+                UpdateBeam(webStrandB, handPos - side * 0.06f, tip - side * (Mathf.Cos(u * 14f) * 0.08f) - Vector3.up * 0.05f, 0.026f);
                 el += Dt;
                 yield return null;
             }
-            // Stick glow on bottom card so player clearly sees the web latching under the deck!
-            SpawnBurst(r, botDeck, Color.white, 8, 0.8f, unlit: true);
-            yield return WaitSec(0.36f);
 
-            if (audio != null) audio.Play("spider_web", 0.92f);
-            // Yank bottom card straight back to actor (0.85s)
+            // Crisp sticky web-splat radial burst right onto the bottom card!
+            GameObject splatRing = CreateGlassCylinder(r, "WebSplat", botDeck + Vector3.up * 0.04f,
+                new Vector3(0.95f, 0.025f, 0.95f), new Color(0.96f, 0.98f, 1f, 0.82f));
+            SpawnBurst(r, botDeck, Color.white, 10, 0.95f, unlit: true);
+            GameObject popTxt = SpawnWorldPopText(r, "THWIP! RÚT ĐÁY!", botDeck + Vector3.up * 1.55f, new Color(0.42f, 0.98f, 0.72f));
+            yield return WaitSec(0.32f);
+
+            // Elastic whip yank — card spirals swiftly out from underneath into player's hand!
+            if (audio != null) audio.Play("spider_web", 0.98f);
+            DestroyObj(splatRing);
             el = 0f;
-            while (el < 0.85f)
+            while (el < 0.78f)
             {
-                float u = Mathf.SmoothStep(0f, 1f, el / 0.85f);
-                Vector3 cur = Vector3.Lerp(botDeck, handPos, u) + Vector3.up * Mathf.Sin(u * Mathf.PI) * 0.65f;
+                float u = Mathf.SmoothStep(0f, 1f, el / 0.78f);
+                Vector3 cur = Vector3.Lerp(botDeck, handPos, u) + Vector3.up * Mathf.Sin(u * Mathf.PI) * 0.75f;
                 botCard.transform.position = cur;
-                UpdateBeam(web, handPos, cur, 0.065f);
+                botCard.transform.Rotate(0f, 540f * Dt, 320f * Dt);
+                UpdateBeam(webMain, handPos, cur, 0.048f * (1f - u * 0.5f));
+                UpdateBeam(webStrandA, handPos, cur + Vector3.up * 0.04f, 0.022f);
+                UpdateBeam(webStrandB, handPos, cur - Vector3.up * 0.04f, 0.022f);
                 el += Dt;
                 yield return null;
             }
-            yield return WaitSec(0.35f);
+            DestroyObj(webHand.gameObject);
+            DestroyObj(popTxt);
+            yield return EaseCameraBack(0.28f);
+        }
+
+        private Transform BuildWebShooterHand(Transform parent, Vector3 pos, Quaternion rot)
+        {
+            Transform g = new GameObject("WebShooterHand").transform;
+            g.SetParent(parent, false);
+            g.position = pos;
+            g.rotation = rot;
+            Color suitRed = new Color(0.88f, 0.14f, 0.18f);
+            CreateSphere(g, "Palm", Vector3.zero, new Vector3(0.32f, 0.24f, 0.30f), suitRed, false);
+            CreateCylinder(g, "IndexF", new Vector3(-0.12f, 0.06f, 0.28f), new Vector3(0.08f, 0.22f, 0.08f), suitRed, false, Quaternion.Euler(84f, 0f, 12f));
+            CreateCylinder(g, "PinkyF", new Vector3(0.12f, 0.06f, 0.26f), new Vector3(0.075f, 0.20f, 0.075f), suitRed, false, Quaternion.Euler(84f, 0f, -12f));
+            CreateSphere(g, "Nozzle", new Vector3(0f, -0.06f, 0.16f), Vector3.one * 0.11f, Color.white, true);
+            return g;
         }
 
         // ============================================================
@@ -4101,8 +4704,26 @@ namespace TikTokBattleChaos.Presentation
             Transform g = new GameObject("Umbrella").transform;
             g.SetParent(parent, false);
             g.position = pos;
-            CreateCylinder(g, "Shaft", new Vector3(0f, -0.58f, 0f), new Vector3(0.05f, 0.65f, 0.05f), new Color(0.25f, 0.28f, 0.34f), false);
-            CreateSphere(g, "Canopy", new Vector3(0f, 0.08f, 0f), new Vector3(1.85f, 0.52f, 1.85f), canopyColor, false);
+            Color altCol = Color.Lerp(canopyColor, Color.white, 0.72f);
+            Color wood = new Color(0.46f, 0.28f, 0.14f);
+
+            // Sleek shaft + curved wooden J-handle + top ferrule tip!
+            CreateCylinder(g, "Shaft", new Vector3(0f, -0.58f, 0f), new Vector3(0.048f, 0.68f, 0.048f), new Color(0.28f, 0.30f, 0.36f), false);
+            CreateCylinder(g, "TipFerrule", new Vector3(0f, 0.38f, 0f), new Vector3(0.055f, 0.14f, 0.055f), new Color(0.86f, 0.72f, 0.28f), false);
+            CreateCylinder(g, "HandleStem", new Vector3(0.08f, -1.24f, 0f), new Vector3(0.065f, 0.12f, 0.065f), wood, false, Quaternion.Euler(0f, 0f, 65f));
+            CreateSphere(g, "HandleHook", new Vector3(0.16f, -1.20f, 0f), Vector3.one * 0.08f, wood, false);
+
+            // 8-panel alternating striped umbrella dome + ribbed underside spokes!
+            for (int i = 0; i < 8; i++)
+            {
+                float a = (i / 8f) * Mathf.PI * 2f;
+                Color panelCol = i % 2 == 0 ? canopyColor : altCol;
+                CreateSphere(g, "Panel_" + i, new Vector3(Mathf.Cos(a) * 0.42f, 0.08f, Mathf.Sin(a) * 0.42f),
+                    new Vector3(0.88f, 0.46f, 0.88f), panelCol, false);
+                CreateBox(g, "RibTip_" + i, new Vector3(Mathf.Cos(a) * 0.90f, -0.02f, Mathf.Sin(a) * 0.90f),
+                    new Vector3(0.045f, 0.045f, 0.045f), new Color(0.92f, 0.82f, 0.34f), true);
+            }
+            CreateSphere(g, "CanopyCrown", new Vector3(0f, 0.24f, 0f), new Vector3(0.92f, 0.36f, 0.92f), canopyColor, false);
             return g;
         }
 
@@ -4110,12 +4731,24 @@ namespace TikTokBattleChaos.Presentation
         {
             Transform g = new GameObject("LightningBolt").transform;
             g.SetParent(parent, false);
+            Material haloMat = GetTransparentMat(new Color(0.55f, 0.92f, 1f, 0.52f));
             Vector3 prev = top;
-            for (int i = 1; i <= 5; i++)
+            for (int i = 1; i <= 7; i++)
             {
-                float u = i / 5f;
-                Vector3 next = Vector3.Lerp(top, bottom, u) + (i < 5 ? new Vector3((i % 2 == 0 ? 1 : -1) * 0.45f, 0f, 0f) : Vector3.zero);
-                CreateBeam(g, "BoltSeg_" + i, prev, next, 0.22f, new Color(1f, 0.96f, 0.35f));
+                float u = i / 7f;
+                Vector3 next = Vector3.Lerp(top, bottom, u) + (i < 7 ? new Vector3((i % 2 == 0 ? 1 : -1) * 0.48f, 0f, (i % 3 - 1) * 0.24f) : Vector3.zero);
+                CreateBeam(g, "BoltCore_" + i, prev, next, 0.14f, Color.white);
+                GameObject h = CreateBeam(g, "BoltHalo_" + i, prev, next, 0.38f, new Color(1f, 0.96f, 0.42f));
+                h.GetComponent<Renderer>().sharedMaterial = haloMat;
+
+                // Side branching lightning fork on mid segments!
+                if (i == 3 || i == 5)
+                {
+                    Vector3 forkEnd = next + new Vector3(i == 3 ? 1.15f : -1.05f, -1.15f, 0.35f);
+                    CreateBeam(g, "ForkCore_" + i, next, forkEnd, 0.065f, Color.white);
+                    GameObject fh = CreateBeam(g, "ForkHalo_" + i, next, forkEnd, 0.18f, new Color(0.65f, 0.94f, 1f));
+                    fh.GetComponent<Renderer>().sharedMaterial = haloMat;
+                }
                 prev = next;
             }
             return g;
@@ -4142,29 +4775,39 @@ namespace TikTokBattleChaos.Presentation
             g.SetParent(parent, false);
             g.position = pos;
             g.rotation = rot;
-            Color gold = new Color(0.98f, 0.78f, 0.18f);
-            CreateBox(g, "Cuff", new Vector3(0f, -0.35f, 0f), new Vector3(0.42f, 0.48f, 0.36f), gold, false);
-            CreateBox(g, "Fist", Vector3.zero, new Vector3(0.48f, 0.44f, 0.32f), gold, false);
+            Color gold = new Color(0.98f, 0.76f, 0.16f);
+            Color darkGold = new Color(0.76f, 0.54f, 0.10f);
 
-            // 5 glowing Infinity Stones!
+            // Sculpted armored golden gauntlet forearm cuff + knuckle plates + articulated fingers!
+            CreateCylinder(g, "ForearmCuff", new Vector3(0f, -0.36f, 0f), new Vector3(0.40f, 0.28f, 0.34f), gold, false);
+            CreateCylinder(g, "WristTrim", new Vector3(0f, -0.14f, 0f), new Vector3(0.44f, 0.06f, 0.38f), darkGold, false);
+            CreateBox(g, "HandPlate", new Vector3(0f, 0.06f, 0f), new Vector3(0.48f, 0.36f, 0.26f), gold, false);
+            for (int f = 0; f < 4; f++)
+            {
+                float fx = (f - 1.5f) * 0.115f;
+                CreateCylinder(g, "Finger_" + f, new Vector3(fx, 0.34f, 0.02f), new Vector3(0.085f, 0.14f, 0.09f), gold, false);
+            }
+            CreateCylinder(g, "Thumb", new Vector3(-0.26f, 0.12f, 0.12f), new Vector3(0.09f, 0.14f, 0.09f), gold, false, Quaternion.Euler(0f, 0f, 48f));
+
+            // 5 glowing faceted Infinity Stones!
             Color[] stones =
             {
-                new Color(1f, 0.18f, 0.18f),   // Reality Red
-                new Color(0.20f, 0.55f, 1f),   // Space Blue
-                new Color(1f, 0.90f, 0.16f),   // Mind Yellow
-                new Color(0.76f, 0.26f, 1f),   // Power Purple
-                new Color(0.20f, 0.96f, 0.45f) // Time Green
+                new Color(1f, 0.16f, 0.16f),   // Reality Red
+                new Color(0.18f, 0.56f, 1f),   // Space Blue
+                new Color(1f, 0.92f, 0.16f),   // Mind Yellow
+                new Color(0.78f, 0.22f, 1f),   // Power Purple
+                new Color(0.18f, 0.98f, 0.48f) // Time Green
             };
             Vector3[] offs =
             {
-                new Vector3(-0.18f, 0.12f, 0.18f),
-                new Vector3(-0.06f, 0.15f, 0.18f),
-                new Vector3(0.06f, 0.15f, 0.18f),
-                new Vector3(0.18f, 0.12f, 0.18f),
-                new Vector3(0f, -0.02f, 0.19f)
+                new Vector3(-0.18f, 0.16f, 0.15f),
+                new Vector3(-0.06f, 0.18f, 0.15f),
+                new Vector3(0.06f, 0.18f, 0.15f),
+                new Vector3(0.18f, 0.16f, 0.15f),
+                new Vector3(-0.24f, 0.02f, 0.16f)
             };
             for (int i = 0; i < 5; i++)
-                CreateSphere(g, "Stone_" + i, offs[i], Vector3.one * 0.12f, stones[i], true);
+                CreateSphere(g, "Stone_" + i, offs[i], Vector3.one * 0.13f, stones[i], true);
             return g;
         }
 
@@ -4173,12 +4816,31 @@ namespace TikTokBattleChaos.Presentation
             Transform g = new GameObject("MechanicalSkyEye").transform;
             g.SetParent(parent, false);
             g.position = pos;
-            CreateSphere(g, "BrassHousing", Vector3.zero, new Vector3(2.4f, 1.35f, 1.35f), new Color(0.84f, 0.64f, 0.24f), false);
-            Transform iris = CreateCylinder(g, "Iris", new Vector3(0f, -0.58f, 0f), new Vector3(1.15f, 0.14f, 1.15f), new Color(0.26f, 0.92f, 1f), true).transform;
-            CreateSphere(iris, "Pupil", new Vector3(0f, -0.25f, 0f), new Vector3(0.42f, 0.42f, 0.42f), Color.white, true);
-            // Translucent cyan X-ray scan cone pointing straight down onto draw deck!
-            GameObject cone = CreateCylinder(g, "ScanCone", (targetPos - pos) * 0.5f, new Vector3(1.6f, 2.3f, 1.6f), new Color(0.24f, 0.92f, 1f), true);
-            cone.GetComponent<Renderer>().sharedMaterial = GetTransparentMat(new Color(0.24f, 0.92f, 1f, 0.28f));
+            Color brass = new Color(0.84f, 0.64f, 0.22f);
+            Color steel = new Color(0.28f, 0.32f, 0.38f);
+
+            // Armored brass-steel housing + rotating toothed gear ring + sliding iris shutters!
+            CreateSphere(g, "BrassHousing", Vector3.zero, new Vector3(2.45f, 1.25f, 1.45f), brass, false);
+            CreateCylinder(g, "SteelBezel", new Vector3(0f, -0.35f, 0f), new Vector3(1.55f, 0.18f, 1.55f), steel, false);
+
+            Transform outerGear = new GameObject("OuterGear").transform;
+            outerGear.SetParent(g, false);
+            outerGear.localPosition = new Vector3(0f, -0.45f, 0f);
+            for (int i = 0; i < 12; i++)
+            {
+                float a = (i / 12f) * Mathf.PI * 2f;
+                CreateBox(outerGear, "Tooth_" + i, new Vector3(Mathf.Cos(a) * 0.92f, 0f, Mathf.Sin(a) * 0.92f),
+                    new Vector3(0.16f, 0.12f, 0.16f), brass, false, Quaternion.Euler(0f, -a * Mathf.Rad2Deg, 0f));
+            }
+
+            // Sliding twin mechanical eyelids/shutters
+            CreateBox(g, "ShutterL", new Vector3(-0.28f, -0.42f, 0f), new Vector3(0.75f, 0.12f, 1.15f), steel, false);
+            CreateBox(g, "ShutterR", new Vector3(0.28f, -0.42f, 0f), new Vector3(0.75f, 0.12f, 1.15f), steel, false);
+
+            Transform iris = CreateCylinder(g, "Iris", new Vector3(0f, -0.56f, 0f), new Vector3(1.18f, 0.12f, 1.18f), new Color(0.22f, 0.92f, 1f), true).transform;
+            CreateSphere(iris, "Pupil", new Vector3(0f, -0.25f, 0f), new Vector3(0.45f, 0.45f, 0.45f), Color.white, true);
+
+            GameObject cone = CreateGlassCylinder(g, "ScanCone", (targetPos - pos) * 0.5f, new Vector3(1.85f, 2.05f, 1.85f), new Color(0.24f, 0.94f, 1f, 0.26f));
             return g;
         }
 
@@ -4188,13 +4850,36 @@ namespace TikTokBattleChaos.Presentation
             g.SetParent(parent, false);
             g.position = pos;
             g.rotation = rot;
-            CreateSphere(g, "Cloud", new Vector3(0f, 0.25f, 0f), new Vector3(1.45f, 0.35f, 1.15f), new Color(1f, 0.96f, 0.84f), true);
-            CreateCylinder(g, "GoldRobe", new Vector3(0f, 1.05f, 0f), new Vector3(0.68f, 0.68f, 0.68f), new Color(0.96f, 0.78f, 0.24f), false);
-            CreateSphere(g, "Head", new Vector3(0f, 1.92f, 0f), Vector3.one * 0.52f, new Color(0.98f, 0.84f, 0.68f), false);
-            CreateSphere(g, "HairBun", new Vector3(0f, 2.24f, -0.05f), Vector3.one * 0.28f, Color.white, false);
-            CreateBox(g, "WhiteBeard", new Vector3(0f, 1.48f, 0.26f), new Vector3(0.32f, 0.62f, 0.14f), Color.white, false);
-            CreateCylinder(g, "Halo", new Vector3(0f, 2.02f, -0.28f), new Vector3(0.92f, 0.05f, 0.92f), new Color(1f, 0.92f, 0.38f), true, Quaternion.Euler(90f, 0f, 0f));
-            CreateCylinder(g, "BambooStaff", new Vector3(0.55f, 1.25f, 0.18f), new Vector3(0.08f, 1.15f, 0.08f), new Color(0.45f, 0.72f, 0.32f), false);
+
+            // Fluffy multi-puff golden cloud pedestal!
+            for (int i = 0; i < 6; i++)
+            {
+                float a = (i / 6f) * Mathf.PI * 2f;
+                CreateSphere(g, "CloudPuff_" + i, new Vector3(Mathf.Cos(a) * 0.52f, 0.22f, Mathf.Sin(a) * 0.42f),
+                    new Vector3(0.68f, 0.34f, 0.62f), new Color(1f, 0.97f, 0.86f), true);
+            }
+            CreateCylinder(g, "GoldRobe", new Vector3(0f, 1.05f, 0f), new Vector3(0.72f, 0.68f, 0.68f), new Color(0.96f, 0.78f, 0.22f), false);
+            CreateBox(g, "RobeSash", new Vector3(0f, 0.95f, 0.32f), new Vector3(0.22f, 0.75f, 0.08f), new Color(0.92f, 0.28f, 0.22f), false);
+            CreateSphere(g, "Head", new Vector3(0f, 1.92f, 0f), Vector3.one * 0.54f, new Color(0.99f, 0.85f, 0.70f), false);
+            CreateSphere(g, "HairBun", new Vector3(0f, 2.26f, -0.05f), Vector3.one * 0.30f, Color.white, false);
+            // Layered flowing white beard puffs!
+            CreateSphere(g, "BeardTop", new Vector3(0f, 1.66f, 0.24f), new Vector3(0.42f, 0.28f, 0.22f), Color.white, false);
+            CreateSphere(g, "BeardMid", new Vector3(0f, 1.44f, 0.28f), new Vector3(0.32f, 0.34f, 0.18f), Color.white, false);
+            CreateSphere(g, "BeardTip", new Vector3(0f, 1.22f, 0.28f), new Vector3(0.20f, 0.24f, 0.14f), Color.white, false);
+
+            // Radiant golden sun-halo + glowing bamboo staff with pearl orb!
+            Transform halo = new GameObject("Halo").transform;
+            halo.SetParent(g, false);
+            halo.localPosition = new Vector3(0f, 2.02f, -0.30f);
+            CreateGlassCylinder(halo, "HaloDisc", Vector3.zero, new Vector3(1.10f, 0.04f, 1.10f), new Color(1f, 0.92f, 0.38f, 0.68f), Quaternion.Euler(90f, 0f, 0f));
+            for (int rIdx = 0; rIdx < 8; rIdx++)
+                CreateBox(halo, "Ray_" + rIdx, Vector3.zero, new Vector3(0.08f, 1.38f, 0.03f), new Color(1f, 0.92f, 0.40f), true, Quaternion.Euler(0f, 0f, rIdx * 22.5f));
+
+            Transform staff = new GameObject("BambooStaff").transform;
+            staff.SetParent(g, false);
+            staff.localPosition = new Vector3(0.56f, 1.25f, 0.18f);
+            CreateCylinder(staff, "Pole", Vector3.zero, new Vector3(0.08f, 1.15f, 0.08f), new Color(0.42f, 0.72f, 0.30f), false);
+            CreateSphere(staff, "StaffOrb", new Vector3(0f, 1.24f, 0f), Vector3.one * 0.26f, new Color(1f, 0.94f, 0.45f), true);
             return g;
         }
 
@@ -4203,9 +4888,22 @@ namespace TikTokBattleChaos.Presentation
             Transform g = new GameObject("TreasureChest").transform;
             g.SetParent(parent, false);
             g.position = pos;
-            CreateBox(g, "Body", Vector3.zero, new Vector3(1.05f, 0.62f, 0.72f), new Color(0.56f, 0.32f, 0.14f), false);
-            CreateBox(g, "Lid", new Vector3(0f, 0.42f, -0.25f), new Vector3(1.08f, 0.24f, 0.74f), new Color(0.48f, 0.26f, 0.12f), false, Quaternion.Euler(-38f, 0f, 0f));
-            CreateBox(g, "GoldLock", new Vector3(0f, 0.10f, 0.38f), new Vector3(0.22f, 0.22f, 0.08f), new Color(1f, 0.82f, 0.22f), true);
+            Color wood = new Color(0.56f, 0.30f, 0.12f);
+            Color gold = new Color(1f, 0.82f, 0.20f);
+
+            CreateBox(g, "Body", Vector3.zero, new Vector3(1.08f, 0.62f, 0.74f), wood, false);
+            CreateBox(g, "GoldBandL", new Vector3(-0.36f, 0f, 0f), new Vector3(0.10f, 0.65f, 0.78f), gold, false);
+            CreateBox(g, "GoldBandR", new Vector3(0.36f, 0f, 0f), new Vector3(0.10f, 0.65f, 0.78f), gold, false);
+            CreateBox(g, "GoldLock", new Vector3(0f, 0.12f, 0.39f), new Vector3(0.22f, 0.24f, 0.08f), gold, true);
+            CreateBox(g, "GoldCoins", new Vector3(0f, 0.28f, 0f), new Vector3(0.92f, 0.08f, 0.60f), new Color(1f, 0.88f, 0.26f), true);
+
+            // Articulated hinged lid pivot along the rear top edge!
+            Transform lidPivot = new GameObject("LidPivot").transform;
+            lidPivot.SetParent(g, false);
+            lidPivot.localPosition = new Vector3(0f, 0.31f, -0.37f);
+            CreateBox(lidPivot, "LidCap", new Vector3(0f, 0.12f, 0.37f), new Vector3(1.12f, 0.24f, 0.76f), new Color(0.48f, 0.25f, 0.10f), false);
+            CreateBox(lidPivot, "LidTrimL", new Vector3(-0.36f, 0.12f, 0.37f), new Vector3(0.11f, 0.26f, 0.79f), gold, false);
+            CreateBox(lidPivot, "LidTrimR", new Vector3(0.36f, 0.12f, 0.37f), new Vector3(0.11f, 0.26f, 0.79f), gold, false);
             return g;
         }
 
@@ -4214,14 +4912,19 @@ namespace TikTokBattleChaos.Presentation
             Transform g = new GameObject("TimeRing").transform;
             g.SetParent(parent, false);
             g.position = pos;
+            CreateGlassCylinder(g, "ClockFace", Vector3.zero, new Vector3(2.35f, 0.025f, 2.35f), new Color(col.r, col.g, col.b, 0.22f));
             for (int i = 0; i < 12; i++)
             {
                 float a = (i / 12f) * Mathf.PI * 2f;
-                CreateBox(g, "Tick_" + i, new Vector3(Mathf.Cos(a) * 1.15f, 0f, Mathf.Sin(a) * 1.15f),
+                CreateBox(g, "Tick_" + i, new Vector3(Mathf.Cos(a) * 1.15f, 0.02f, Mathf.Sin(a) * 1.15f),
                     new Vector3(0.14f, 0.08f, 0.26f), col, true, Quaternion.Euler(0f, -a * Mathf.Rad2Deg, 0f));
             }
-            CreateBox(g, "HandH", new Vector3(0.28f, 0.04f, 0f), new Vector3(0.62f, 0.06f, 0.10f), Color.white, true);
-            CreateBox(g, "HandM", new Vector3(0f, 0.05f, 0.42f), new Vector3(0.08f, 0.06f, 0.88f), col, true);
+            Transform handH = new GameObject("HandH").transform;
+            handH.SetParent(g, false);
+            CreateBox(handH, "Bar", new Vector3(0.28f, 0.05f, 0f), new Vector3(0.62f, 0.06f, 0.10f), Color.white, true);
+            Transform handM = new GameObject("HandM").transform;
+            handM.SetParent(g, false);
+            CreateBox(handM, "Bar", new Vector3(0f, 0.06f, 0.42f), new Vector3(0.08f, 0.06f, 0.88f), col, true);
             return g;
         }
 
@@ -4230,20 +4933,27 @@ namespace TikTokBattleChaos.Presentation
             Transform g = new GameObject("OilCan").transform;
             g.SetParent(parent, false);
             g.position = pos;
-            CreateBox(g, "Body", Vector3.zero, new Vector3(0.46f, 0.58f, 0.32f), new Color(0.88f, 0.22f, 0.16f), false);
-            CreateBox(g, "Spout", new Vector3(0.22f, 0.36f, 0f), new Vector3(0.14f, 0.24f, 0.14f), new Color(0.95f, 0.78f, 0.22f), false);
+            Color red = new Color(0.88f, 0.18f, 0.14f);
+            Color gold = new Color(0.98f, 0.80f, 0.20f);
+            CreateBox(g, "Body", Vector3.zero, new Vector3(0.56f, 0.68f, 0.38f), red, false);
+            CreateBox(g, "Stripe", new Vector3(0f, 0.04f, 0f), new Vector3(0.58f, 0.18f, 0.40f), gold, true);
+            CreateCylinder(g, "Cap", new Vector3(0f, 0.38f, 0f), new Vector3(0.20f, 0.08f, 0.20f), gold, false);
+            CreateCylinder(g, "Spout", new Vector3(-0.34f, 0.36f, 0f), new Vector3(0.10f, 0.26f, 0.10f), gold, false, Quaternion.Euler(0f, 0f, 52f));
+            CreateBox(g, "HandleTop", new Vector3(0.32f, 0.20f, 0f), new Vector3(0.18f, 0.07f, 0.10f), red, false);
+            CreateBox(g, "HandleSide", new Vector3(0.39f, 0f, 0f), new Vector3(0.07f, 0.42f, 0.10f), red, false);
+            CreateBox(g, "HandleBot", new Vector3(0.32f, -0.20f, 0f), new Vector3(0.18f, 0.07f, 0.10f), red, false);
             return g.gameObject;
         }
 
         private void SpawnSoapBubbles(Transform parent, Vector3 center, int count, float radius)
         {
-            Color[] cols = { new Color(0.75f, 0.96f, 1f), new Color(1f, 0.85f, 0.96f), new Color(0.84f, 1f, 0.92f) };
+            Color[] cols = { new Color(0.75f, 0.96f, 1f, 0.68f), new Color(1f, 0.82f, 0.96f, 0.68f), new Color(0.82f, 1f, 0.92f, 0.68f) };
             for (int i = 0; i < count; i++)
             {
                 float a = i * 2.39996f;
                 float r = radius * ((i % 4 + 1) / 4f);
                 Vector3 p = center + new Vector3(Mathf.Cos(a) * r, (i % 5) * 0.26f - 0.35f, Mathf.Sin(a) * r);
-                CreateSphere(parent, "Bubble_" + i, p, Vector3.one * (0.14f + (i % 3) * 0.07f), cols[i % cols.Length], true);
+                CreateGlassSphere(parent, "Bubble_" + i, p, Vector3.one * (0.14f + (i % 3) * 0.08f), cols[i % cols.Length]);
             }
         }
 
