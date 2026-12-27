@@ -434,5 +434,18 @@ namespace TikTokBattleChaos.Tests.EditMode
             Assert.IsNull(engine.AddLobbyPlayer("p10", "Overflow11", 10, false), "11th player must be rejected at hard cap 10.");
             Assert.AreEqual(10, engine.CreatePublicSnapshot("ROOM10").MaxRoomPlayers);
         }
+
+        [Test]
+        public void All_22_CardTypes_StopVariant_And_CardBack_Have_Valid_ArtAssets()
+        {
+            foreach (RocketCardType cardType in System.Enum.GetValues(typeof(RocketCardType)))
+            {
+                UnityEngine.Texture2D tex = UnityEngine.Resources.Load<UnityEngine.Texture2D>("CardArt/" + cardType);
+                Assert.IsNotNull(tex, $"Missing card artwork texture Resources/CardArt/{cardType}.png");
+                Assert.GreaterOrEqual(tex.width, 128, $"Card artwork {cardType} should be crisp high-res.");
+            }
+            Assert.IsNotNull(UnityEngine.Resources.Load<UnityEngine.Texture2D>("CardArt/ChanDon_Stop"), "Missing STOP variant artwork.");
+            Assert.IsNotNull(UnityEngine.Resources.Load<UnityEngine.Texture2D>("CardArt/CardBack"), "Missing CardBack artwork.");
+        }
     }
 }

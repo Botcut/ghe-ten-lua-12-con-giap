@@ -48,6 +48,8 @@ namespace TikTokBattleChaos.Presentation
         private Transform _tableFelt;
         private Transform _tableGoldTrim;
         private Transform _tableCenterInner;
+        private Material _discardArtMat;
+        private Material _discardBaseMat;
         private readonly Dictionary<int, RocketChair3D> _chairsByPlayerId = new Dictionary<int, RocketChair3D>();
         private readonly List<GameObject> _floorRings = new List<GameObject>();
         private readonly List<Material> _stageMaterials = new List<Material>();
@@ -347,6 +349,7 @@ namespace TikTokBattleChaos.Presentation
             if (pub.RecentEvents == null || pub.RecentEvents.Length == 0)
             {
                 _lastQueuedEventSeq = 0;
+                ResetDiscardPileArt();
             }
             else
             {
@@ -355,6 +358,25 @@ namespace TikTokBattleChaos.Presentation
                 {
                     _lastQueuedEventSeq = 0;
                     _animQueue.Clear();
+                    ResetDiscardPileArt();
+                }
+
+                // Keep 3D discard pile artwork synced with the most recently played card!
+                for (int i = pub.RecentEvents.Length - 1; i >= 0; i--)
+                {
+                    RocketAnimEvent ev = pub.RecentEvents[i];
+                    RocketAnimEventKind k = (RocketAnimEventKind)ev.Kind;
+                    if (k == RocketAnimEventKind.CardEffect ||
+                        k == RocketAnimEventKind.CancelMeme ||
+                        k == RocketAnimEventKind.CounterSwapAttack ||
+                        k == RocketAnimEventKind.DotLuaIgnite ||
+                        k == RocketAnimEventKind.DoDauPour ||
+                        k == RocketAnimEventKind.ElectricShockStart ||
+                        k == RocketAnimEventKind.RainLightningStrike)
+                    {
+                        UpdateDiscardPileArt((RocketCardType)ev.CardType, ev.CardVariant);
+                        break;
+                    }
                 }
 
                 if (UnityEngine.Application.isPlaying)
@@ -694,13 +716,22 @@ namespace TikTokBattleChaos.Presentation
             _tableGoldTrim = AddCyl("TableGoldTrim", _stageRoot, new Vector3(0f, 0.74f, -0.1f), new Vector3(2.4f, 0.025f, 2.4f), new Color(0.84f, 0.66f, 0.26f), 0.58f).transform;
             _tableCenterInner = AddCyl("TableCenterInner", _stageRoot, new Vector3(0f, 0.76f, -0.1f), new Vector3(2.2f, 0.02f, 2.2f), new Color(0.07f, 0.33f, 0.23f), 0.12f).transform;
 
-            // Tall 96-card Draw Deck stack
+            // Tall Draw Deck stack with ornate Rocket Chair 12-Con-Giáp CardBack artwork on top!
             for (int i = 0; i < 6; i++)
                 AddBox("DrawDeck_" + i, _stageRoot, DeckPos + new Vector3(-i * 0.015f, i * 0.055f - 0.10f, i * 0.012f),
-                    new Vector3(0.95f, 0.052f, 1.35f), new Color(0.88f, 0.28f, 0.20f), 0.25f);
+                    new Vector3(0.95f, 0.052f, 1.35f), i == 5 ? new Color(0.11f, 0.15f, 0.27f) : new Color(0.76f, 0.22f, 0.18f), 0.28f);
 
-            AddBox("DiscardCard", _stageRoot, DiscardPos + new Vector3(0f, -0.06f, 0f),
-                new Vector3(0.95f, 0.055f, 1.35f), new Color(0.95f, 0.90f, 0.78f), 0.25f);
+            AddTableCardArtQuad("DrawDeckTopArt",
+                DeckPos + new Vector3(-5 * 0.015f, 5 * 0.055f - 0.10f + 0.029f, 5 * 0.012f),
+                new Vector3(0.86f, 0.86f, 1f), CardArtCatalog.GetCardBackTexture());
+
+            GameObject discardBase = AddBox("DiscardCard", _stageRoot, DiscardPos + new Vector3(0f, -0.06f, 0f),
+                new Vector3(0.95f, 0.055f, 1.35f), new Color(0.16f, 0.20f, 0.30f), 0.28f);
+            _discardBaseMat = discardBase.GetComponent<Renderer>().sharedMaterial;
+
+            _discardArtMat = AddTableCardArtQuad("DiscardTopArt",
+                DiscardPos + new Vector3(0f, -0.06f + 0.031f, 0f),
+                new Vector3(0.86f, 0.86f, 1f), CardArtCatalog.GetCardBackTexture());
 
             _deckLabel = CreateWorldText("DeckLabel", "RÚT: 96", DeckPos + new Vector3(0f, 0.88f, 0f), new Color(1f, 0.92f, 0.70f), 0.045f);
 
@@ -1470,20 +1501,20 @@ namespace TikTokBattleChaos.Presentation
                 }, radius: 10, fontSize: 15);
             _ingameChatPanel.SetActive(false);
 
-            // 5. Soft-Gradient Bottom Hand Dock + Smooth Touch-Scrollable Card Hand + Right-Edge Giant Draw Button!
+            // 5. Soft-Gradient Bottom Hand Dock + Smooth Touch-Scrollable Illustrated Card Hand + Right-Edge Giant Draw Button!
             GameObject bottom = MakePanel(_gamePanel.transform, "BottomTray", new Color(0.03f, 0.04f, 0.08f, 0.92f),
-                new Vector2(0f, 0f), new Vector2(1f, 0f), Vector2.zero, new Vector2(0f, 224f));
+                new Vector2(0f, 0f), new Vector2(1f, 0f), Vector2.zero, new Vector2(0f, 246f));
             Image botImg = bottom.GetComponent<Image>();
             botImg.sprite = UiRoundedStyle.GetVerticalGradientSprite(solidAtBottom: true);
             botImg.raycastTarget = false;
 
             // Touch-swipeable horizontal ScrollRect for hand cards (works effortlessly with 3 OR 12+ cards on phones!)
             _handScrollRect = CreateScrollView(bottom.transform, "HandScroll",
-                new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(14f, 8f), new Vector2(-226f, -4f),
+                new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(14f, 6f), new Vector2(-226f, -2f),
                 horizontal: true, vertical: false, out _handContent);
             HorizontalLayoutGroup handHlg = _handContent.gameObject.AddComponent<HorizontalLayoutGroup>();
             handHlg.spacing = 10f;
-            handHlg.padding = new RectOffset(10, 10, 18, 6);
+            handHlg.padding = new RectOffset(10, 10, 20, 6);
             handHlg.childAlignment = TextAnchor.LowerCenter;
             handHlg.childControlWidth = false;
             handHlg.childControlHeight = false;
@@ -1493,22 +1524,39 @@ namespace TikTokBattleChaos.Presentation
             handCsf.horizontalFit = ContentSizeFitter.FitMode.PreferredSize;
             handCsf.verticalFit = ContentSizeFitter.FitMode.Unconstrained;
 
-            // Giant Right-Edge Thumb-Friendly DRAW Button (edge-anchored -> never clips on any phone!)
+            // Giant Right-Edge Thumb-Friendly DRAW Button (with Rocket Chair CardBack emblem!)
             GameObject drawGo = new GameObject("DrawButton");
             drawGo.transform.SetParent(bottom.transform, false);
             RectTransform drt = drawGo.AddComponent<RectTransform>();
             drt.anchorMin = new Vector2(1f, 0f);
             drt.anchorMax = new Vector2(1f, 0f);
-            drt.offsetMin = new Vector2(-214f, 16f);
-            drt.offsetMax = new Vector2(-14f, 188f);
+            drt.offsetMin = new Vector2(-214f, 14f);
+            drt.offsetMax = new Vector2(-14f, 210f);
             Image dImg = drawGo.AddComponent<Image>();
             UiRoundedStyle.ApplyRounded(dImg, new Color(0.88f, 0.34f, 0.16f), 22);
             _drawButtonBorder = UiRoundedStyle.AddBorder(drawGo.transform, new Color(1f, 0.88f, 0.42f, 0.85f), 22, 4);
             _drawButton = drawGo.AddComponent<Button>();
             _drawButton.onClick.AddListener(OnDrawClicked);
+
+            Sprite backSp = CardArtCatalog.GetCardBackSprite();
+            if (backSp != null)
+            {
+                GameObject dArt = new GameObject("DrawDeckArt");
+                dArt.transform.SetParent(drawGo.transform, false);
+                RectTransform dart = dArt.AddComponent<RectTransform>();
+                dart.anchorMin = new Vector2(0.5f, 0.67f);
+                dart.anchorMax = new Vector2(0.5f, 0.67f);
+                dart.sizeDelta = new Vector2(78f, 78f);
+                Image dArtImg = dArt.AddComponent<Image>();
+                dArtImg.sprite = backSp;
+                dArtImg.preserveAspect = true;
+                dArtImg.raycastTarget = false;
+                UiRoundedStyle.AddBorder(dArt.transform, new Color(1f, 0.90f, 0.45f, 0.72f), 10, 2);
+            }
+
             _drawButtonText = MakeStretchText(drawGo.transform, "Text", "<b>RÚT BÀI</b>\n<size=13>(Kết thúc lượt)</size>", 20,
-                new Vector2(0.06f, 0.08f), new Vector2(0.94f, 0.92f), Color.white, TextAnchor.MiddleCenter);
-            _drawButtonText.resizeTextForBestFit = true; _drawButtonText.resizeTextMinSize = 13; _drawButtonText.resizeTextMaxSize = 22;
+                new Vector2(0.06f, 0.06f), new Vector2(0.94f, backSp != null ? 0.44f : 0.92f), Color.white, TextAnchor.MiddleCenter);
+            _drawButtonText.resizeTextForBestFit = true; _drawButtonText.resizeTextMinSize = 12; _drawButtonText.resizeTextMaxSize = 20;
         }
 
         private void BuildPopupsUI()
@@ -1536,12 +1584,24 @@ namespace TikTokBattleChaos.Presentation
             _reactCounterBtnText = _reactCounterBtn.GetComponentInChildren<Text>();
             MakeLayoutButton(reactRow.transform, "ReactPassBtn", "BỎ QUA", new Color(0.28f, 0.30f, 0.38f), () => { PlayClick(); _session.RequestPassReaction(); }, radius: 14);
 
-            // 2. DOT LUA PROMPT (big unmistakable touch buttons!)
+            // 2. DOT LUA PROMPT (big unmistakable touch buttons + fiery DotLua emblem!)
             _firePromptPanel = MakeRoundedPanel(_safeRoot, "FirePrompt", new Color(0.16f, 0.05f, 0.05f, 0.97f),
-                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-370f, -155f), new Vector2(370f, 155f), 24,
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-390f, -165f), new Vector2(390f, 165f), 24,
                 new Color(1f, 0.44f, 0.18f, 0.90f));
+            Sprite fireSp = CardArtCatalog.GetSprite(RocketCardType.DotLua);
+            if (fireSp != null)
+            {
+                GameObject fIcon = new GameObject("FirePromptIcon");
+                fIcon.transform.SetParent(_firePromptPanel.transform, false);
+                RectTransform firt = fIcon.AddComponent<RectTransform>();
+                firt.anchorMin = new Vector2(0.12f, 0.69f); firt.anchorMax = new Vector2(0.12f, 0.69f);
+                firt.sizeDelta = new Vector2(104f, 104f);
+                Image fiImg = fIcon.AddComponent<Image>();
+                fiImg.sprite = fireSp; fiImg.preserveAspect = true; fiImg.raycastTarget = false;
+                UiRoundedStyle.AddBorder(fIcon.transform, new Color(1f, 0.72f, 0.25f, 0.92f), 12, 3);
+            }
             _firePromptText = MakeStretchText(_firePromptPanel.transform, "FireText", "BẠN RÚT TRÚNG ĐỐT LỬA!", 21,
-                new Vector2(0.05f, 0.46f), new Vector2(0.95f, 0.92f), new Color(1f, 0.84f, 0.32f), TextAnchor.MiddleCenter);
+                new Vector2(fireSp != null ? 0.23f : 0.05f, 0.45f), new Vector2(0.95f, 0.92f), new Color(1f, 0.84f, 0.32f), TextAnchor.MiddleCenter);
             _firePromptText.resizeTextForBestFit = true; _firePromptText.resizeTextMinSize = 15; _firePromptText.resizeTextMaxSize = 22;
             _fireUseDefuseBtn = MakeAnchoredButton(_firePromptPanel.transform, "UseDefuse", "DẬP LỬA & GIẤU LẠI",
                 new Vector2(0.05f, 0.10f), new Vector2(0.485f, 0.38f), new Color(0.16f, 0.66f, 0.46f), () =>
@@ -1578,19 +1638,19 @@ namespace TikTokBattleChaos.Presentation
                 new Vector2(0.32f, 0.04f), new Vector2(0.68f, 0.17f), new Color(0.34f, 0.22f, 0.26f),
                 () => { PlayClick(); _targetPickerPanel.SetActive(false); }, radius: 14, fontSize: 17);
 
-            // 4. UNIVERSAL INTERACTIVE CARD CHOICE POPUP (Scrollable Horizontal Row -> thumb-friendly for 10+ cards!)
+            // 4. UNIVERSAL INTERACTIVE CARD CHOICE POPUP (Scrollable Horizontal Row -> illustrated cards!)
             _choicePopupPanel = MakeRoundedPanel(_safeRoot, "ChoicePopup", new Color(0.06f, 0.09f, 0.16f, 0.97f),
-                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-500f, -225f), new Vector2(500f, 225f), 26,
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-520f, -252f), new Vector2(520f, 252f), 26,
                 new Color(1f, 0.84f, 0.36f, 0.65f));
             _choicePopupTitle = MakeStretchText(_choicePopupPanel.transform, "Title", "LỰA CHỌN", 25,
-                new Vector2(0.04f, 0.82f), new Vector2(0.96f, 0.96f), new Color(1f, 0.86f, 0.34f), TextAnchor.MiddleCenter);
+                new Vector2(0.04f, 0.84f), new Vector2(0.96f, 0.96f), new Color(1f, 0.86f, 0.34f), TextAnchor.MiddleCenter);
             _choicePopupTitle.resizeTextForBestFit = true; _choicePopupTitle.resizeTextMinSize = 16; _choicePopupTitle.resizeTextMaxSize = 26;
             _choicePopupSubtitle = MakeStretchText(_choicePopupPanel.transform, "Sub", "", 16,
-                new Vector2(0.04f, 0.72f), new Vector2(0.96f, 0.82f), new Color(0.84f, 0.92f, 0.98f), TextAnchor.MiddleCenter);
+                new Vector2(0.04f, 0.75f), new Vector2(0.96f, 0.84f), new Color(0.84f, 0.92f, 0.98f), TextAnchor.MiddleCenter);
             _choicePopupSubtitle.resizeTextForBestFit = true; _choicePopupSubtitle.resizeTextMinSize = 12; _choicePopupSubtitle.resizeTextMaxSize = 17;
 
             CreateScrollView(_choicePopupPanel.transform, "ChoiceScroll",
-                new Vector2(0.03f, 0.22f), new Vector2(0.97f, 0.70f), Vector2.zero, Vector2.zero,
+                new Vector2(0.03f, 0.20f), new Vector2(0.97f, 0.74f), Vector2.zero, Vector2.zero,
                 horizontal: true, vertical: false, out _choicePopupGrid);
             HorizontalLayoutGroup chlg = _choicePopupGrid.gameObject.AddComponent<HorizontalLayoutGroup>();
             chlg.spacing = 12f;
@@ -1859,8 +1919,8 @@ namespace TikTokBattleChaos.Presentation
                 _selectedHandCardId = -1;
 
             int count = _priv.Hand.Length;
-            const float cardW = 158f;
-            const float cardH = 180f;
+            const float cardW = 160f;
+            const float cardH = 212f;
 
             for (int i = 0; i < count; i++)
             {
@@ -1896,8 +1956,9 @@ namespace TikTokBattleChaos.Presentation
                     ? "[ STOP ]"
                     : RocketCardCatalog.DisplayName(cardType, variant);
                 string desc = RocketCardCatalog.ShortDesc(cardType, variant);
+                Sprite artSprite = CardArtCatalog.GetSprite(cardType, variant);
 
-                Button btn = MakeCardButton(_handContent, $"Card_{cardId}", title, desc,
+                Button btn = MakeCardButton(_handContent, $"Card_{cardId}", title, desc, artSprite,
                     Vector2.zero, new Vector2(cardW, cardH), bg,
                     isStopCard: cardType == RocketCardType.ChanDon && variant == 3,
                     onClick: () => OnHandCardClicked(cardId, cardType),
@@ -1993,7 +2054,7 @@ namespace TikTokBattleChaos.Presentation
         }
 
         // ============================================================
-        // 6 INTERACTIVE STEAL & PEEK POPUPS
+        // 6 INTERACTIVE STEAL & PEEK POPUPS (ALL WITH ILLUSTRATED CARD ART!)
         // ============================================================
         private void ShowBegGivePopup()
         {
@@ -2003,8 +2064,10 @@ namespace TikTokBattleChaos.Presentation
             {
                 RocketCard c = hand[idx];
                 int cid = c.Id;
-                MakeButton(_choicePopupGrid, "Beg_" + cid, $"<b>{RocketCardCatalog.DisplayName(c)}</b>\n<size=11>{RocketCardCatalog.ShortDesc(c.Type, c.Variant)}</size>",
-                    pos, dim, RocketCardCatalog.GroupColor(c.Type, c.Variant), () => { PlayClick(); _session.RequestBegGive(cid); });
+                MakePopupArtCard(_choicePopupGrid, "Beg_" + cid, null, RocketCardCatalog.DisplayName(c),
+                    RocketCardCatalog.ShortDesc(c.Type, c.Variant), CardArtCatalog.GetSprite(c),
+                    RocketCardCatalog.GroupColor(c.Type, c.Variant), Color.white, dim,
+                    () => { PlayClick(); _session.RequestBegGive(cid); });
             });
         }
 
@@ -2015,8 +2078,10 @@ namespace TikTokBattleChaos.Presentation
             LayoutChoiceCards(count, (idx, pos, dim) =>
             {
                 int capturedIdx = idx;
-                MakeButton(_choicePopupGrid, "Blind_" + idx, $"<size=24><b>? ? ?</b></size>\n<size=12>Lá #{idx + 1}\n(Bôi đen)</size>",
-                    pos, dim, new Color(0.08f, 0.08f, 0.12f), () => { PlayClick(); _session.RequestBlindPick(capturedIdx); });
+                MakePopupArtCard(_choicePopupGrid, "Blind_" + idx, $"LÁ #{idx + 1}", "? ? ?",
+                    "Bôi đen — Chọn bừa!", CardArtCatalog.GetCardBackSprite(),
+                    new Color(0.08f, 0.08f, 0.13f), new Color(0.32f, 0.34f, 0.44f, 0.92f), dim,
+                    () => { PlayClick(); _session.RequestBlindPick(capturedIdx); });
             });
         }
 
@@ -2028,8 +2093,10 @@ namespace TikTokBattleChaos.Presentation
             {
                 RocketCard c = cards[idx];
                 int cid = c.Id;
-                MakeButton(_choicePopupGrid, "Inf_" + cid, $"<b>{RocketCardCatalog.DisplayName(c)}</b>\n<size=11>{RocketCardCatalog.ShortDesc(c.Type, c.Variant)}</size>",
-                    pos, dim, RocketCardCatalog.GroupColor(c.Type, c.Variant), () => { PlayClick(); _session.RequestInfinityPick(cid); });
+                MakePopupArtCard(_choicePopupGrid, "Inf_" + cid, null, RocketCardCatalog.DisplayName(c),
+                    RocketCardCatalog.ShortDesc(c.Type, c.Variant), CardArtCatalog.GetSprite(c),
+                    RocketCardCatalog.GroupColor(c.Type, c.Variant), Color.white, dim,
+                    () => { PlayClick(); _session.RequestInfinityPick(cid); });
             });
         }
 
@@ -2039,11 +2106,10 @@ namespace TikTokBattleChaos.Presentation
             OpenChoicePopup($"THIÊN NHÃN — XUYÊN THẤU LÁ #{step + 1} / 5", "Con mắt cơ khí chiếu xuyên chồng bài mà không cầm lên!", showFooter: true);
             if (card != null)
             {
-                Button eyeBtn = MakeButton(_choicePopupGrid, "EyeCard",
-                    $"<size=14>VỊ TRÍ #{step + 1} TỪ TRÊN XUỐNG</size>\n\n<size=22><b>{RocketCardCatalog.DisplayName(card)}</b></size>\n<size=14>{RocketCardCatalog.ShortDesc(card.Type, card.Variant)}</size>",
-                    Vector2.zero, new Vector2(380f, 166f), RocketCardCatalog.GroupColor(card.Type, card.Variant), () => { PlayClick(); _session.RequestAdvanceHeavenEye(); });
-                LayoutElement le = eyeBtn.gameObject.AddComponent<LayoutElement>();
-                le.preferredWidth = 380f; le.preferredHeight = 166f;
+                MakePopupArtCard(_choicePopupGrid, "EyeCard", $"VỊ TRÍ #{step + 1} TỪ TRÊN XUỐNG",
+                    RocketCardCatalog.DisplayName(card), RocketCardCatalog.ShortDesc(card.Type, card.Variant),
+                    CardArtCatalog.GetSprite(card), RocketCardCatalog.GroupColor(card.Type, card.Variant),
+                    Color.white, new Vector2(280f, 236f), () => { PlayClick(); _session.RequestAdvanceHeavenEye(); });
             }
             _choiceConfirmBtnText.text = step >= 4 ? "XONG ✓" : $"XEM LÁ TIẾP ({step + 2}/5) →";
             _choiceConfirmBtn.onClick.RemoveAllListeners();
@@ -2079,9 +2145,13 @@ namespace TikTokBattleChaos.Presentation
             {
                 int slot = i;
                 RocketCard c = cards.FirstOrDefault(x => x.Id == _butOrderIds[slot]) ?? cards[0];
-                Button b = MakeButton(_choicePopupGrid, "ButSlot_" + i,
-                    $"<size=12>VỊ TRÍ #{i + 1}{(i == 0 ? " (ĐỈNH)" : "")}</size>\n<b>{RocketCardCatalog.DisplayName(c)}</b>\n<size=11>{RocketCardCatalog.ShortDesc(c.Type, c.Variant)}</size>\n<size=11><color=#FFE580>Chạm để đổi chỗ →</color></size>",
-                    Vector2.zero, new Vector2(228f, 162f), RocketCardCatalog.GroupColor(c.Type, c.Variant), () =>
+                MakePopupArtCard(_choicePopupGrid, "ButSlot_" + i,
+                    $"VỊ TRÍ #{i + 1}{(i == 0 ? " (ĐỈNH)" : "")}",
+                    RocketCardCatalog.DisplayName(c),
+                    "<color=#FFE580>Chạm để đổi chỗ →</color>",
+                    CardArtCatalog.GetSprite(c),
+                    RocketCardCatalog.GroupColor(c.Type, c.Variant), Color.white,
+                    new Vector2(216f, 224f), () =>
                     {
                         PlayClick();
                         int next = (slot + 1) % n;
@@ -2090,8 +2160,6 @@ namespace TikTokBattleChaos.Presentation
                         _butOrderIds[next] = tmp;
                         RenderButOrderCards(cards);
                     });
-                LayoutElement le = b.gameObject.AddComponent<LayoutElement>();
-                le.preferredWidth = 228f; le.preferredHeight = 162f;
             }
         }
 
@@ -2103,9 +2171,13 @@ namespace TikTokBattleChaos.Presentation
             {
                 RocketCard c = cards[idx];
                 int capturedIdx = idx;
-                MakeButton(_choicePopupGrid, "Bury_" + idx,
-                    $"<size=12>VỊ TRÍ #{idx + 1} TRÊN BẢN ĐỒ</size>\n<b>{RocketCardCatalog.DisplayName(c)}</b>\n<size=11>Bấm để CHÔN XUỐNG ĐÁY!</size>",
-                    pos, dim, Color.Lerp(RocketCardCatalog.GroupColor(c.Type, c.Variant), new Color(0.68f, 0.50f, 0.16f), 0.35f),
+                MakePopupArtCard(_choicePopupGrid, "Bury_" + idx,
+                    $"VỊ TRÍ #{idx + 1} BẢN ĐỒ",
+                    RocketCardCatalog.DisplayName(c),
+                    "Bấm để CHÔN XUỐNG ĐÁY!",
+                    CardArtCatalog.GetSprite(c),
+                    Color.Lerp(RocketCardCatalog.GroupColor(c.Type, c.Variant), new Color(0.68f, 0.50f, 0.16f), 0.30f),
+                    Color.white, dim,
                     () => { PlayClick(); _session.RequestTreasureBury(capturedIdx); });
             });
         }
@@ -2123,8 +2195,8 @@ namespace TikTokBattleChaos.Presentation
         private void LayoutChoiceCards(int count, Action<int, Vector2, Vector2> createSlot)
         {
             if (count <= 0) return;
-            float w = count <= 4 ? 196f : 164f;
-            const float h = 164f;
+            float w = count <= 4 ? 186f : 164f;
+            const float h = 224f;
             for (int i = 0; i < count; i++)
             {
                 int before = _choicePopupGrid.childCount;
@@ -2354,6 +2426,69 @@ namespace TikTokBattleChaos.Presentation
             return tm;
         }
 
+        private Material AddTableCardArtQuad(string name, Vector3 pos, Vector3 scale, Texture2D tex)
+        {
+            GameObject q = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            q.name = name;
+            q.transform.SetParent(_stageRoot, false);
+            q.transform.localPosition = pos;
+            q.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            q.transform.localScale = scale;
+            SafeDestroy(q.GetComponent<Collider>());
+
+            Shader unlit = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Transparent") ?? _litShader;
+            Material m = new Material(unlit);
+            m.color = Color.white;
+            if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", Color.white);
+            if (m.HasProperty("_Surface")) m.SetFloat("_Surface", 1f);
+            if (m.HasProperty("_Blend")) m.SetFloat("_Blend", 0f);
+            if (m.HasProperty("_SrcBlend")) m.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            if (m.HasProperty("_DstBlend")) m.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            if (m.HasProperty("_ZWrite")) m.SetFloat("_ZWrite", 0f);
+            m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            m.renderQueue = 3000;
+            if (tex != null)
+            {
+                m.mainTexture = tex;
+                if (m.HasProperty("_BaseMap")) m.SetTexture("_BaseMap", tex);
+            }
+            q.GetComponent<Renderer>().sharedMaterial = m;
+            _stageMaterials.Add(m);
+            return m;
+        }
+
+        private void ResetDiscardPileArt()
+        {
+            Texture2D back = CardArtCatalog.GetCardBackTexture();
+            if (_discardArtMat != null && back != null)
+            {
+                _discardArtMat.mainTexture = back;
+                if (_discardArtMat.HasProperty("_BaseMap")) _discardArtMat.SetTexture("_BaseMap", back);
+            }
+            if (_discardBaseMat != null)
+            {
+                Color c = new Color(0.16f, 0.20f, 0.30f);
+                _discardBaseMat.color = c;
+                if (_discardBaseMat.HasProperty("_BaseColor")) _discardBaseMat.SetColor("_BaseColor", c);
+            }
+        }
+
+        private void UpdateDiscardPileArt(RocketCardType type, int variant)
+        {
+            Texture2D tex = CardArtCatalog.GetTexture(type, variant);
+            if (_discardArtMat != null && tex != null)
+            {
+                _discardArtMat.mainTexture = tex;
+                if (_discardArtMat.HasProperty("_BaseMap")) _discardArtMat.SetTexture("_BaseMap", tex);
+            }
+            if (_discardBaseMat != null)
+            {
+                Color c = Color.Lerp(RocketCardCatalog.GroupColor(type, variant), Color.white, 0.12f);
+                _discardBaseMat.color = c;
+                if (_discardBaseMat.HasProperty("_BaseColor")) _discardBaseMat.SetColor("_BaseColor", c);
+            }
+        }
+
         private Material MakeMat(Color color, float smoothness)
         {
             Material m = new Material(_litShader) { color = color };
@@ -2548,7 +2683,7 @@ namespace TikTokBattleChaos.Presentation
             return sr;
         }
 
-        private static Button MakeCardButton(Transform parent, string name, string title, string functionDesc,
+        private static Button MakeCardButton(Transform parent, string name, string title, string functionDesc, Sprite artSprite,
             Vector2 pos, Vector2 dim, Color bg, bool isStopCard, Action onClick, bool canPlay = true, bool isSelected = false)
         {
             GameObject slot = new GameObject(name + "_Slot");
@@ -2564,19 +2699,19 @@ namespace TikTokBattleChaos.Presentation
             RectTransform rt = go.AddComponent<RectTransform>();
             rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
             rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
-            // Selected card lifts up clearly (+18px); playable cards lift slightly (+6px); unplayable cards settle dimmed!
-            rt.anchoredPosition = new Vector2(0f, isSelected ? 18f : (canPlay ? 5f : -4f));
+            // Selected card lifts up clearly (+16px); playable cards lift slightly (+4px); unplayable cards settle dimmed!
+            rt.anchoredPosition = new Vector2(0f, isSelected ? 16f : (canPlay ? 4f : -4f));
             if (isSelected) rt.localScale = Vector3.one * 1.05f;
 
-            Color cardCol = canPlay ? bg : Color.Lerp(bg, new Color(0.10f, 0.11f, 0.15f), 0.55f);
-            cardCol.a = canPlay ? 0.98f : 0.72f;
+            Color cardCol = canPlay ? bg : Color.Lerp(bg, new Color(0.10f, 0.11f, 0.15f), 0.56f);
+            cardCol.a = canPlay ? 0.99f : 0.78f;
             Image cardImg = go.AddComponent<Image>();
             UiRoundedStyle.ApplyRounded(cardImg, cardCol, 18);
 
             // Crisp luminous border: bright gold when selected, soft gold when playable, subtle grey when locked
             Color borderCol = isSelected
                 ? new Color(1f, 0.92f, 0.30f, 1f)
-                : (canPlay ? new Color(1f, 0.90f, 0.55f, 0.72f) : new Color(1f, 1f, 1f, 0.14f));
+                : (canPlay ? new Color(1f, 0.90f, 0.55f, 0.78f) : new Color(1f, 1f, 1f, 0.16f));
             UiRoundedStyle.AddBorder(go.transform, borderCol, 18, isSelected ? 5 : (canPlay ? 3 : 2));
 
             Button btn = go.AddComponent<Button>();
@@ -2586,7 +2721,7 @@ namespace TikTokBattleChaos.Presentation
             if (isSelected)
             {
                 GameObject tag = MakeRoundedPanel(go.transform, "TapAgainTag", new Color(1f, 0.84f, 0.22f, 1f),
-                    new Vector2(0.06f, 0.86f), new Vector2(0.94f, 1.03f), Vector2.zero, Vector2.zero, 10);
+                    new Vector2(0.06f, 0.89f), new Vector2(0.94f, 1.04f), Vector2.zero, Vector2.zero, 10);
                 tag.GetComponent<Image>().raycastTarget = false;
                 Text tagTxt = MakeStretchText(tag.transform, "TagTxt", "▲ CHẠM ĐỂ ĐÁNH!", 11,
                     Vector2.zero, Vector2.one, new Color(0.10f, 0.08f, 0.06f), TextAnchor.MiddleCenter);
@@ -2595,27 +2730,133 @@ namespace TikTokBattleChaos.Presentation
             else if (isStopCard)
             {
                 GameObject tb = MakeRoundedPanel(go.transform, "StopTopBar", Color.white,
-                    new Vector2(0.10f, 0.90f), new Vector2(0.90f, 0.95f), Vector2.zero, Vector2.zero, 4);
+                    new Vector2(0.14f, 0.93f), new Vector2(0.86f, 0.965f), Vector2.zero, Vector2.zero, 4);
                 tb.GetComponent<Image>().raycastTarget = false;
             }
 
-            // Bold Card Title zone
-            Text titleTxt = MakeStretchText(go.transform, "CardTitle", title, isStopCard ? 20 : 16,
-                new Vector2(0.06f, 0.50f), new Vector2(0.94f, 0.87f), Color.white, TextAnchor.MiddleCenter);
+            // 1. Bold Card Title Strip at top!
+            Text titleTxt = MakeStretchText(go.transform, "CardTitle", title, isStopCard ? 16 : 14,
+                new Vector2(0.05f, 0.785f), new Vector2(0.95f, 0.95f), Color.white, TextAnchor.MiddleCenter);
             titleTxt.resizeTextForBestFit = true;
-            titleTxt.resizeTextMinSize = 12;
-            titleTxt.resizeTextMaxSize = isStopCard ? 21 : 17;
+            titleTxt.resizeTextMinSize = 10;
+            titleTxt.resizeTextMaxSize = isStopCard ? 17 : 15;
 
-            // Rounded Dark Translucent Function Box underneath!
-            GameObject descBox = MakeRoundedPanel(go.transform, "FuncBox", new Color(0f, 0f, 0f, 0.34f),
-                new Vector2(0.06f, 0.06f), new Vector2(0.94f, 0.48f), Vector2.zero, Vector2.zero, 12);
+            // 2. Center Illustrated Artwork Frame (pixel-exact square with inner rim!)
+            if (artSprite != null)
+            {
+                float artSide = Mathf.Min(dim.x * 0.64f, dim.y * 0.46f);
+                GameObject artBack = new GameObject("ArtFrame");
+                artBack.transform.SetParent(go.transform, false);
+                RectTransform abrt = artBack.AddComponent<RectTransform>();
+                abrt.anchorMin = new Vector2(0.5f, 0.545f);
+                abrt.anchorMax = new Vector2(0.5f, 0.545f);
+                abrt.sizeDelta = new Vector2(artSide + 6f, artSide + 6f);
+                Image abImg = artBack.AddComponent<Image>();
+                UiRoundedStyle.ApplyRounded(abImg, new Color(0f, 0f, 0f, 0.36f), 13);
+                abImg.raycastTarget = false;
+
+                GameObject artGo = new GameObject("CardArt");
+                artGo.transform.SetParent(artBack.transform, false);
+                RectTransform artRt = artGo.AddComponent<RectTransform>();
+                artRt.anchorMin = new Vector2(0.5f, 0.5f);
+                artRt.anchorMax = new Vector2(0.5f, 0.5f);
+                artRt.sizeDelta = new Vector2(artSide, artSide);
+                Image artImg = artGo.AddComponent<Image>();
+                artImg.sprite = artSprite;
+                artImg.preserveAspect = true;
+                artImg.color = canPlay ? Color.white : new Color(0.58f, 0.60f, 0.66f, 0.88f);
+                artImg.raycastTarget = false;
+
+                Color frameRim = isSelected
+                    ? new Color(1f, 0.92f, 0.35f, 0.95f)
+                    : (canPlay ? new Color(1f, 0.95f, 0.78f, 0.55f) : new Color(1f, 1f, 1f, 0.14f));
+                UiRoundedStyle.AddBorder(artGo.transform, frameRim, 11, 2);
+            }
+
+            // 3. Rounded Dark Translucent Function Box underneath!
+            GameObject descBox = MakeRoundedPanel(go.transform, "FuncBox", new Color(0f, 0f, 0f, 0.40f),
+                new Vector2(0.05f, 0.04f), new Vector2(0.95f, 0.295f), Vector2.zero, Vector2.zero, 11);
             descBox.GetComponent<Image>().raycastTarget = false;
-            Text descTxt = MakeStretchText(descBox.transform, "CardFunc", functionDesc, 13,
-                new Vector2(0.05f, 0.06f), new Vector2(0.95f, 0.94f), new Color(1f, 0.96f, 0.86f), TextAnchor.MiddleCenter);
+            Text descTxt = MakeStretchText(descBox.transform, "CardFunc", functionDesc, 11,
+                new Vector2(0.04f, 0.05f), new Vector2(0.96f, 0.95f), new Color(1f, 0.96f, 0.86f), TextAnchor.MiddleCenter);
             descTxt.fontStyle = FontStyle.Normal;
             descTxt.resizeTextForBestFit = true;
-            descTxt.resizeTextMinSize = 10;
-            descTxt.resizeTextMaxSize = 13;
+            descTxt.resizeTextMinSize = 9;
+            descTxt.resizeTextMaxSize = 11;
+
+            return btn;
+        }
+
+        private static Button MakePopupArtCard(Transform parent, string name, string topBadge, string title,
+            string footerDesc, Sprite artSprite, Color bg, Color artTint, Vector2 dim, Action onClick)
+        {
+            GameObject go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            RectTransform rt = go.AddComponent<RectTransform>();
+            rt.sizeDelta = dim;
+            LayoutElement le = go.AddComponent<LayoutElement>();
+            le.preferredWidth = dim.x;
+            le.preferredHeight = dim.y;
+
+            Image img = go.AddComponent<Image>();
+            UiRoundedStyle.ApplyRounded(img, bg, 18);
+            UiRoundedStyle.AddBorder(go.transform, new Color(1f, 0.90f, 0.55f, 0.70f), 18, 3);
+            Button btn = go.AddComponent<Button>();
+            btn.onClick.AddListener(() => onClick?.Invoke());
+
+            bool hasTopBadge = !string.IsNullOrEmpty(topBadge);
+            if (hasTopBadge)
+            {
+                GameObject tb = MakeRoundedPanel(go.transform, "TopBadge", new Color(0f, 0f, 0f, 0.44f),
+                    new Vector2(0.08f, 0.86f), new Vector2(0.92f, 0.96f), Vector2.zero, Vector2.zero, 8);
+                tb.GetComponent<Image>().raycastTarget = false;
+                Text bt = MakeStretchText(tb.transform, "BadgeTxt", topBadge, 11,
+                    new Vector2(0.04f, 0f), new Vector2(0.96f, 1f), new Color(1f, 0.90f, 0.42f), TextAnchor.MiddleCenter);
+                bt.resizeTextForBestFit = true; bt.resizeTextMinSize = 9; bt.resizeTextMaxSize = 12;
+            }
+
+            // Bold Card Title
+            Text tt = MakeStretchText(go.transform, "Title", title, 15,
+                new Vector2(0.05f, hasTopBadge ? 0.735f : 0.80f), new Vector2(0.95f, hasTopBadge ? 0.855f : 0.95f),
+                Color.white, TextAnchor.MiddleCenter);
+            tt.resizeTextForBestFit = true; tt.resizeTextMinSize = 11; tt.resizeTextMaxSize = 17;
+
+            // Illustrated Square Artwork
+            if (artSprite != null)
+            {
+                float side = Mathf.Min(dim.x * 0.62f, dim.y * (hasTopBadge ? 0.43f : 0.48f));
+                GameObject frame = new GameObject("ArtFrame");
+                frame.transform.SetParent(go.transform, false);
+                RectTransform frt = frame.AddComponent<RectTransform>();
+                frt.anchorMin = new Vector2(0.5f, hasTopBadge ? 0.51f : 0.55f);
+                frt.anchorMax = new Vector2(0.5f, hasTopBadge ? 0.51f : 0.55f);
+                frt.sizeDelta = new Vector2(side + 6f, side + 6f);
+                Image fImg = frame.AddComponent<Image>();
+                UiRoundedStyle.ApplyRounded(fImg, new Color(0f, 0f, 0f, 0.36f), 12);
+                fImg.raycastTarget = false;
+
+                GameObject art = new GameObject("Art");
+                art.transform.SetParent(frame.transform, false);
+                RectTransform artRt = art.AddComponent<RectTransform>();
+                artRt.anchorMin = new Vector2(0.5f, 0.5f);
+                artRt.anchorMax = new Vector2(0.5f, 0.5f);
+                artRt.sizeDelta = new Vector2(side, side);
+                Image aImg = art.AddComponent<Image>();
+                aImg.sprite = artSprite;
+                aImg.preserveAspect = true;
+                aImg.color = artTint;
+                aImg.raycastTarget = false;
+                UiRoundedStyle.AddBorder(art.transform, new Color(1f, 0.94f, 0.74f, 0.55f), 10, 2);
+            }
+
+            // Bottom Description Box
+            GameObject descBox = MakeRoundedPanel(go.transform, "FooterBox", new Color(0f, 0f, 0f, 0.40f),
+                new Vector2(0.05f, 0.04f), new Vector2(0.95f, 0.27f), Vector2.zero, Vector2.zero, 11);
+            descBox.GetComponent<Image>().raycastTarget = false;
+            Text dt = MakeStretchText(descBox.transform, "Desc", footerDesc, 11,
+                new Vector2(0.05f, 0.05f), new Vector2(0.95f, 0.95f), new Color(1f, 0.96f, 0.86f), TextAnchor.MiddleCenter);
+            dt.fontStyle = FontStyle.Normal;
+            dt.resizeTextForBestFit = true; dt.resizeTextMinSize = 9; dt.resizeTextMaxSize = 12;
 
             return btn;
         }
