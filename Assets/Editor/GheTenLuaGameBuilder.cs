@@ -166,13 +166,17 @@ namespace TikTokBattleChaos.Editor
             CaptureAt("ui_home_desktop.jpg", 1280, 720);
             CaptureAt("ui_home_phone.jpg", 1600, 720);
 
-            // 2. Active 4-Player Gameplay Match
-            view.StartOfflineMatch("Bạn", 3, 3, seed: 42);
+            // 1b. Player Naming Modal on 20:9 Phone!
+            view.OpenNameModal(allowCancel: true);
+            CaptureAt("ui_name_modal_phone.jpg", 1600, 720);
+
+            // 2. Active 4-Player Gameplay Match (showing custom player name & 3D nameplates!)
+            view.StartOfflineMatch("Mèo Tên Lửa", 3, 3, seed: 42);
             CaptureAt("ui_game_desktop.jpg", 1280, 720);
             CaptureAt("ui_game_phone.jpg", 1600, 720);
 
             // 2b. Active FULL 10-PLAYER Gameplay Match (9 plush opponents around expanded table + top opponent strip!)
-            view.StartOfflineMatch("Bạn", 3, 9, seed: 99);
+            view.StartOfflineMatch("Mèo Tên Lửa", 3, 9, seed: 99);
             CaptureAt("ui_game_10p_desktop.jpg", 1280, 720);
             CaptureAt("ui_game_10p_phone.jpg", 1600, 720);
 

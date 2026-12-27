@@ -82,11 +82,28 @@ namespace TikTokBattleChaos.Presentation
         private Text _showcaseCamBtnText;
         private Coroutine _showcaseAutoPlayRoutine;
 
+        private const string PrefPlayerName = "GheTenLua_PlayerName";
+        private const string PrefZodiacId = "GheTenLua_ZodiacId";
+        private static readonly string[] FunRandomNames =
+        {
+            "Mèo Tên Lửa", "Rồng Hỏa Tiễn", "Hổ Hổ Báo", "Heo Mũm Mĩm",
+            "Chuột Siêu Quậy", "Gà Sấm Sét", "Khỉ Lật Kèo", "Dê Bông Xù",
+            "Chó Trung Thành", "Trâu Cày Cuốc", "Rắn Lạnh Lùng", "Ngựa Phi Đại",
+            "Vua Né Lửa", "Thánh Dù Bay", "Trùm Xà Phòng", "Xạ Thủ Bắn Tỉa",
+            "Ông Bụt May Mắn", "Ăn Mày Pro"
+        };
+
         // Home UI
+        private string _savedPlayerName = "Người chơi";
         private InputField _nameInput;
         private InputField _roomCodeInput;
         private Text _selectedZodiacDesc;
         private Text _homeStatusText;
+        private GameObject _nameModalPanel;
+        private InputField _nameModalInput;
+        private Text _nameModalCountText;
+        private Text _nameModalErrorText;
+        private GameObject _nameModalCloseBtn;
         private readonly List<Button> _zodiacButtons = new List<Button>();
         private readonly List<Image> _zodiacBorders = new List<Image>();
         private readonly List<(int count, Button btn, Image border)> _presetCountBtns = new List<(int, Button, Image)>();
@@ -176,6 +193,13 @@ namespace TikTokBattleChaos.Presentation
         {
             InitializeAll();
             ShowHome();
+
+            // Prompt first-time players to choose a fun name (skip in headless/smoke test runs!)
+            if (UnityEngine.Application.isPlaying && !UnityEngine.Application.isBatchMode &&
+                string.IsNullOrWhiteSpace(PlayerPrefs.GetString(PrefPlayerName, string.Empty)))
+            {
+                OpenNameModal(allowCancel: false);
+            }
         }
 
         public void InitializeAll()
@@ -183,6 +207,7 @@ namespace TikTokBattleChaos.Presentation
             if (_initialized) return;
             _initialized = true;
             ConfigureMobileRuntime();
+            LoadSavedProfile();
 
             _charBuilder = new ZodiacCharacter3DBuilder();
             _litShader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
@@ -327,6 +352,7 @@ namespace TikTokBattleChaos.Presentation
         public void StartOfflineMatch(string playerName, int zodiacId, int botCount = 3, int? seed = null)
         {
             StopAllCoroutines();
+            if (_nameModalPanel != null) _nameModalPanel.SetActive(false);
             _animQueue.Clear();
             _lastQueuedEventSeq = 0;
             _isBusyAnimating = false;
@@ -859,6 +885,7 @@ namespace TikTokBattleChaos.Presentation
                 }
 
                 chair.ApplyGameplayStatus(p.FuseTurns, p.MaxFuseMemory, p.IsOiled);
+                chair.SetPlayerNameTag(p.Name, visible: p.Id != LocalPlayerId, highlightTurn: p.IsCurrentTurn);
                 chair.FaceBadgeToward(_camera);
 
                 if (p.IsShocked)
@@ -983,6 +1010,7 @@ namespace TikTokBattleChaos.Presentation
             BuildGameUI();
             BuildPopupsUI();
             BuildWinnerUI();
+            BuildNameModalUI();
         }
 
         private void BuildHomeUI()
@@ -1063,10 +1091,18 @@ namespace TikTokBattleChaos.Presentation
                 new Vector2(0.56f, 0.11f), new Vector2(0.97f, 0.83f), Vector2.zero, Vector2.zero, 24,
                 new Color(1f, 0.84f, 0.42f, 0.22f));
 
-            MakeStretchText(rightCard.transform, "NameLbl", "TÊN NGƯỜI CHƠI", 14,
+            MakeStretchText(rightCard.transform, "NameLbl", "TÊN NGƯỜI CHƠI (LƯU TỰ ĐỘNG)", 14,
                 new Vector2(0.05f, 0.91f), new Vector2(0.95f, 0.97f), new Color(0.76f, 0.84f, 0.94f), TextAnchor.MiddleLeft);
-            _nameInput = MakeAnchoredInput(rightCard.transform, "NameInput", "Người chơi",
-                new Vector2(0.05f, 0.81f), new Vector2(0.95f, 0.905f), "Nhập tên của bạn...");
+            _nameInput = MakeAnchoredInput(rightCard.transform, "NameInput", _savedPlayerName,
+                new Vector2(0.05f, 0.81f), new Vector2(0.625f, 0.905f), "Nhập tên của bạn...", maxChars: 18);
+            _nameInput.onEndEdit.AddListener(val => ApplyAndSavePlayerName(val, notifySession: false));
+
+            MakeAnchoredButton(rightCard.transform, "RandomNameBtn", "GỢI Ý",
+                new Vector2(0.64f, 0.81f), new Vector2(0.785f, 0.905f), new Color(0.28f, 0.34f, 0.52f),
+                () => { PlayClick(); ApplyAndSavePlayerName(PickRandomFunName(), notifySession: false); }, radius: 12, fontSize: 13);
+            MakeAnchoredButton(rightCard.transform, "OpenRenameBtn", "ĐỔI TÊN",
+                new Vector2(0.80f, 0.81f), new Vector2(0.95f, 0.905f), new Color(0.20f, 0.50f, 0.72f),
+                () => { PlayClick(); OpenNameModal(allowCancel: true); }, radius: 12, fontSize: 13);
 
             // PLAYER COUNT SELECTOR (2 .. 10 players — [-] N [+] + quick chips 2, 4, 6, 8, 10!)
             GameObject cntBox = MakeRoundedPanel(rightCard.transform, "PlayerCountBox", new Color(0.05f, 0.07f, 0.13f, 0.90f),
@@ -1108,7 +1144,7 @@ namespace TikTokBattleChaos.Presentation
                 $"▶  CHƠI NGAY (1 vs {_selectedPlayerCount - 1} AI)",
                 new Vector2(0.05f, 0.525f), new Vector2(0.95f, 0.655f),
                 new Color(0.90f, 0.32f, 0.18f),
-                () => { PlayClick(); StartOfflineMatch(_nameInput.text, _selectedZodiacId, _selectedPlayerCount - 1); }, radius: 18, fontSize: 22);
+                () => { PlayClick(); StartOfflineMatch(GetCurrentPlayerName(), _selectedZodiacId, _selectedPlayerCount - 1); }, radius: 18, fontSize: 22);
             UiRoundedStyle.AddBorder(playMainBtn.transform, new Color(1f, 0.86f, 0.42f, 0.85f), 18, 3);
             _playMainBtnText = playMainBtn.GetComponentInChildren<Text>();
 
@@ -1117,7 +1153,7 @@ namespace TikTokBattleChaos.Presentation
                 "ĐẠI CHIẾN 10 NGƯỜI",
                 new Vector2(0.05f, 0.405f), new Vector2(0.485f, 0.505f),
                 new Color(0.18f, 0.58f, 0.44f),
-                () => { PlayClick(); SelectPlayerCount(10); StartOfflineMatch(_nameInput.text, _selectedZodiacId, 9); }, radius: 14, fontSize: 16);
+                () => { PlayClick(); SelectPlayerCount(10); StartOfflineMatch(GetCurrentPlayerName(), _selectedZodiacId, 9); }, radius: 14, fontSize: 16);
 
             MakeAnchoredButton(rightCard.transform, "OpenShowcaseBtn",
                 "XEM 28 ANIMATION",
@@ -1136,22 +1172,22 @@ namespace TikTokBattleChaos.Presentation
                 $"TẠO PHÒNG ONLINE\n<size=11>({_selectedPlayerCount} người · Unity Relay)</size>",
                 new Vector2(0.04f, 0.43f), new Vector2(0.485f, 0.77f),
                 new Color(0.16f, 0.46f, 0.82f),
-                () => { PlayClick(); _session.CreateOnlineRoom(_nameInput.text, _selectedZodiacId, _selectedPlayerCount); }, radius: 14, fontSize: 15);
+                () => { PlayClick(); _session.CreateOnlineRoom(GetCurrentPlayerName(), _selectedZodiacId, _selectedPlayerCount); }, radius: 14, fontSize: 15);
             _createOnlineBtnText = createOnlineBtn.GetComponentInChildren<Text>();
 
             Button createLanBtn = MakeAnchoredButton(netBox.transform, "CreateLan",
                 $"TẠO PHÒNG LAN\n<size=11>({_selectedPlayerCount} người · Cùng Wi-Fi)</size>",
                 new Vector2(0.515f, 0.43f), new Vector2(0.96f, 0.77f),
                 new Color(0.40f, 0.30f, 0.74f),
-                () => { PlayClick(); _session.CreateLanRoom(_nameInput.text, _selectedZodiacId, _selectedPlayerCount); }, radius: 14, fontSize: 15);
+                () => { PlayClick(); _session.CreateLanRoom(GetCurrentPlayerName(), _selectedZodiacId, _selectedPlayerCount); }, radius: 14, fontSize: 15);
             _createLanBtnText = createLanBtn.GetComponentInChildren<Text>();
 
             _roomCodeInput = MakeAnchoredInput(netBox.transform, "RoomCodeInput", "",
-                new Vector2(0.04f, 0.07f), new Vector2(0.64f, 0.37f), "Nhập Mã Phòng hoặc IP Wi-Fi...");
+                new Vector2(0.04f, 0.07f), new Vector2(0.64f, 0.37f), "Nhập Mã Phòng hoặc IP Wi-Fi...", maxChars: 32);
             MakeAnchoredButton(netBox.transform, "JoinRoomBtn", "VÀO PHÒNG",
                 new Vector2(0.66f, 0.07f), new Vector2(0.96f, 0.37f),
                 new Color(0.20f, 0.62f, 0.54f),
-                () => { PlayClick(); _session.JoinOnlineRoom(_nameInput.text, _roomCodeInput.text, _selectedZodiacId); }, radius: 14, fontSize: 16);
+                () => { PlayClick(); _session.JoinOnlineRoom(GetCurrentPlayerName(), _roomCodeInput.text, _selectedZodiacId); }, radius: 14, fontSize: 16);
 
             // Compact Bottom Tip Pill
             GameObject tipBar = MakeRoundedPanel(safe.transform, "HomeTip", new Color(0.06f, 0.08f, 0.14f, 0.82f),
@@ -1400,15 +1436,15 @@ namespace TikTokBattleChaos.Presentation
             _lobbyTitleText = MakeStretchText(safe.transform, "LobbyTitle", "PHÒNG CHỜ ONLINE — GHẾ TÊN LỬA", 32,
                 new Vector2(0.05f, 0.89f), new Vector2(0.95f, 0.97f), new Color(1f, 0.82f, 0.30f), TextAnchor.MiddleCenter);
 
-            // Room Code Banner + Big Copy Button
+            // Room Code Banner + Copy Code + Live Rename Button!
             GameObject codeBar = MakeRoundedPanel(safe.transform, "RoomCodeBar", new Color(0.08f, 0.11f, 0.20f, 0.94f),
-                new Vector2(0.20f, 0.79f), new Vector2(0.80f, 0.88f), Vector2.zero, Vector2.zero, 18,
+                new Vector2(0.14f, 0.79f), new Vector2(0.86f, 0.88f), Vector2.zero, Vector2.zero, 18,
                 new Color(0.38f, 0.92f, 0.82f, 0.45f));
             _lobbyCodeText = MakeStretchText(codeBar.transform, "RoomCodeLbl", "MÃ PHÒNG: ---", 26,
-                new Vector2(0.04f, 0.08f), new Vector2(0.70f, 0.92f), new Color(0.45f, 0.96f, 0.86f), TextAnchor.MiddleCenter);
+                new Vector2(0.03f, 0.08f), new Vector2(0.56f, 0.92f), new Color(0.45f, 0.96f, 0.86f), TextAnchor.MiddleCenter);
             _lobbyCodeText.resizeTextForBestFit = true; _lobbyCodeText.resizeTextMinSize = 16; _lobbyCodeText.resizeTextMaxSize = 28;
             MakeAnchoredButton(codeBar.transform, "CopyCodeBtn", "SAO CHÉP MÃ",
-                new Vector2(0.72f, 0.14f), new Vector2(0.97f, 0.86f), new Color(0.20f, 0.50f, 0.74f), () =>
+                new Vector2(0.58f, 0.14f), new Vector2(0.78f, 0.86f), new Color(0.20f, 0.50f, 0.74f), () =>
                 {
                     PlayClick();
                     if (_session != null && !string.IsNullOrEmpty(_session.RoomCode))
@@ -1416,7 +1452,10 @@ namespace TikTokBattleChaos.Presentation
                         GUIUtility.systemCopyBuffer = _session.RoomCode;
                         OnSessionStatus($"Đã sao chép mã phòng: {_session.RoomCode}");
                     }
-                }, radius: 14, fontSize: 16);
+                }, radius: 14, fontSize: 15);
+            MakeAnchoredButton(codeBar.transform, "LobbyRenameBtn", "ĐỔI TÊN",
+                new Vector2(0.795f, 0.14f), new Vector2(0.975f, 0.86f), new Color(0.78f, 0.52f, 0.14f),
+                () => { PlayClick(); OpenNameModal(allowCancel: true); }, radius: 14, fontSize: 15);
 
             // Dynamic 2..10 Player Slots Container (clean 1-row or 2-row GridLayout!)
             GameObject slotsGo = new GameObject("LobbySlots");
@@ -1768,7 +1807,7 @@ namespace TikTokBattleChaos.Presentation
                 new Vector2(0.18f, 0.26f), new Vector2(0.82f, 0.45f), new Color(0.20f, 0.66f, 0.44f), () =>
                 {
                     PlayClick();
-                    if (_session.IsOffline) StartOfflineMatch(_nameInput.text, _selectedZodiacId, _lastOfflineBotCount);
+                    if (_session.IsOffline) StartOfflineMatch(GetCurrentPlayerName(), _selectedZodiacId, _lastOfflineBotCount);
                     else if (_session.IsHost) _session.RequestStartMatch();
                 }, radius: 18, fontSize: 22);
             _winnerPlayAgainBtnObj = again.gameObject;
@@ -1776,6 +1815,139 @@ namespace TikTokBattleChaos.Presentation
                 new Vector2(0.22f, 0.07f), new Vector2(0.78f, 0.22f), new Color(0.28f, 0.24f, 0.38f),
                 () => { PlayClick(); ShowHome(); }, radius: 14, fontSize: 17);
             _winnerPanel.SetActive(false);
+        }
+
+        private void BuildNameModalUI()
+        {
+            _nameModalPanel = MakePanel(_canvas.transform, "NameModalOverlay", new Color(0.02f, 0.03f, 0.07f, 0.84f),
+                Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+
+            GameObject card = MakeRoundedPanel(_nameModalPanel.transform, "NameModalCard", new Color(0.08f, 0.10f, 0.19f, 0.98f),
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-360f, -195f), new Vector2(360f, 195f), 26,
+                new Color(1f, 0.84f, 0.34f, 0.82f));
+
+            Text title = MakeStretchText(card.transform, "ModalTitle", "ĐẶT TÊN NGƯỜI CHƠI", 28,
+                new Vector2(0.06f, 0.78f), new Vector2(0.94f, 0.94f), new Color(1f, 0.84f, 0.32f), TextAnchor.MiddleCenter);
+            title.resizeTextForBestFit = true; title.resizeTextMinSize = 18; title.resizeTextMaxSize = 30;
+
+            Text sub = MakeStretchText(card.transform, "ModalSub",
+                "Tên hiển thị trên nhân vật 3D, phòng Online/LAN và bảng chiến thắng (tối đa 18 ký tự)", 14,
+                new Vector2(0.06f, 0.65f), new Vector2(0.94f, 0.77f), new Color(0.78f, 0.88f, 0.96f), TextAnchor.MiddleCenter);
+            sub.fontStyle = FontStyle.Normal;
+            sub.resizeTextForBestFit = true; sub.resizeTextMinSize = 11; sub.resizeTextMaxSize = 15;
+
+            _nameModalInput = MakeAnchoredInput(card.transform, "ModalNameInput", _savedPlayerName,
+                new Vector2(0.07f, 0.44f), new Vector2(0.93f, 0.61f), "Nhập tên của bạn...", maxChars: 18);
+            _nameModalInput.onValueChanged.AddListener(UpdateNameModalCounter);
+            _nameModalInput.onSubmit.AddListener(_ => ConfirmNameModal());
+
+            _nameModalCountText = MakeStretchText(card.transform, "CharCount", "0/18 ký tự", 13,
+                new Vector2(0.68f, 0.35f), new Vector2(0.93f, 0.43f), new Color(0.68f, 0.76f, 0.86f), TextAnchor.MiddleRight);
+            _nameModalCountText.fontStyle = FontStyle.Normal;
+
+            _nameModalErrorText = MakeStretchText(card.transform, "ModalError", "", 13,
+                new Vector2(0.07f, 0.35f), new Vector2(0.67f, 0.43f), new Color(1f, 0.44f, 0.40f), TextAnchor.MiddleLeft);
+
+            // Random funny nickname + Confirm + optional Close buttons!
+            MakeAnchoredButton(card.transform, "ModalRandBtn", "★ TÊN NGẪU NHIÊN",
+                new Vector2(0.07f, 0.19f), new Vector2(0.47f, 0.33f), new Color(0.28f, 0.36f, 0.56f), () =>
+                {
+                    PlayClick();
+                    string rnd = PickRandomFunName();
+                    _nameModalInput.text = rnd;
+                    UpdateNameModalCounter(rnd);
+                }, radius: 14, fontSize: 15);
+
+            Button confirmBtn = MakeAnchoredButton(card.transform, "ModalConfirmBtn", "✓ LƯU TÊN",
+                new Vector2(0.50f, 0.19f), new Vector2(0.93f, 0.33f), new Color(0.18f, 0.64f, 0.44f),
+                ConfirmNameModal, radius: 14, fontSize: 17);
+            UiRoundedStyle.AddBorder(confirmBtn.transform, new Color(0.60f, 1f, 0.80f, 0.75f), 14, 2);
+
+            Button closeBtn = MakeAnchoredButton(card.transform, "ModalCloseBtn", "ĐÓNG",
+                new Vector2(0.34f, 0.045f), new Vector2(0.66f, 0.155f), new Color(0.28f, 0.24f, 0.34f),
+                () => { PlayClick(); _nameModalPanel.SetActive(false); }, radius: 12, fontSize: 14);
+            _nameModalCloseBtn = closeBtn.gameObject;
+
+            _nameModalPanel.SetActive(false);
+        }
+
+        private void LoadSavedProfile()
+        {
+            string stored = PlayerPrefs.GetString(PrefPlayerName, string.Empty);
+            string clean = RocketChairGameEngine.SanitizePlayerName(stored);
+            _savedPlayerName = string.IsNullOrEmpty(clean) ? "Người chơi" : clean;
+            if (PlayerPrefs.HasKey(PrefZodiacId))
+                _selectedZodiacId = ZodiacCharacterCatalog.Normalize(PlayerPrefs.GetInt(PrefZodiacId, 3));
+        }
+
+        private string GetCurrentPlayerName()
+        {
+            string typed = _nameInput != null ? _nameInput.text : _savedPlayerName;
+            string clean = RocketChairGameEngine.SanitizePlayerName(typed);
+            if (string.IsNullOrEmpty(clean)) clean = _savedPlayerName;
+            if (string.IsNullOrEmpty(clean)) clean = "Người chơi";
+            ApplyAndSavePlayerName(clean, notifySession: false);
+            return clean;
+        }
+
+        private void ApplyAndSavePlayerName(string rawName, bool notifySession)
+        {
+            string clean = RocketChairGameEngine.SanitizePlayerName(rawName);
+            if (string.IsNullOrEmpty(clean)) return;
+            _savedPlayerName = clean;
+            if (_nameInput != null && _nameInput.text != clean) _nameInput.text = clean;
+            if (UnityEngine.Application.isPlaying)
+            {
+                PlayerPrefs.SetString(PrefPlayerName, clean);
+                PlayerPrefs.Save();
+            }
+            if (notifySession && _session != null && _session.IsConnected && !_session.IsOffline)
+                _session.RequestRename(clean);
+            if (_homeStatusText != null && _homePanel != null && _homePanel.activeSelf)
+                _homeStatusText.text = $"Đã lưu tên của bạn: <b>{clean}</b>!";
+        }
+
+        private string PickRandomFunName()
+        {
+            string pick = FunRandomNames[UnityEngine.Random.Range(0, FunRandomNames.Length)];
+            if (pick == _savedPlayerName && FunRandomNames.Length > 1)
+                pick = FunRandomNames[(Array.IndexOf(FunRandomNames, pick) + 1) % FunRandomNames.Length];
+            return pick;
+        }
+
+        public void OpenNameModal(bool allowCancel = true)
+        {
+            if (_nameModalPanel == null) return;
+            string cur = _nameInput != null && !string.IsNullOrWhiteSpace(_nameInput.text) ? _nameInput.text : _savedPlayerName;
+            if (cur == "Người chơi" && !allowCancel) cur = string.Empty;
+            _nameModalInput.text = cur;
+            UpdateNameModalCounter(cur);
+            if (_nameModalErrorText != null) _nameModalErrorText.text = string.Empty;
+            if (_nameModalCloseBtn != null) _nameModalCloseBtn.SetActive(allowCancel);
+            _nameModalPanel.SetActive(true);
+            _nameModalPanel.transform.SetAsLastSibling();
+            if (UnityEngine.Application.isPlaying && !UnityEngine.Application.isMobilePlatform)
+                _nameModalInput.ActivateInputField();
+        }
+
+        private void UpdateNameModalCounter(string text)
+        {
+            int len = RocketChairGameEngine.SanitizePlayerName(text).Length;
+            if (_nameModalCountText != null) _nameModalCountText.text = $"{len}/18 ký tự";
+            if (_nameModalErrorText != null && len > 0) _nameModalErrorText.text = string.Empty;
+        }
+
+        private void ConfirmNameModal()
+        {
+            PlayClick();
+            string clean = RocketChairGameEngine.SanitizePlayerName(_nameModalInput != null ? _nameModalInput.text : string.Empty);
+            if (string.IsNullOrEmpty(clean))
+            {
+                if (_nameModalErrorText != null) _nameModalErrorText.text = "Hãy nhập tên (hoặc bấm Tên Ngẫu Nhiên)!";
+                return;
+            }
+            ApplyAndSavePlayerName(clean, notifySession: true);
+            if (_nameModalPanel != null) _nameModalPanel.SetActive(false);
         }
 
         // ============================================================
@@ -1815,8 +1987,11 @@ namespace TikTokBattleChaos.Presentation
                 Image img = card.AddComponent<Image>();
                 UiRoundedStyle.ApplyRounded(img, bg, 16);
                 UiRoundedStyle.AddBorder(card.transform, p != null ? new Color(1f, 0.86f, 0.42f, 0.55f) : new Color(1f, 1f, 1f, 0.14f), 16, 3);
+                string roleTag = p != null
+                    ? (p.IsBot ? "AI Bot" : (p.Id == LocalPlayerId ? (p.Id == 0 ? "Chủ phòng · Bạn" : "Bạn") : (p.Id == 0 ? "Chủ phòng" : "Người chơi")))
+                    : "";
                 string txt = p != null
-                    ? $"<b>{p.Name}</b>\n{ZodiacCharacterCatalog.AnimalLabel(p.ZodiacId)}\n<size=12>{(p.IsBot ? "AI Bot" : (p.Id == 0 ? "Chủ phòng" : "Người chơi"))}</size>"
+                    ? $"<b>{p.Name}</b>\n{ZodiacCharacterCatalog.AnimalLabel(p.ZodiacId)}\n<size=12>{roleTag}</size>"
                     : $"<color=#8899AA>Ghế #{i + 1}\n(Đang chờ...)</color>";
                 Text t = MakeStretchText(card.transform, "Txt", txt, 16, new Vector2(0.05f, 0.06f), new Vector2(0.95f, 0.94f), Color.white, TextAnchor.MiddleCenter);
                 t.resizeTextForBestFit = true; t.resizeTextMinSize = 11; t.resizeTextMaxSize = 17;
@@ -1863,7 +2038,7 @@ namespace TikTokBattleChaos.Presentation
                 string extra = me.TurnsRemaining > 1 ? $" (x{me.TurnsRemaining})" : "";
                 string oilTag = me.IsOiled ? " · DẦU" : "";
                 string fuseTag = me.FuseTurns > 0 ? $" · NGÒI {me.FuseTurns}" : "";
-                _turnBadgeText.text = $"★ LƯỢT CỦA BẠN{extra}{fuseTag}{oilTag}";
+                _turnBadgeText.text = $"★ LƯỢT CỦA {me.Name.ToUpperInvariant()}{extra}{fuseTag}{oilTag}";
                 _turnBadgeText.color = new Color(0.48f, 0.98f, 0.74f);
                 if (_turnBadgeBg != null) _turnBadgeBg.color = new Color(0.08f, 0.22f, 0.16f, 0.94f);
             }
@@ -2341,6 +2516,11 @@ namespace TikTokBattleChaos.Presentation
         {
             PlayClick();
             _selectedZodiacId = ZodiacCharacterCatalog.Normalize(id);
+            if (UnityEngine.Application.isPlaying)
+            {
+                PlayerPrefs.SetInt(PrefZodiacId, _selectedZodiacId);
+                PlayerPrefs.Save();
+            }
             for (int i = 0; i < _zodiacButtons.Count; i++)
             {
                 bool sel = i == _selectedZodiacId;
@@ -2492,6 +2672,7 @@ namespace TikTokBattleChaos.Presentation
             if (_targetPickerPanel != null) _targetPickerPanel.SetActive(false);
             if (_choicePopupPanel != null) _choicePopupPanel.SetActive(false);
             if (_ingameChatPanel != null) _ingameChatPanel.SetActive(false);
+            if (_nameModalPanel != null) _nameModalPanel.SetActive(false);
         }
 
         // ============================================================
@@ -2726,7 +2907,7 @@ namespace TikTokBattleChaos.Presentation
         }
 
         private static InputField MakeAnchoredInput(Transform parent, string name, string defaultText,
-            Vector2 anchorMin, Vector2 anchorMax, string placeholder = "")
+            Vector2 anchorMin, Vector2 anchorMax, string placeholder = "", int maxChars = 64)
         {
             GameObject go = new GameObject(name);
             go.transform.SetParent(parent, false);
@@ -2737,17 +2918,31 @@ namespace TikTokBattleChaos.Presentation
             rt.offsetMax = Vector2.zero;
             Image img = go.AddComponent<Image>();
             UiRoundedStyle.ApplyRounded(img, new Color(0.14f, 0.17f, 0.26f, 0.96f), 14);
-            UiRoundedStyle.AddBorder(go.transform, new Color(0.65f, 0.80f, 1f, 0.28f), 14, 2);
+            UiRoundedStyle.AddBorder(go.transform, new Color(0.65f, 0.80f, 1f, 0.34f), 14, 2);
+
             InputField field = go.AddComponent<InputField>();
+            field.targetGraphic = img;
+            field.characterLimit = maxChars;
+            field.lineType = InputField.LineType.SingleLine;
+            field.keyboardType = TouchScreenKeyboardType.Default;
+            field.shouldHideMobileInput = false;
+            field.customCaretColor = true;
+            field.caretColor = new Color(1f, 0.88f, 0.36f, 1f);
+            field.caretWidth = 3;
+            field.selectionColor = new Color(0.30f, 0.66f, 1f, 0.42f);
+
             if (!string.IsNullOrEmpty(placeholder))
             {
                 Text ph = MakeStretchText(go.transform, "Placeholder", placeholder, 15,
                     new Vector2(0.04f, 0.08f), new Vector2(0.96f, 0.92f), new Color(0.60f, 0.68f, 0.78f), TextAnchor.MiddleLeft);
                 ph.fontStyle = FontStyle.Normal;
+                ph.supportRichText = false;
                 field.placeholder = ph;
             }
             Text text = MakeStretchText(go.transform, "Text", defaultText, 17,
                 new Vector2(0.04f, 0.08f), new Vector2(0.96f, 0.92f), Color.white, TextAnchor.MiddleLeft);
+            text.supportRichText = false; // Required by Unity InputField so typing & caret work reliably on PC & Android!
+            text.horizontalOverflow = HorizontalWrapMode.Overflow;
             field.textComponent = text;
             field.text = defaultText;
             return field;

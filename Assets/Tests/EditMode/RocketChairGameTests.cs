@@ -447,5 +447,23 @@ namespace TikTokBattleChaos.Tests.EditMode
             Assert.IsNotNull(UnityEngine.Resources.Load<UnityEngine.Texture2D>("CardArt/ChanDon_Stop"), "Missing STOP variant artwork.");
             Assert.IsNotNull(UnityEngine.Resources.Load<UnityEngine.Texture2D>("CardArt/CardBack"), "Missing CardBack artwork.");
         }
+
+        [Test]
+        public void PlayerNaming_SanitizesRichText_Deduplicates_And_RenamesLiveInLobby()
+        {
+            Assert.AreEqual("Minh Pro", RocketChairGameEngine.SanitizePlayerName("  <color=red>Minh</color>   Pro  "));
+            Assert.AreEqual(string.Empty, RocketChairGameEngine.SanitizePlayerName("   <>  "));
+            Assert.AreEqual(18, RocketChairGameEngine.SanitizePlayerName("TenDaiHonMuoiTamKyTu123456").Length);
+
+            var engine = new RocketChairGameEngine { MaxRoomPlayers = 4 };
+            RocketPlayerState p0 = engine.AddLobbyPlayer("c0", "Minh", 0, false);
+            RocketPlayerState p1 = engine.AddLobbyPlayer("c1", "Minh", 1, false);
+            Assert.AreEqual("Minh", p0.Name);
+            Assert.AreEqual("Minh #2", p1.Name, "Duplicate player names in the same room should auto-deduplicate.");
+
+            Assert.IsFalse(engine.RenamePlayer("c1", "   ", out _), "Blank rename must be rejected.");
+            Assert.IsTrue(engine.RenamePlayer("c1", "Rồng Hỏa Tiễn", out _));
+            Assert.AreEqual("Rồng Hỏa Tiễn", p1.Name);
+        }
     }
 }

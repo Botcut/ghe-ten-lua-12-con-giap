@@ -58,6 +58,7 @@ namespace TikTokBattleChaos.Presentation
         private enum CmdKind
         {
             Hello,
+            Rename,
             StartMatch,
             PlayCard,
             DrawCard,
@@ -499,6 +500,14 @@ namespace TikTokBattleChaos.Presentation
         // GAMEPLAY COMMANDS (same API for Offline & Online!)
         // ============================================================
         public void RequestStartMatch() => SendCmd(new CmdPayload { Kind = (int)CmdKind.StartMatch });
+        public void RequestRename(string newName)
+        {
+            string cleaned = RocketChairGameEngine.SanitizePlayerName(newName);
+            if (string.IsNullOrEmpty(cleaned)) return;
+            _localName = cleaned;
+            if (!IsConnected) return;
+            SendCmd(new CmdPayload { Kind = (int)CmdKind.Rename, DisplayName = cleaned });
+        }
         public void RequestPlayCard(int cardId, int targetId = -1) => SendCmd(new CmdPayload { Kind = (int)CmdKind.PlayCard, CardId = cardId, TargetId = targetId });
         public void RequestDrawCard() => SendCmd(new CmdPayload { Kind = (int)CmdKind.DrawCard });
         public void RequestResolveDotLua(bool useDefuse, int insertIndex) => SendCmd(new CmdPayload { Kind = (int)CmdKind.ResolveDotLua, BoolArg = useDefuse, IndexArg = insertIndex });
@@ -703,6 +712,9 @@ namespace TikTokBattleChaos.Presentation
                 case CmdKind.Hello:
                     ok = _engine.AddLobbyPlayer(clientKey, cmd.DisplayName, cmd.ZodiacId, false) != null;
                     if (!ok) error = "Phòng đã đầy hoặc ván đã bắt đầu.";
+                    break;
+                case CmdKind.Rename:
+                    ok = _engine.RenamePlayer(clientKey, cmd.DisplayName, out error);
                     break;
                 case CmdKind.StartMatch:
                     if (!_offline && senderNetId != 0 && senderNetId != NetworkManager.ServerClientId)
@@ -959,8 +971,8 @@ namespace TikTokBattleChaos.Presentation
 
         private static string CleanName(string n)
         {
-            string s = string.IsNullOrWhiteSpace(n) ? "Người chơi" : n.Trim();
-            return s.Length > 18 ? s.Substring(0, 18) : s;
+            string s = RocketChairGameEngine.SanitizePlayerName(n);
+            return string.IsNullOrEmpty(s) ? "Người chơi" : s;
         }
 
         private void OnDestroy()

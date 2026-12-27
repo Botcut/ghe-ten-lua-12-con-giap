@@ -44,6 +44,8 @@ namespace TikTokBattleChaos.Presentation
         private Transform _oilFireRoot;
         private TextMesh _statusBadge;
         private GameObject _badgeRoot;
+        private TextMesh _nameTag;
+        private GameObject _nameTagRoot;
 
         private Vector3[] _fusePath;
         private readonly List<Transform> _fuseSegments = new List<Transform>();
@@ -407,8 +409,11 @@ namespace TikTokBattleChaos.Presentation
 
         public void FaceBadgeToward(Camera cam)
         {
-            if (_badgeRoot != null && cam != null)
+            if (cam == null) return;
+            if (_badgeRoot != null)
                 _badgeRoot.transform.rotation = Quaternion.LookRotation(_badgeRoot.transform.position - cam.transform.position);
+            if (_nameTagRoot != null)
+                _nameTagRoot.transform.rotation = Quaternion.LookRotation(_nameTagRoot.transform.position - cam.transform.position);
         }
 
         public void Clear()
@@ -653,7 +658,7 @@ namespace TikTokBattleChaos.Presentation
         {
             _badgeRoot = new GameObject("StatusBadge");
             _badgeRoot.transform.SetParent(parent, false);
-            _badgeRoot.transform.localPosition = new Vector3(0f, 2.96f, 0.10f);
+            _badgeRoot.transform.localPosition = new Vector3(0f, 3.04f, 0.10f);
 
             _statusBadge = _badgeRoot.AddComponent<TextMesh>();
             _statusBadge.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
@@ -663,6 +668,31 @@ namespace TikTokBattleChaos.Presentation
             _statusBadge.alignment = TextAlignment.Center;
             _statusBadge.fontStyle = FontStyle.Bold;
             _badgeRoot.SetActive(false);
+
+            // Clean floating 3D Player Nameplate right above the plushie's head!
+            _nameTagRoot = new GameObject("PlayerNameTag");
+            _nameTagRoot.transform.SetParent(parent, false);
+            _nameTagRoot.transform.localPosition = new Vector3(0f, 2.66f, 0.14f);
+
+            _nameTag = _nameTagRoot.AddComponent<TextMesh>();
+            _nameTag.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            _nameTag.fontSize = 48;
+            _nameTag.characterSize = 0.032f;
+            _nameTag.anchor = TextAnchor.MiddleCenter;
+            _nameTag.alignment = TextAlignment.Center;
+            _nameTag.fontStyle = FontStyle.Bold;
+            _nameTag.color = new Color(1f, 0.96f, 0.86f);
+            _nameTagRoot.SetActive(false);
+        }
+
+        public void SetPlayerNameTag(string playerName, bool visible, bool highlightTurn = false)
+        {
+            if (_nameTagRoot == null || _nameTag == null) return;
+            _nameTagRoot.SetActive(visible && !string.IsNullOrWhiteSpace(playerName));
+            if (!visible || string.IsNullOrWhiteSpace(playerName)) return;
+            _nameTag.text = highlightTurn ? $"★ {playerName}" : playerName;
+            _nameTag.color = highlightTurn ? new Color(1f, 0.88f, 0.30f) : new Color(0.95f, 0.96f, 1f);
+            if (Camera.main != null) FaceBadgeToward(Camera.main);
         }
 
         private void UpdateBadge(bool visible, string text, Color color)

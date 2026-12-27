@@ -502,7 +502,8 @@ namespace TikTokBattleChaos.Core
             RocketPlayerState existing = GetPlayerByClientKey(clientKey);
             if (existing != null)
             {
-                if (!string.IsNullOrWhiteSpace(displayName)) existing.Name = CleanName(displayName);
+                if (!string.IsNullOrWhiteSpace(displayName))
+                    existing.Name = MakeUniquePlayerName(CleanName(displayName), existing.Id);
                 existing.ZodiacId = NormalizeZodiac(zodiacId);
                 return existing;
             }
@@ -513,7 +514,7 @@ namespace TikTokBattleChaos.Core
             {
                 Id = newId,
                 ClientKey = clientKey,
-                Name = CleanName(displayName),
+                Name = MakeUniquePlayerName(CleanName(displayName), -1),
                 ZodiacId = NormalizeZodiac(zodiacId),
                 SeatSlot = newId,
                 IsBot = isBot
@@ -521,6 +522,58 @@ namespace TikTokBattleChaos.Core
             Players.Add(p);
             LastMessage = isBot ? $"{p.Name} đã ngồi vào bàn." : $"{p.Name} đã vào phòng.";
             return p;
+        }
+
+        public bool RenamePlayer(string clientKey, string newDisplayName, out string error)
+        {
+            error = string.Empty;
+            RocketPlayerState p = GetPlayerByClientKey(clientKey);
+            if (p == null) { error = "Không tìm thấy người chơi trong phòng."; return false; }
+
+            string cleaned = SanitizePlayerName(newDisplayName);
+            if (string.IsNullOrEmpty(cleaned))
+            {
+                error = "Tên không được để trống (1–18 ký tự).";
+                return false;
+            }
+
+            string unique = MakeUniquePlayerName(cleaned, p.Id);
+            string oldName = p.Name;
+            p.Name = unique;
+            if (!string.Equals(oldName, unique, StringComparison.Ordinal))
+                LastMessage = $"{oldName} đã đổi tên thành {unique}!";
+            return true;
+        }
+
+        private string MakeUniquePlayerName(string baseName, int excludePlayerId)
+        {
+            string candidate = baseName;
+            int suffix = 2;
+            while (Players.Any(x => x.Id != excludePlayerId && string.Equals(x.Name, candidate, StringComparison.OrdinalIgnoreCase)))
+            {
+                string tag = $" #{suffix++}";
+                int maxBase = Mathf.Max(1, 18 - tag.Length);
+                candidate = (baseName.Length > maxBase ? baseName.Substring(0, maxBase).TrimEnd() : baseName) + tag;
+            }
+            return candidate;
+        }
+
+        public static string SanitizePlayerName(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+            // Strip full <...> rich-text tags and stray angle brackets / control characters!
+            var sb = new System.Text.StringBuilder(raw.Length);
+            bool inTag = false;
+            foreach (char ch in raw.Trim())
+            {
+                if (ch == '<') { inTag = true; continue; }
+                if (ch == '>') { inTag = false; continue; }
+                if (inTag || char.IsControl(ch)) continue;
+                sb.Append(ch);
+            }
+            string s = sb.ToString().Trim();
+            while (s.Contains("  ")) s = s.Replace("  ", " ");
+            return s.Length > 18 ? s.Substring(0, 18).TrimEnd() : s;
         }
 
         public bool RemovePlayerByClientKey(string clientKey)
@@ -2068,8 +2121,8 @@ namespace TikTokBattleChaos.Core
 
         private static string CleanName(string name)
         {
-            string v = string.IsNullOrWhiteSpace(name) ? "Người chơi" : name.Trim();
-            return v.Length > 18 ? v.Substring(0, 18) : v;
+            string v = SanitizePlayerName(name);
+            return string.IsNullOrEmpty(v) ? "Người chơi" : v;
         }
 
         private static string ZodiacShortName(int id)
