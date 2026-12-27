@@ -118,7 +118,149 @@ namespace TikTokBattleChaos.Presentation
                 case 11: BuildPigHoi(root.transform); break;
             }
 
+            AssembleArticulatedRig(root.transform);
             return root;
+        }
+
+        /// <summary>
+        /// Organizes the built zodiac primitives into an articulated plush bone hierarchy
+        /// (BodyPivot -> HeadPivot -> EarL/RPivot, ArmL/RPivot + HandMounts, LegL/RPivot, TailPivot)
+        /// preserving 100% identical rest transforms while enabling organic breathing, blinking,
+        /// spring-physics ear/head follow-through, and expressive full-body card animations!
+        /// </summary>
+        private static void AssembleArticulatedRig(Transform root)
+        {
+            var initialChildren = new List<Transform>(root.childCount);
+            for (int i = 0; i < root.childCount; i++)
+                initialChildren.Add(root.GetChild(i));
+
+            Transform bodyPivot = CreateEmpty(root, "BodyPivot", new Vector3(0f, 0.34f, 0f), Quaternion.identity);
+            Transform headPivot = CreateEmpty(bodyPivot, "HeadPivot", new Vector3(0f, 0.54f, 0.02f), Quaternion.identity);
+            Transform armLPivot = CreateEmpty(bodyPivot, "ArmLPivot", new Vector3(-0.34f, 0.32f, 0.06f), Quaternion.identity);
+            Transform armRPivot = CreateEmpty(bodyPivot, "ArmRPivot", new Vector3(0.34f, 0.32f, 0.06f), Quaternion.identity);
+            Transform legLPivot = CreateEmpty(bodyPivot, "LegLPivot", new Vector3(-0.21f, -0.12f, 0.14f), Quaternion.identity);
+            Transform legRPivot = CreateEmpty(bodyPivot, "LegRPivot", new Vector3(0.21f, -0.12f, 0.14f), Quaternion.identity);
+            Transform tailPivot = CreateEmpty(bodyPivot, "TailPivot", new Vector3(0f, 0.00f, -0.34f), Quaternion.identity);
+
+            Transform earLPivot = null;
+            Transform earRPivot = null;
+            Transform eyeL = null;
+            Transform eyeR = null;
+
+            foreach (Transform ch in initialChildren)
+            {
+                if (ch == null) continue;
+                string n = ch.name;
+
+                // Keep Snake's bottom coil planted solidly on the chair seat
+                if (n == "CoilBottom") continue;
+
+                // Ears get dedicated pivots right at their attachment base for plush spring flop!
+                if (n == "EarL")
+                {
+                    Vector3 basePos = Vector3.Lerp(new Vector3(0f, 1.24f, 0f), ch.localPosition, 0.72f);
+                    earLPivot = CreateEmpty(headPivot, "EarLPivot", headPivot.InverseTransformPoint(root.TransformPoint(basePos)), Quaternion.identity);
+                    ch.SetParent(earLPivot, true);
+                    continue;
+                }
+                if (n == "EarR")
+                {
+                    Vector3 basePos = Vector3.Lerp(new Vector3(0f, 1.24f, 0f), ch.localPosition, 0.72f);
+                    earRPivot = CreateEmpty(headPivot, "EarRPivot", headPivot.InverseTransformPoint(root.TransformPoint(basePos)), Quaternion.identity);
+                    ch.SetParent(earRPivot, true);
+                    continue;
+                }
+
+                // Eyes cached for organic blinking & emotional expressions
+                if (n == "EyeL") eyeL = ch;
+                else if (n == "EyeR") eyeR = ch;
+
+                // Arms & wings
+                if (n == "ArmL" || n == "HandL" || n == "WingL")
+                {
+                    ch.SetParent(armLPivot, true);
+                    continue;
+                }
+                if (n == "ArmR" || n == "HandR" || n == "WingR")
+                {
+                    ch.SetParent(armRPivot, true);
+                    continue;
+                }
+
+                // Legs & paws
+                if (n == "LegL" || n == "PawL" || n == "PawPadL")
+                {
+                    ch.SetParent(legLPivot, true);
+                    continue;
+                }
+                if (n == "LegR" || n == "PawR" || n == "PawPadR")
+                {
+                    ch.SetParent(legRPivot, true);
+                    continue;
+                }
+
+                // Tails
+                if (n.StartsWith("Tail", StringComparison.Ordinal) || n == "Pigtail")
+                {
+                    ch.SetParent(tailPivot, true);
+                    continue;
+                }
+
+                // Head & facial features / headgear / horns / manes (check names first so AddTube meshes at local (0,0,0) classify correctly!)
+                if (IsHeadPartName(n) || ch.localPosition.y >= 0.89f)
+                {
+                    ch.SetParent(headPivot, true);
+                    continue;
+                }
+
+                // Everything else (Body, Belly, ChestFluff, HipFluff, Collar, Scarf, BowTie, Bell, Tag, ShoulderWool, BellyScale, CoilMid...)
+                ch.SetParent(bodyPivot, true);
+            }
+
+            // Create hand mount sockets at plush paw tips so held props (fan, phone, bowl, gauntlet, umbrella) follow arm motion naturally!
+            Transform leftHandMount = CreateEmpty(armLPivot, "LeftHandMount", new Vector3(-0.10f, -0.22f, 0.28f), Quaternion.identity);
+            Transform rightHandMount = CreateEmpty(armRPivot, "RightHandMount", new Vector3(0.10f, -0.22f, 0.28f), Quaternion.identity);
+
+            ZodiacPlushAnimator anim = root.gameObject.AddComponent<ZodiacPlushAnimator>();
+            anim.BodyPivot = bodyPivot;
+            anim.HeadPivot = headPivot;
+            anim.EarLPivot = earLPivot;
+            anim.EarRPivot = earRPivot;
+            anim.ArmLPivot = armLPivot;
+            anim.ArmRPivot = armRPivot;
+            anim.LegLPivot = legLPivot;
+            anim.LegRPivot = legRPivot;
+            anim.TailPivot = tailPivot;
+            anim.EyeL = eyeL;
+            anim.EyeR = eyeR;
+            anim.LeftHandMount = leftHandMount;
+            anim.RightHandMount = rightHandMount;
+            anim.InitializeRig();
+        }
+
+        private static bool IsHeadPartName(string n)
+        {
+            return n == "Head" || n == "Muzzle" || n == "Nose" || n == "NoseRing" || n == "Snout" ||
+                   n == "Nostril" || n == "Chin" || n == "Smile" || n == "Tongue" || n == "BeakTop" ||
+                   n == "Goatee" || n == "FaceBrow" || n == "FaceJaw" || n == "Blaze" ||
+                   n == "EyeL" || n == "EyeR" || n == "CheekL" || n == "CheekR" ||
+                   n == "LensL" || n == "LensR" || n == "Bridge" || n == "Beret" || n == "BackwardsCap" ||
+                   n == "Headband" || n == "BandKnot" || n == "TabbyStripe" || n == "LeafStem" ||
+                   n == "LeafL" || n == "LeafR" ||
+                   n.StartsWith("CheekTuft", StringComparison.Ordinal) ||
+                   n.StartsWith("CrownFluff", StringComparison.Ordinal) ||
+                   n.StartsWith("Whisker", StringComparison.Ordinal) ||
+                   n.StartsWith("Wang", StringComparison.Ordinal) ||
+                   n.StartsWith("CheekStripe", StringComparison.Ordinal) ||
+                   n.StartsWith("BandTail", StringComparison.Ordinal) ||
+                   n.StartsWith("Horn", StringComparison.Ordinal) ||
+                   n.StartsWith("DragonHorn", StringComparison.Ordinal) ||
+                   n.StartsWith("GoatHorn", StringComparison.Ordinal) ||
+                   n.StartsWith("Crest", StringComparison.Ordinal) ||
+                   n.StartsWith("Mane", StringComparison.Ordinal) ||
+                   n.StartsWith("Hair", StringComparison.Ordinal) ||
+                   n.StartsWith("Comb", StringComparison.Ordinal) ||
+                   n.StartsWith("Wattle", StringComparison.Ordinal);
         }
 
         public void Dispose()

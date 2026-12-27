@@ -126,6 +126,7 @@ namespace TikTokBattleChaos.Presentation
             riderPivot.SetParent(chuteRig, false);
             GameObject rider = charBuilder.BuildCharacter(_victimZodiacId, riderPivot);
             rider.transform.localScale = Vector3.one * 0.90f;
+            ZodiacPlushAnimator riderAnim = rider.GetComponent<ZodiacPlushAnimator>();
             BuildRescueHarness(riderPivot);
 
             Transform canopy = BuildParachuteCanopy(chuteRig);
@@ -145,15 +146,14 @@ namespace TikTokBattleChaos.Presentation
             Vector3 detachWorldPos = Vector3.zero;
             Quaternion detachWorldRot = Quaternion.identity;
 
-            // Save survivor CharacterHolder local rotations so all 3 friends can realistically look UP at the parachutist!
-            var savedSurvivors = new List<(Transform tr, Quaternion rot)>();
+            // Track all surviving chairs so their articulated HEADS naturally look UP tracking the parachutist!
+            var watchingSurvivors = new List<RocketChair3D>();
             if (_survivors != null)
             {
                 foreach (RocketChair3D s in _survivors)
                 {
                     if (s == null || s == _victim) continue;
-                    Transform ch = s.CharacterHolder;
-                    if (ch != null) savedSurvivors.Add((ch, ch.localRotation));
+                    watchingSurvivors.Add(s);
                 }
             }
 
@@ -266,6 +266,7 @@ namespace TikTokBattleChaos.Presentation
 
                         chuteRig.gameObject.SetActive(true);
                         canopy.gameObject.SetActive(false);
+                        if (riderAnim != null) { riderAnim.SetPose(ZodiacPose.HappyJump, 1f); if (OverrideDeltaTime > 0f) riderAnim.Step(Dt); }
                         chuteRig.position = jumpOrigin + new Vector3(Mathf.Lerp(0.15f, 1.55f, ju), 0.4f + Mathf.Sin(ju * Mathf.PI) * 0.95f - ju * 0.8f, 0.35f);
                         chuteRig.rotation = Quaternion.Euler(ju * 360f, 180f, ju * 120f);
                         riderPivot.localRotation = Quaternion.identity;
@@ -308,6 +309,7 @@ namespace TikTokBattleChaos.Presentation
                         chuteRig.position = jumpOrigin + new Vector3(1.55f + Mathf.Sin(pu * Mathf.PI * 2f) * 0.45f, -0.35f + tugY - pu * 1.1f, 0.35f);
                         chuteRig.rotation = Quaternion.Euler(0f, 180f + Mathf.Sin(pu * 4f) * 12f, sway);
                         riderPivot.localRotation = Quaternion.Euler(Mathf.Sin(elapsed * 9f) * 6f, 0f, 0f);
+                        if (riderAnim != null) { riderAnim.SetPose(ZodiacPose.ParachuteFloat, 1f); if (OverrideDeltaTime > 0f) riderAnim.Step(Dt); }
 
                         _earthGroup.position = chuteRig.position + new Vector3(0f, -Mathf.Lerp(8.2f, 9.8f, pu), -3.2f);
                         _earthGroup.localRotation = Quaternion.Euler(18f, u * 48f, 12f);
@@ -375,15 +377,25 @@ namespace TikTokBattleChaos.Presentation
                     _cam.transform.position = tableCenter + new Vector3(0f, 4.35f, -13.2f) + camShake;
                     _cam.transform.LookAt(tableCenter + new Vector3(0f, lookY, 0.35f));
 
-                    // Make all 3 other players visibly crane/tilt their heads UP watching the falling player!
+                    // Make all 3 other players naturally crane their HEADS up tracking the parachutist across the sky!
                     float lookUpWeight = elapsed < dazedEnd
                         ? 1f
                         : Mathf.Clamp01(1f - (elapsed - dazedEnd) / 0.45f);
-                    for (int si = 0; si < savedSurvivors.Count; si++)
+                    for (int si = 0; si < watchingSurvivors.Count; si++)
                     {
-                        var sv = savedSurvivors[si];
-                        if (sv.tr == null) continue;
-                        sv.tr.localRotation = Quaternion.Slerp(sv.rot, sv.rot * Quaternion.Euler(-24f, Mathf.Sin(elapsed * 2.5f + si) * 10f, 0f), lookUpWeight);
+                        RocketChair3D sv = watchingSurvivors[si];
+                        if (sv == null) continue;
+                        if (lookUpWeight > 0.05f)
+                        {
+                            sv.SetPoseOverride(ZodiacPose.LookUpAtSky, lookUpWeight, false);
+                            sv.SetGazeTarget(chuteRig.position + Vector3.up * 0.8f, lookUpWeight);
+                        }
+                        else
+                        {
+                            sv.ClearPoseOverride();
+                            sv.ClearGazeTarget();
+                        }
+                        if (OverrideDeltaTime > 0f) sv.StepPlushAnimator(Dt);
                     }
 
                     if (elapsed < glideEnd)
@@ -406,6 +418,7 @@ namespace TikTokBattleChaos.Presentation
                         chuteRig.rotation = victimBaseRot * Quaternion.Euler(0f, 0f, Mathf.Cos(gu * Mathf.PI * 3.0f) * 16f);
                         riderPivot.localRotation = Quaternion.identity;
                         riderPivot.localScale = Vector3.one;
+                        if (riderAnim != null) { riderAnim.SetPose(ZodiacPose.ParachuteFloat, 1f); if (OverrideDeltaTime > 0f) riderAnim.Step(Dt); }
                     }
                     else if (elapsed < dazedEnd)
                     {
@@ -436,11 +449,19 @@ namespace TikTokBattleChaos.Presentation
                             chuteRig.position = _victimBaseWorld + new Vector3(0f, y, 0f);
                             chuteRig.rotation = victimBaseRot * Quaternion.Euler(-28f * fu, 0f, Mathf.Sin(elapsed * 42f) * 14f);
                             riderPivot.localScale = new Vector3(0.94f, 1.08f, 0.94f);
+                            if (riderAnim != null) { riderAnim.SetPose(ZodiacPose.PanicFuse1, 1f); if (OverrideDeltaTime > 0f) riderAnim.Step(Dt); }
                         }
                         else
                         {
-                            // "BỊCH!" Butt impact: comic flat squash -> elastic butt bounce -> dazed sitting with spinning stars!
+                            // "BỊCH!" Butt impact: comic flat squash -> elastic butt bounce -> dazed plush rubbing head!
                             float bu = (elapsed - thudTime) / (dazedEnd - thudTime); // 0 .. 1
+                            if (riderAnim != null)
+                            {
+                                if (riderAnim.CurrentPose != ZodiacPose.ButtThudDizzy)
+                                    riderAnim.TriggerSquashImpulse(-0.32f);
+                                riderAnim.SetPose(ZodiacPose.ButtThudDizzy, 1f);
+                                if (OverrideDeltaTime > 0f) riderAnim.Step(Dt);
+                            }
                             float bounceY = bu < 0.22f
                                 ? 0.02f
                                 : (bu < 0.58f ? Mathf.Sin(((bu - 0.22f) / 0.36f) * Mathf.PI) * 0.52f : 0.02f);
@@ -512,6 +533,11 @@ namespace TikTokBattleChaos.Presentation
                         if (lookChair.sqrMagnitude > 0.01f) chuteRig.rotation = Quaternion.LookRotation(lookChair.normalized);
                         riderPivot.localRotation = Quaternion.identity;
                         riderPivot.localScale = Vector3.one;
+                        if (riderAnim != null)
+                        {
+                            riderAnim.SetPose(hopU < 0.95f ? ZodiacPose.Running : ZodiacPose.Idle, 1f);
+                            if (OverrideDeltaTime > 0f) riderAnim.Step(Dt);
+                        }
 
                         // Glowing floor delivery hatch opens under the seat spot!
                         hatchRing.gameObject.SetActive(true);
@@ -570,18 +596,24 @@ namespace TikTokBattleChaos.Presentation
                             chuteRig.position = jp;
                             chuteRig.rotation = Quaternion.Slerp(chuteRig.rotation, victimBaseRot, ju);
                             riderPivot.localScale = new Vector3(0.92f, 1.12f, 0.92f);
+                            if (riderAnim != null) { riderAnim.SetPose(ZodiacPose.HappyJump, 1f); if (OverrideDeltaTime > 0f) riderAnim.Step(Dt); }
                         }
                         else
                         {
-                            // Landed cleanly in the new chair with a cheerful squash-settle!
+                            // Landed cleanly in the new chair with a cheerful squash-settle & celebratory arm cheer!
                             float su = (lu - 0.52f) / 0.48f;
                             chuteRig.gameObject.SetActive(false);
                             _victim.SetCharacterVisible(true);
-                            if (_victim.CharacterHolder != null)
+                            if (su < 0.65f)
                             {
-                                float sq = Mathf.Sin(Mathf.Clamp01(su * 2.2f) * Mathf.PI) * 0.16f;
-                                _victim.CharacterHolder.localScale = new Vector3(1f + sq, 1f - sq, 1f + sq);
+                                _victim.SetPoseOverride(ZodiacPose.HappyJump, 1f, false);
+                                if (su < 0.08f) _victim.TriggerSquash(-0.22f);
                             }
+                            else
+                            {
+                                _victim.ClearPoseOverride();
+                            }
+                            if (OverrideDeltaTime > 0f) _victim.StepPlushAnimator(Dt);
                             if (su > 0.65f && resetPopText != null) { SafeDestroy(resetPopText); resetPopText = null; }
                         }
                         if (resetPopText != null) FaceCamera(resetPopText.transform);
@@ -592,11 +624,14 @@ namespace TikTokBattleChaos.Presentation
                 yield return null;
             }
 
-            // Restore all survivor head tilts & victim character scale cleanly!
-            foreach (var sv in savedSurvivors)
-                if (sv.tr != null) sv.tr.localRotation = sv.rot;
-            if (_victim != null && _victim.CharacterHolder != null)
-                _victim.CharacterHolder.localScale = Vector3.one;
+            // Restore all survivor head gazes & victim pose cleanly!
+            foreach (RocketChair3D sv in watchingSurvivors)
+                if (sv != null) { sv.ClearPoseOverride(); sv.ClearGazeTarget(); }
+            if (_victim != null)
+            {
+                _victim.ClearPoseOverride();
+                if (_victim.CharacterHolder != null) _victim.CharacterHolder.localScale = Vector3.one;
+            }
 
             if (spacePopText != null) SafeDestroy(spacePopText);
             if (bichPopText != null) SafeDestroy(bichPopText);

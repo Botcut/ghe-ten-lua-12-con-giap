@@ -34,6 +34,7 @@ namespace TikTokBattleChaos.Presentation
             = new List<(Renderer, Material)>();
         private readonly List<GameObject> _extraObjects = new List<GameObject>();
         private readonly List<RocketChair3D> _hiddenCharacters = new List<RocketChair3D>();
+        private readonly List<RocketChair3D> _posedChairs = new List<RocketChair3D>();
         private Transform _stageRoot;
         private ZodiacCharacter3DBuilder _charBuilder;
 
@@ -41,11 +42,98 @@ namespace TikTokBattleChaos.Presentation
         public static float OverrideDeltaTime = -1f;
         private static float Dt => OverrideDeltaTime > 0f ? OverrideDeltaTime : Time.deltaTime;
 
-        private static IEnumerator WaitSec(float sec)
+        // ============================================================
+        // NATURAL MOTION CURVES & ARTICULATED PLUSH POSE HELPERS
+        // ============================================================
+        private static float EaseInOutCubic(float t)
+        {
+            t = Mathf.Clamp01(t);
+            return t < 0.5f ? 4f * t * t * t : 1f - Mathf.Pow(-2f * t + 2f, 3f) * 0.5f;
+        }
+
+        private static float EaseOutCubic(float t)
+        {
+            t = Mathf.Clamp01(t);
+            float inv = 1f - t;
+            return 1f - inv * inv * inv;
+        }
+
+        private static float EaseOutBack(float t, float overshoot = 1.70158f)
+        {
+            t = Mathf.Clamp01(t);
+            float c3 = overshoot + 1f;
+            float u = t - 1f;
+            return 1f + c3 * u * u * u + overshoot * u * u;
+        }
+
+        private static float EaseOutBounce(float t)
+        {
+            t = Mathf.Clamp01(t);
+            const float n1 = 7.5625f;
+            const float d1 = 2.75f;
+            if (t < 1f / d1) return n1 * t * t;
+            if (t < 2f / d1) { t -= 1.5f / d1; return n1 * t * t + 0.75f; }
+            if (t < 2.5f / d1) { t -= 2.25f / d1; return n1 * t * t + 0.9375f; }
+            t -= 2.625f / d1;
+            return n1 * t * t + 0.984375f;
+        }
+
+        private static Vector3 OrganicCamDrift(float t, float amp = 0.032f)
+        {
+            return new Vector3(
+                Mathf.Sin(t * 1.35f) * amp,
+                Mathf.Cos(t * 1.05f + 0.6f) * amp * 0.75f,
+                Mathf.Sin(t * 0.85f + 1.4f) * amp * 0.5f);
+        }
+
+        private void SetChairPose(RocketChair3D chair, ZodiacPose pose, float intensity = 1f, bool resetTime = false)
+        {
+            if (chair == null) return;
+            if (!_posedChairs.Contains(chair)) _posedChairs.Add(chair);
+            chair.SetPoseOverride(pose, intensity, resetTime);
+            if (OverrideDeltaTime > 0f) chair.StepPlushAnimator(Dt);
+        }
+
+        private void StepPosedChairs()
+        {
+            if (OverrideDeltaTime <= 0f) return;
+            for (int i = 0; i < _posedChairs.Count; i++)
+                if (_posedChairs[i] != null) _posedChairs[i].StepPlushAnimator(Dt);
+        }
+
+        private void ClearAllChairPoses()
+        {
+            for (int i = 0; i < _posedChairs.Count; i++)
+                if (_posedChairs[i] != null) _posedChairs[i].ClearPoseOverride();
+            _posedChairs.Clear();
+        }
+
+        private static Vector3 GetHandWorldPos(RocketChair3D chair, bool rightHand, Vector3 fallback)
+        {
+            if (chair != null && chair.PlushAnimator != null)
+            {
+                Transform m = rightHand ? chair.PlushAnimator.RightHandMount : chair.PlushAnimator.LeftHandMount;
+                if (m != null) return m.position;
+            }
+            return fallback;
+        }
+
+        private static Quaternion GetHandWorldRot(RocketChair3D chair, bool rightHand, Quaternion fallback)
+        {
+            if (chair != null && chair.PlushAnimator != null)
+            {
+                Transform m = rightHand ? chair.PlushAnimator.RightHandMount : chair.PlushAnimator.LeftHandMount;
+                if (m != null) return m.rotation;
+            }
+            return fallback;
+        }
+
+        private IEnumerator WaitSec(float sec)
         {
             float el = 0f;
             while (el < sec)
             {
+                StepPosedChairs();
                 el += Dt;
                 yield return null;
             }
@@ -351,14 +439,17 @@ namespace TikTokBattleChaos.Presentation
             Vector3 startPos = _cam.transform.position;
             Quaternion startRot = _cam.transform.rotation;
             float startFov = _cam.fieldOfView;
+            float arcLift = Mathf.Min(0.45f, Vector3.Distance(startPos, targetPos) * 0.045f);
             float el = 0f;
             while (el < dur)
             {
                 float u = Mathf.Clamp01(el / dur);
-                float s = u * u * (3f - 2f * u);
-                _cam.transform.position = Vector3.Lerp(startPos, targetPos, s);
+                float s = EaseInOutCubic(u);
+                Vector3 pos = Vector3.Lerp(startPos, targetPos, s) + Vector3.up * (Mathf.Sin(u * Mathf.PI) * arcLift);
+                _cam.transform.position = pos;
                 _cam.transform.rotation = Quaternion.Slerp(startRot, targetRot, s);
                 _cam.fieldOfView = Mathf.Lerp(startFov, targetFov, s);
+                StepPosedChairs();
                 el += Dt;
                 yield return null;
             }
@@ -379,22 +470,25 @@ namespace TikTokBattleChaos.Presentation
             Vector3 camTargetPos = chair.transform.position + backDir * 3.75f + chair.transform.right * 1.15f + Vector3.up * 2.05f;
 
             // Smooth swing to back of rocket chair (0.62s)
+            SetChairPose(chair, ZodiacPose.PanicFuse2, 1f, true);
             if (audio != null) audio.PlayMicro("lighter_flick", 0.90f);
             float el = 0f;
             while (el < 0.62f)
             {
-                float u = Mathf.SmoothStep(0f, 1f, el / 0.62f);
+                float u = EaseInOutCubic(el / 0.62f);
                 if (_cam != null)
                 {
                     _cam.transform.position = Vector3.Lerp(_savedCamPos, camTargetPos, u);
                     _cam.transform.rotation = Quaternion.Slerp(_savedCamRot, Quaternion.LookRotation(rocketFocus - camTargetPos), u);
                     _cam.fieldOfView = Mathf.Lerp(_savedCamFov, 38f, u);
                 }
+                StepPosedChairs();
                 el += Dt;
                 yield return null;
             }
 
             if (audio != null) audio.Play("fuse_ignite", 1.0f);
+            chair.TriggerSquash(0.14f);
 
             // Dramatic flare along fuse tip & rocket back (1.35s)
             Vector3 sparkPos = chair.FuseTipWorldPosition;
@@ -421,6 +515,8 @@ namespace TikTokBattleChaos.Presentation
                     sparks[i].transform.localScale = Vector3.one * Mathf.Lerp(0.18f, 0.03f, pu);
                 }
                 el += Dt;
+                StepPosedChairs();
+                if (_cam != null) _cam.transform.position = camTargetPos + OrganicCamDrift(el, 0.025f);
                 yield return null;
             }
 
@@ -428,7 +524,7 @@ namespace TikTokBattleChaos.Presentation
             el = 0f;
             while (el < 0.55f)
             {
-                float u = Mathf.SmoothStep(0f, 1f, el / 0.55f);
+                float u = EaseInOutCubic(el / 0.55f);
                 if (_cam != null)
                 {
                     _cam.transform.position = Vector3.Lerp(camTargetPos, _savedCamPos, u);
@@ -470,22 +566,27 @@ namespace TikTokBattleChaos.Presentation
             float camStartFov = _cam != null ? _cam.fieldOfView : 64f;
 
             float el = 0f;
-            while (el < 0.48f)
+            while (el < 0.50f)
             {
-                float u = Mathf.Clamp01(el / 0.48f);
-                float s = u * u * (3f - 2f * u);
-                can.transform.position = Vector3.Lerp(canTop, canHover, s);
+                float u = Mathf.Clamp01(el / 0.50f);
+                float s = EaseInOutCubic(u);
+                float drop = EaseOutBounce(u);
+                can.transform.position = Vector3.Lerp(canTop, canHover, drop);
+                can.transform.rotation = chairRot * Quaternion.Euler(0f, 0f, Mathf.Sin(u * Mathf.PI * 2f) * 8f * (1f - u));
                 if (_cam != null)
                 {
                     _cam.transform.position = Vector3.Lerp(camStartPos, heroCamPos, s);
                     _cam.transform.rotation = Quaternion.Slerp(camStartRot, heroCamRot, s);
                     _cam.fieldOfView = Mathf.Lerp(camStartFov, 45f, s);
                 }
+                StepPosedChairs();
                 el += Dt;
                 yield return null;
             }
 
             if (audio != null) audio.Play("oil_pour", 1.0f);
+            SetChairPose(chair, ZodiacPose.WetShiver, 1f, true);
+            chair.TriggerSquash(-0.14f);
             GameObject pop = SpawnWorldPopText(r, "ĐỔ DẦU!", p + Vector3.up * 2.85f, new Color(1f, 0.72f, 0.22f));
 
             // Continuous glossy dark-amber oil stream + expanding glossy floor oil slick + physics oil droplets!
@@ -526,6 +627,13 @@ namespace TikTokBattleChaos.Presentation
                 float pudSc = Mathf.SmoothStep(0.3f, 2.35f, Mathf.Clamp01((u - 0.15f) / 0.72f));
                 oilPuddle.transform.localScale = new Vector3(pudSc, 0.015f, pudSc);
                 UpdatePhysicsDroplets(splashes, el, -10.5f);
+                if (_cam != null) _cam.transform.position = heroCamPos + OrganicCamDrift(el, 0.028f);
+                if (u > 0.85f)
+                {
+                    float outU = (u - 0.85f) / 0.15f;
+                    can.transform.localScale = Vector3.one * Mathf.Lerp(1f, 0.02f, EaseInOutCubic(outU));
+                }
+                StepPosedChairs();
                 el += Dt;
                 yield return null;
             }
@@ -546,17 +654,21 @@ namespace TikTokBattleChaos.Presentation
             Vector3 backPos = basePos - chair.transform.forward * 1.05f + chair.transform.right * 1.25f;
             Quaternion rot = Quaternion.LookRotation(chair.transform.forward);
 
-            // Drop portable frosted-glass booth from sky -> SLAM "RẦM!"
+            // Drop portable frosted-glass booth from sky -> SLAM "RẦM!" with natural gravity bounce & squash!
             Transform booth = BuildFrostedShowerBooth(r, backPos + Vector3.up * 7.5f, rot);
             float el = 0f;
-            while (el < 0.32f)
+            while (el < 0.42f)
             {
-                float u = Mathf.Pow(el / 0.32f, 2f);
-                booth.position = Vector3.Lerp(backPos + Vector3.up * 7.5f, backPos, u);
+                float u = Mathf.Clamp01(el / 0.42f);
+                booth.position = Vector3.Lerp(backPos + Vector3.up * 7.5f, backPos, EaseOutBounce(u));
+                float sq = u > 0.35f ? Mathf.Sin(Mathf.Clamp01((u - 0.35f) / 0.3f) * Mathf.PI) * 0.10f : 0f;
+                booth.localScale = new Vector3(1f + sq, 1f - sq, 1f + sq);
+                StepPosedChairs();
                 el += Dt;
                 yield return null;
             }
             booth.position = backPos;
+            booth.localScale = Vector3.one;
             if (audio != null) audio.Play("booth_slam", 1.0f);
             SpawnBurst(r, backPos + Vector3.up * 0.2f, new Color(0.86f, 0.88f, 0.90f), 10, 1.3f, unlit: false);
             yield return WaitSec(0.18f);
@@ -594,6 +706,8 @@ namespace TikTokBattleChaos.Presentation
 
             // Door opens + character emerges sparkling clean covered in floating popping soap bubbles!
             RestoreHiddenCharacters();
+            SetChairPose(chair, ZodiacPose.HappyJump, 1f, true);
+            chair.TriggerSquash(0.18f);
             if (audio != null)
             {
                 audio.PlayMicro("door_creak_close", 0.82f, 1.15f);
@@ -657,6 +771,7 @@ namespace TikTokBattleChaos.Presentation
             GameObject runnerVisual = _charBuilder.BuildCharacter(actorZodiac, runnerRoot);
             runnerVisual.transform.localPosition = Vector3.zero;
             runnerVisual.transform.localScale = Vector3.one * 0.92f;
+            ZodiacPlushAnimator runnerAnim = runnerVisual.GetComponent<ZodiacPlushAnimator>();
             if (actorChair != null) HideCharacter(actorChair);
 
             var fans = new List<Transform>();
@@ -683,29 +798,33 @@ namespace TikTokBattleChaos.Presentation
                 Vector3 startCamPos = _cam != null ? _cam.transform.position : Vector3.zero;
                 Quaternion startCamRot = _cam != null ? _cam.transform.rotation : Quaternion.identity;
 
-                // Scurry / waddle with lively cartoon hops around the table behind the burning chair!
+                // Scurry / waddle with lively articulated plush arm-and-leg running strides around the table!
                 if (audio != null) audio.PlayMicro("cartoon_run", 0.72f, 1.05f + i * 0.08f);
+                if (runnerAnim != null) { runnerAnim.SetPose(ZodiacPose.Running, 1f, true); runnerAnim.TriggerSquashImpulse(-0.14f); }
                 Vector3 runFrom = runnerRoot.position;
                 Vector3 midPt = (runFrom + standSpot) * 0.5f;
                 if (new Vector2(midPt.x, midPt.z).magnitude < 3.6f)
                     midPt = new Vector3(midPt.x, 0f, midPt.z).normalized * 4.4f;
                 midPt.y = 0f;
 
-                float runDur = 0.56f;
+                float runDur = 0.60f;
                 float el = 0f;
                 int lastDustStep = -1;
                 while (el < runDur)
                 {
                     float u = Mathf.Clamp01(el / runDur);
-                    float s = u * u * (3f - 2f * u);
+                    float s = EaseInOutCubic(u);
                     // Quadratic Bezier path around the table
                     Vector3 p = (1f - s) * (1f - s) * runFrom + 2f * (1f - s) * s * midPt + s * s * standSpot;
                     Vector3 tan = 2f * (1f - s) * (midPt - runFrom) + 2f * s * (standSpot - midPt);
-                    p.y = Mathf.Abs(Mathf.Sin(u * Mathf.PI * 4f)) * 0.34f;
+                    p.y = Mathf.Abs(Mathf.Sin(u * Mathf.PI * 4f)) * 0.24f;
                     runnerRoot.position = p;
                     if (tan.sqrMagnitude > 0.001f)
-                        runnerRoot.rotation = Quaternion.LookRotation(new Vector3(tan.x, 0f, tan.z).normalized);
-                    runnerVisual.transform.localRotation = Quaternion.Euler(10f, 0f, Mathf.Sin(u * Mathf.PI * 8f) * 14f);
+                    {
+                        Quaternion targetHeading = Quaternion.LookRotation(new Vector3(tan.x, 0f, tan.z).normalized);
+                        runnerRoot.rotation = Quaternion.Slerp(runnerRoot.rotation, targetHeading, Mathf.Clamp01(Dt * 14f + 0.15f));
+                    }
+                    if (runnerAnim != null && OverrideDeltaTime > 0f) runnerAnim.Step(Dt);
 
                     int step = Mathf.FloorToInt(u * 5f);
                     if (step != lastDustStep)
@@ -719,15 +838,16 @@ namespace TikTokBattleChaos.Presentation
                         _cam.transform.rotation = Quaternion.Slerp(startCamRot, targetCamRot, s);
                         _cam.fieldOfView = Mathf.Lerp(_savedCamFov, 44f, s);
                     }
+                    StepPosedChairs();
                     el += Dt;
                     yield return null;
                 }
                 runnerRoot.position = standSpot;
                 runnerRoot.rotation = Quaternion.LookRotation((fanSpot - standSpot).normalized);
-                runnerVisual.transform.localRotation = Quaternion.identity;
 
-                // DORAEMON 4D BELLY POCKET REVEAL ("TÈN TEN!")
+                // DORAEMON 4D BELLY POCKET REVEAL ("TÈN TEN!") — plush arms lift & present gadget triumphantly!
                 if (audio != null) audio.PlayMicro("doraemon_pocket", 0.98f);
+                if (runnerAnim != null) { runnerAnim.SetPose(ZodiacPose.CastingMagic, 1f, true); runnerAnim.TriggerSquashImpulse(0.16f); }
                 Transform pocket = BuildDoraemonBellyPocket(r, runnerRoot.position + runnerRoot.forward * 0.42f + Vector3.up * 0.78f, runnerRoot.rotation);
                 Transform pocketBeam = pocket.Find("MagicBeam");
                 Transform pocketRings = pocket.Find("MagicRings");
@@ -740,20 +860,16 @@ namespace TikTokBattleChaos.Presentation
                 while (el < pullDur)
                 {
                     float u = Mathf.Clamp01(el / pullDur);
-                    // Actor leans back with triumphant gadget reveal!
-                    runnerVisual.transform.localRotation = Quaternion.Euler(Mathf.Lerp(-12f, 14f, Mathf.Sin(u * Mathf.PI)), 0f, 0f);
-                    runnerVisual.transform.localScale = new Vector3(0.92f, 0.92f * (1f + Mathf.Sin(u * Mathf.PI) * 0.12f), 0.92f);
+                    if (runnerAnim != null && OverrideDeltaTime > 0f) runnerAnim.Step(Dt);
 
-                    // Fan pops out of Doraemon pocket with comic overshoot arc & lands solidly behind rocket!
+                    // Fan pops out of Doraemon pocket with comic EaseOutBack overshoot & lands cleanly behind rocket!
                     float arcU = Mathf.Clamp01(u / 0.78f);
-                    float smoothArc = arcU * arcU * (3f - 2f * arcU);
+                    float smoothArc = EaseInOutCubic(arcU);
                     Vector3 fp = Vector3.Lerp(pocket.position + Vector3.up * 0.12f, fanSpot, smoothArc);
                     fp.y += Mathf.Sin(arcU * Mathf.PI) * 1.15f;
                     fan.position = fp;
 
-                    float sc = u < 0.65f
-                        ? Mathf.Lerp(0.08f, 1.22f, Mathf.Pow(u / 0.65f, 0.7f))
-                        : Mathf.Lerp(1.22f, 1.0f, (u - 0.65f) / 0.35f);
+                    float sc = Mathf.Lerp(0.08f, 1.0f, EaseOutBack(Mathf.Clamp01(u / 0.85f), 1.45f));
                     fan.localScale = Vector3.one * sc;
 
                     if (pocketBeam != null)
@@ -767,13 +883,12 @@ namespace TikTokBattleChaos.Presentation
                         pocketRings.localScale = Vector3.one * (0.5f + u * 1.4f);
                     }
                     UpdateOrbitSparkles(pullSparkles, fan.position + Vector3.up * 0.9f, el, 1f - u * 0.5f);
+                    StepPosedChairs();
                     el += Dt;
                     yield return null;
                 }
                 fan.position = fanSpot;
                 fan.localScale = Vector3.one;
-                runnerVisual.transform.localRotation = Quaternion.identity;
-                runnerVisual.transform.localScale = Vector3.one * 0.92f;
                 DestroyObj(pocket.gameObject);
                 foreach (Transform sp in pullSparkles) if (sp != null) DestroyObj(sp.gameObject);
 
@@ -791,22 +906,28 @@ namespace TikTokBattleChaos.Presentation
                 yield return WaitSec(0.14f);
             }
 
-            // Actor hops back to their seat quickly before the big blast!
+            // Actor leaps smoothly back to their seat facing home direction (natural HappyJump arc, no robotic tornado spin!)
+            if (runnerAnim != null) { runnerAnim.SetPose(ZodiacPose.HappyJump, 1f, true); runnerAnim.TriggerSquashImpulse(0.18f); }
             Vector3 retStart = runnerRoot.position;
-            float retDur = 0.34f;
+            Quaternion retStartRot = runnerRoot.rotation;
+            Quaternion retEndRot = actorChair != null ? actorChair.transform.rotation : Quaternion.identity;
+            float retDur = 0.38f;
             float rel = 0f;
             while (rel < retDur)
             {
-                float u = rel / retDur;
-                Vector3 p = Vector3.Lerp(retStart, homeFloorPos, u);
-                p.y = Mathf.Sin(u * Mathf.PI) * 0.85f;
+                float u = Mathf.Clamp01(rel / retDur);
+                float s = EaseInOutCubic(u);
+                Vector3 p = Vector3.Lerp(retStart, homeFloorPos, s);
+                p.y = Mathf.Sin(u * Mathf.PI) * 0.92f;
                 runnerRoot.position = p;
-                runnerRoot.Rotate(0f, Dt * 420f, 0f);
+                runnerRoot.rotation = Quaternion.Slerp(retStartRot, retEndRot, s);
+                if (runnerAnim != null && OverrideDeltaTime > 0f) runnerAnim.Step(Dt);
                 rel += Dt;
                 yield return null;
             }
             DestroyObj(runnerRoot.gameObject);
             RestoreHiddenCharacters();
+            if (actorChair != null) actorChair.TriggerSquash(-0.14f);
 
             // Compute framing camera covering all burning chairs + their fans comfortably inside viewport
             Vector3 avgFocus = Vector3.zero;
@@ -922,6 +1043,8 @@ namespace TikTokBattleChaos.Presentation
                     for (int i = 0; i < validChairs.Count; i++)
                     {
                         RocketChair3D bc = validChairs[i];
+                        SetChairPose(bc, ZodiacPose.PanicFuse1, 1f, true);
+                        bc.TriggerSquash(0.16f);
                         Vector3 rocketCenter = bc.transform.position - bc.transform.forward * 0.86f + Vector3.up * 1.18f;
                         Transform inf = BuildRoaringJetInferno(r, rocketCenter, Quaternion.LookRotation(bc.transform.forward));
                         infernoGroups.Add(inf);
@@ -988,11 +1111,12 @@ namespace TikTokBattleChaos.Presentation
                     Vector3 shake = playedFlare
                         ? new Vector3(Mathf.Sin(bel * 58f), Mathf.Cos(bel * 66f), 0f) * (0.065f * Mathf.Clamp01(1f - (bel - 0.58f) / 1.4f))
                         : Vector3.zero;
-                    _cam.transform.position = Vector3.Lerp(camPreBlastPos, blastCamPos, cs) + shake;
+                    _cam.transform.position = Vector3.Lerp(camPreBlastPos, blastCamPos, cs) + shake + OrganicCamDrift(bel, 0.024f);
                     _cam.transform.rotation = Quaternion.Slerp(camPreBlastRot, blastCamRot, cs);
                     _cam.fieldOfView = Mathf.Lerp(_cam.fieldOfView, validChairs.Count > 1 ? 47f : 43f, Dt * 6f);
                 }
 
+                StepPosedChairs();
                 bel += Dt;
                 yield return null;
             }
@@ -1036,23 +1160,22 @@ namespace TikTokBattleChaos.Presentation
             bucket.rotation = chairRot;
             Transform bucketWater = bucket.Find("WaterSurface");
 
-            float dropDur = 0.56f;
+            float dropDur = 0.58f;
             float el = 0f;
             while (el < dropDur)
             {
                 float u = Mathf.Clamp01(el / dropDur);
-                float bounceY = u < 0.72f
-                    ? Mathf.Lerp(5.2f, 2.74f, Mathf.Pow(u / 0.72f, 2f))
-                    : Mathf.Lerp(2.74f, 2.85f, Mathf.Sin(((u - 0.72f) / 0.28f) * Mathf.PI * 0.5f));
+                float bounceY = Mathf.Lerp(5.2f, 2.85f, EaseOutBounce(u));
                 bucket.position = new Vector3(bucketHoverPos.x, bounceY, bucketHoverPos.z);
                 bucket.rotation = chairRot * Quaternion.Euler(0f, 0f, Mathf.Sin(u * Mathf.PI * 2.5f) * 9f * (1f - u));
                 if (_cam != null)
                 {
-                    float s = u * u * (3f - 2f * u);
+                    float s = EaseInOutCubic(u);
                     _cam.transform.position = Vector3.Lerp(camStartPos, heroCamPos, s);
                     _cam.transform.rotation = Quaternion.Slerp(camStartRot, heroCamRot, s);
                     _cam.fieldOfView = Mathf.Lerp(_savedCamFov, 45f, s);
                 }
+                StepPosedChairs();
                 el += Dt;
                 yield return null;
             }
@@ -1148,17 +1271,21 @@ namespace TikTokBattleChaos.Presentation
                     wetPopText = SpawnWorldPopText(r, "ƯỚT NHẸP!", p + Vector3.up * 2.82f, new Color(0.40f, 0.90f, 1f));
                 }
 
-                // Character squishes down drenched & shivers!
-                if (body != null && el >= 0.18f)
+                // Articulated plush character squishes down drenched, hunches shoulders & shivers with drooping wet ears!
+                if (el >= 0.18f)
                 {
-                    float soak = Mathf.Clamp01((el - 0.18f) / 0.25f);
-                    body.localScale = new Vector3(bodyBaseScale.x * (1f + 0.09f * soak), bodyBaseScale.y * (1f - 0.14f * soak), bodyBaseScale.z * (1f + 0.09f * soak));
-                    body.localRotation = Quaternion.Euler(8f * soak, Mathf.Sin(el * 42f) * 4.5f * soak, 0f);
+                    if (chair.PlushAnimator == null || chair.PlushAnimator.CurrentPose != ZodiacPose.WetShiver)
+                    {
+                        SetChairPose(chair, ZodiacPose.WetShiver, 1f, true);
+                        chair.TriggerSquash(-0.18f);
+                    }
                 }
 
                 UpdatePhysicsDroplets(splashDrops, el, -11.5f);
                 UpdateRisingSteam(steamPuffs, el);
                 if (el >= 0.35f) UpdateClingDrips(clingDrips, el);
+                if (_cam != null) _cam.transform.position = heroCamPos + OrganicCamDrift(el, 0.025f);
+                StepPosedChairs();
 
                 el += Dt;
                 yield return null;
@@ -1181,27 +1308,20 @@ namespace TikTokBattleChaos.Presentation
                 flingDrops.Add((drop.transform, orig, new Vector3(Mathf.Cos(a) * spd, 1.35f + (i % 4) * 0.42f, Mathf.Sin(a) * spd), (i % 8) * 0.065f, 0.55f));
             }
 
-            float shakeDur = 0.94f;
+            float shakeDur = 0.98f;
             el = 0f;
             while (el < shakeDur)
             {
                 float u = el / shakeDur;
                 float env = Mathf.Sin(u * Mathf.PI);
-                if (body != null)
-                {
-                    body.localScale = new Vector3(
-                        bodyBaseScale.x * (1f + Mathf.Sin(el * 48f) * 0.07f * env),
-                        bodyBaseScale.y * (1f + Mathf.Cos(el * 48f) * 0.07f * env),
-                        bodyBaseScale.z);
-                    body.localRotation = Quaternion.Euler(
-                        Mathf.Cos(el * 34f) * 8f * env,
-                        Mathf.Sin(el * 46f) * 38f * env,
-                        Mathf.Sin(el * 46f) * 16f * env);
-                }
+                // Natural head-leading wet-dog shake: HEAD whips first, BODY follows with phase lag, EARS slap side-to-side!
+                SetChairPose(chair, ZodiacPose.WetDogShake, Mathf.Max(0.15f, env), el == 0f);
                 UpdatePhysicsDroplets(flingDrops, el, -10.5f, orientToVelocity: true);
                 UpdateRisingSteam(steamPuffs, pourDur + el);
                 foreach (var cd in clingDrips)
                     if (cd.tr != null) cd.tr.gameObject.SetActive(u < 0.45f);
+                if (_cam != null) _cam.transform.position = heroCamPos + OrganicCamDrift(el + 1.2f, 0.025f);
+                StepPosedChairs();
                 el += Dt;
                 yield return null;
             }
@@ -1239,21 +1359,22 @@ namespace TikTokBattleChaos.Presentation
                     fanLeafPivot.localScale = new Vector3(spread, 1f, 1f);
                 }
 
-                // Sub-phase A (0.0-0.50): Fan SELF dry! Sub-phase B (0.50-1.0): Twist back & fan ROCKET dry!
-                float rocketBlend = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((u - 0.46f) / 0.16f));
-                handFan.position = Vector3.Lerp(selfFanPos, rocketFanPos, rocketBlend);
-                float flap = Mathf.Sin(el * 28f);
+                // Sub-phase A (0.0-0.50): Plush paw genuinely holds & waves fan in front of face!
+                // Sub-phase B (0.50-1.0): Twists torso & head back, right paw fans the ROCKET dry!
+                float rocketBlend = EaseInOutCubic(Mathf.Clamp01((u - 0.46f) / 0.16f));
+                SetChairPose(chair, rocketBlend < 0.5f ? ZodiacPose.FanningSelf : ZodiacPose.FanningBehind, 1f, false);
+                StepPosedChairs();
+
+                Vector3 fallbackPos = Vector3.Lerp(selfFanPos, rocketFanPos, rocketBlend);
+                Vector3 pawPos = GetHandWorldPos(chair, true, fallbackPos);
+                handFan.position = Vector3.Lerp(pawPos + right * 0.10f + Vector3.up * 0.08f, fallbackPos, 0.25f);
+                float flap = Mathf.Sin(el * 24f);
                 Quaternion baseAim = Quaternion.Slerp(
                     chairRot * Quaternion.Euler(0f, -24f, 12f),
                     chairRot * Quaternion.Euler(14f, 138f, -14f),
                     rocketBlend);
-                handFan.rotation = baseAim * Quaternion.Euler(flap * 16f, flap * 44f, flap * 18f);
-
-                if (body != null)
-                {
-                    float torsoYaw = Mathf.Lerp(Mathf.Sin(el * 8f) * 8f, 44f, rocketBlend);
-                    body.localRotation = Quaternion.Euler(0f, torsoYaw, Mathf.Lerp(0f, -6f, rocketBlend));
-                }
+                handFan.rotation = baseAim * Quaternion.Euler(flap * 14f, flap * 40f, flap * 16f);
+                if (_cam != null) _cam.transform.position = heroCamPos + OrganicCamDrift(el + 2.5f, 0.025f);
 
                 // Animate cool breeze arcs blowing across character first, then across rocket!
                 Vector3 breezeCenter = Vector3.Lerp(p + Vector3.up * 1.38f, rocketPos + Vector3.up * 0.15f, rocketBlend);
@@ -1311,17 +1432,20 @@ namespace TikTokBattleChaos.Presentation
             if (variant == 3)
             {
                 if (audio != null) audio.Play("stop_horn", 1.0f);
+                SetChairPose(chair, ZodiacPose.CastingMagic, 1f, true);
                 Vector3 signTarget = p + fwd * 1.48f - right * 0.55f;
                 Transform stopSign = BuildStopSign(r, signTarget + Vector3.up * 5.2f, chair.transform.rotation);
                 float sel = 0f;
-                while (sel < 0.34f)
+                while (sel < 0.36f)
                 {
-                    float u = sel / 0.34f;
-                    stopSign.position = Vector3.Lerp(signTarget + Vector3.up * 5.2f, signTarget, u * u);
+                    float u = Mathf.Clamp01(sel / 0.36f);
+                    stopSign.position = Vector3.Lerp(signTarget + Vector3.up * 5.2f, signTarget, EaseOutBounce(u));
+                    StepPosedChairs();
                     sel += Dt;
                     yield return null;
                 }
                 stopSign.position = signTarget;
+                chair.TriggerSquash(-0.15f);
 
                 // Heavy impact dust burst + crisp red shockwave ring + comic slam shake!
                 SpawnBurst(r, signTarget + Vector3.up * 0.14f, new Color(0.90f, 0.92f, 0.95f), 10, 1.05f, unlit: false);
@@ -1351,12 +1475,11 @@ namespace TikTokBattleChaos.Presentation
                     shockRing.localScale = new Vector3(rSc, 0.025f, rSc);
 
                     float signBounce = hel < 0.24f ? 1f + Mathf.Sin((hel / 0.24f) * Mathf.PI) * 0.14f : 1f;
-                    stopSign.localScale = new Vector3(signBounce, 2f - signBounce, signBounce);
+                    float signOut = hu > 0.88f ? Mathf.Lerp(1f, 0.02f, (hu - 0.88f) / 0.12f) : 1f;
+                    stopSign.localScale = new Vector3(signBounce, 2f - signBounce, signBounce) * signOut;
                     stopSign.rotation = chair.transform.rotation * Quaternion.Euler(0f, 0f, Mathf.Sin(hel * 26f) * 5.5f * (1f - hu));
 
-                    if (body != null)
-                        body.localRotation = Quaternion.Euler(Mathf.Sin(hel * 6f) * 5f, Mathf.Sin(hel * 4f) * 8f, 0f);
-
+                    StepPosedChairs();
                     hel += Dt;
                     yield return null;
                 }
@@ -1369,27 +1492,26 @@ namespace TikTokBattleChaos.Presentation
                 yield break;
             }
 
-            // Beat 1: Cheeky look LEFT -> pause -> look RIGHT -> pause -> smug nod back to viewer!
-            float lookDur = 1.08f;
+            // Beat 1: Natural articulated glance LEFT (head leads, shoulders follow, ears lag!) -> pause -> RIGHT -> back!
+            float lookDur = 1.12f;
             float el = 0f;
             while (el < lookDur)
             {
-                float yaw;
-                if (el < 0.32f) yaw = Mathf.SmoothStep(0f, -44f, el / 0.32f);
-                else if (el < 0.48f) yaw = -44f;
-                else if (el < 0.82f) yaw = Mathf.SmoothStep(-44f, 44f, (el - 0.48f) / 0.34f);
-                else if (el < 0.96f) yaw = 44f;
-                else yaw = Mathf.SmoothStep(44f, 0f, (el - 0.96f) / 0.12f);
-                if (body != null) body.localRotation = Quaternion.Euler(0f, yaw, 0f);
+                if (el < 0.48f) SetChairPose(chair, ZodiacPose.LookLeft, 1f, el == 0f);
+                else if (el < 0.96f) SetChairPose(chair, ZodiacPose.LookRight, 1f, false);
+                else SetChairPose(chair, ZodiacPose.Idle, 1f, false);
+                if (_cam != null) _cam.transform.position = heroCamPos + OrganicCamDrift(el, 0.024f);
+                StepPosedChairs();
                 el += Dt;
                 yield return null;
             }
-            if (body != null) body.localRotation = Quaternion.identity;
 
-            // Beat 2: Raise detailed 3D ✌️ Peace-Sign hand + meme callout!
+            // Beat 2: Raise plush RIGHT ARM smoothly with smug head tilt + ✌️ Peace-Sign hand mounted at RightHandMount!
             if (audio != null) audio.PlayMicro("peace_disappear_meme", 1.0f);
-            Vector3 peaceBasePos = p + right * 0.72f + fwd * 0.38f + Vector3.up * 1.62f;
-            Transform peace = BuildPeaceHand(r, peaceBasePos, chair.transform.rotation * Quaternion.Euler(0f, -14f, -8f));
+            SetChairPose(chair, ZodiacPose.PeaceSign, 1f, true);
+            chair.TriggerSquash(0.10f);
+            Vector3 peaceFallback = p + right * 0.68f + fwd * 0.36f + Vector3.up * 1.56f;
+            Transform peace = BuildPeaceHand(r, GetHandWorldPos(chair, true, peaceFallback), chair.transform.rotation * Quaternion.Euler(0f, -14f, -8f));
             peace.localScale = Vector3.one * 0.08f;
 
             string[] memeLabels =
@@ -1405,21 +1527,19 @@ namespace TikTokBattleChaos.Presentation
             GameObject memeText = SpawnWorldPopText(r, memeLabels[Mathf.Clamp(variant, 0, memeLabels.Length - 1)],
                 p + Vector3.up * 2.42f, labelCol);
 
-            float popDur = 0.42f;
+            float popDur = 0.44f;
             el = 0f;
             while (el < popDur)
             {
-                float u = el / popDur;
-                float sc = u < 0.65f
-                    ? Mathf.Lerp(0.08f, 1.16f, Mathf.Pow(u / 0.65f, 0.7f))
-                    : Mathf.Lerp(1.16f, 1.0f, (u - 0.65f) / 0.35f);
-                peace.localScale = Vector3.one * sc;
-                if (body != null) body.localRotation = Quaternion.Euler(Mathf.Sin(u * Mathf.PI) * -8f, 0f, Mathf.Sin(u * Mathf.PI) * 5f);
+                float u = Mathf.Clamp01(el / popDur);
+                StepPosedChairs();
+                peace.position = Vector3.Lerp(GetHandWorldPos(chair, true, peaceFallback) + right * 0.14f + Vector3.up * 0.12f, peaceFallback + right * 0.10f, 0.30f);
+                peace.localScale = Vector3.one * Mathf.Lerp(0.08f, 0.80f, EaseOutBack(u, 1.5f));
+                if (_cam != null) _cam.transform.position = heroCamPos + OrganicCamDrift(el + 1.1f, 0.024f);
                 el += Dt;
                 yield return null;
             }
-            peace.localScale = Vector3.one;
-            if (body != null) body.localRotation = Quaternion.identity;
+            peace.localScale = Vector3.one * 0.80f;
 
             // Prepare TRUE URP TRANSPARENT fade materials for EVERY renderer on the character AND ✌️ peace hand!
             // Character stays 100% FULL SCALE (zero shrinking, zero on/off blinking!)
@@ -1570,7 +1690,8 @@ namespace TikTokBattleChaos.Presentation
             Quaternion camStartRot = _cam != null ? _cam.transform.rotation : heroCamRot;
             float camStartFov = _cam != null ? _cam.fieldOfView : 64f;
 
-            // Beat 1: Ribbon-wrapped 2-part gift box arcs into victim's lap while camera glides in!
+            // Beat 1: Ribbon-wrapped 2-part gift box arcs into victim's lap while giver points & camera glides in!
+            if (giver != null) { SetChairPose(giver, ZodiacPose.Pointing, 1f, true); giver.TriggerSquash(0.10f); }
             Transform gift = BuildGiftBox(r, start);
             Transform lid = gift.Find("GiftLid");
             Transform bomb = gift.Find("HiddenBomb");
@@ -1578,27 +1699,31 @@ namespace TikTokBattleChaos.Presentation
             Transform bombSpark = bomb != null ? bomb.Find("FuseSpark") : null;
             if (bomb != null) bomb.gameObject.SetActive(false);
 
-            float arcDur = 0.64f;
+            float arcDur = 0.66f;
             float el = 0f;
             while (el < arcDur)
             {
                 float u = Mathf.Clamp01(el / arcDur);
-                float s = u * u * (3f - 2f * u);
+                float s = EaseInOutCubic(u);
                 Vector3 gp = Vector3.Lerp(start, end, s);
                 gp.y += Mathf.Sin(u * Mathf.PI) * 1.65f;
                 gift.position = gp;
-                gift.rotation = vRot * Quaternion.Euler(0f, u * 360f, Mathf.Sin(u * Mathf.PI * 2f) * 14f);
+                gift.rotation = vRot * Quaternion.Euler(0f, s * 360f, Mathf.Sin(u * Mathf.PI * 2f) * 14f);
                 if (_cam != null)
                 {
                     _cam.transform.position = Vector3.Lerp(camStartPos, heroCamPos, s);
                     _cam.transform.rotation = Quaternion.Slerp(camStartRot, heroCamRot, s);
                     _cam.fieldOfView = Mathf.Lerp(camStartFov, 45f, s);
                 }
+                StepPosedChairs();
                 el += Dt;
                 yield return null;
             }
             gift.position = end;
             gift.rotation = vRot;
+            // Victim recoils into terrified CowerFear (paws shielding face, wide eyes!) as bomb springs out!
+            SetChairPose(victim, ZodiacPose.CowerFear, 1f, true);
+            victim.TriggerSquash(-0.12f);
 
             // Beat 2: Lid pops off -> Spring-loaded cartoon bomb springs out hissing & swelling red-hot!
             if (audio != null)
@@ -1648,9 +1773,9 @@ namespace TikTokBattleChaos.Presentation
                     bombSpark.localScale = Vector3.one * spSc;
                     bombSpark.Rotate(0f, Dt * 420f, Dt * 300f);
                 }
-                // Victim leans back in horrified realization!
-                if (body != null)
-                    body.localRotation = Quaternion.Euler(-12f * u, Mathf.Sin(el * 38f) * 6f * u, 0f);
+                // Articulated plush victim shields face & shivers in terrified anticipation!
+                if (_cam != null) _cam.transform.position = heroCamPos + OrganicCamDrift(el, 0.024f);
+                StepPosedChairs();
                 el += Dt;
                 yield return null;
             }
@@ -1817,21 +1942,16 @@ namespace TikTokBattleChaos.Presentation
                     }
                 }
 
-                // Victim blown violently backward in their chair!
-                if (body != null)
-                {
-                    float recoil = Mathf.Sin(Mathf.Clamp01(el / 0.55f) * Mathf.PI);
-                    body.localRotation = Quaternion.Euler(-24f * recoil, Mathf.Sin(el * 44f) * 10f * (1f - u), Mathf.Cos(el * 36f) * 8f * (1f - u));
-                }
+                // Victim blown violently backward with articulated BlownBack arms/head/legs recoil!
+                float recoil = Mathf.Sin(Mathf.Clamp01(el / 0.58f) * Mathf.PI);
+                SetChairPose(victim, ZodiacPose.BlownBack, Mathf.Max(0.25f, recoil), el == 0f);
+                if (el == 0f) victim.TriggerSquash(-0.24f);
 
                 // Punchy elastic "BÙM! x2" title pop!
                 if (boomText != null)
-                {
-                    float bt = Mathf.Clamp01(el / 0.26f);
-                    float bSc = bt < 0.65f ? Mathf.Lerp(0.25f, 1.32f, bt / 0.65f) : Mathf.Lerp(1.32f, 1.05f, (bt - 0.65f) / 0.35f);
-                    boomText.transform.localScale = Vector3.one * bSc;
-                }
+                    boomText.transform.localScale = Vector3.one * Mathf.Lerp(0.25f, 1.08f, EaseOutBack(Mathf.Clamp01(el / 0.30f), 1.8f));
 
+                StepPosedChairs();
                 el += Dt;
                 yield return null;
             }
@@ -1858,18 +1978,13 @@ namespace TikTokBattleChaos.Presentation
             coughRing2.SetActive(false);
 
             float coughDur = 1.05f;
+            SetChairPose(victim, ZodiacPose.Coughing, 1f, true);
             el = 0f;
             while (el < coughDur)
             {
                 float u = el / coughDur;
-                // Two cute comic cough jolts!
-                float c1 = Mathf.Sin(Mathf.Clamp01(u / 0.42f) * Mathf.PI);
-                float c2 = u > 0.45f ? Mathf.Sin(Mathf.Clamp01((u - 0.45f) / 0.42f) * Mathf.PI) : 0f;
-                if (body != null)
-                {
-                    float jolt = Mathf.Max(c1, c2);
-                    body.localRotation = Quaternion.Euler(14f * jolt, 0f, Mathf.Sin(el * 22f) * 4f);
-                }
+                if (_cam != null) _cam.transform.position = heroCamPos + OrganicCamDrift(el + 2.0f, 0.025f);
+                StepPosedChairs();
 
                 // Cough smoke puffs float forward & expand out of mouth!
                 float p1 = Mathf.Clamp01(u / 0.65f);
@@ -1963,28 +2078,29 @@ namespace TikTokBattleChaos.Presentation
             Transform vBody = victim.CharacterHolder ?? victim.ChairAssembly;
             SaveTransform(vBody);
 
-            // Beat 1: Attacker jabs pointing finger straight at the victim!
+            // Beat 1: Attacker leans forward & thrusts RIGHT plush arm pointing straight at the victim!
             if (shooter != null && shooter != victim)
             {
+                SetChairPose(shooter, ZodiacPose.Pointing, 1f, true);
+                shooter.TriggerSquash(0.12f);
                 Vector3 sp = shooter.transform.position;
                 Vector3 dirToVic = (vp - sp);
                 dirToVic.y = 0f;
                 if (dirToVic.sqrMagnitude < 0.01f) dirToVic = shooter.transform.forward;
                 dirToVic.Normalize();
 
-                Vector3 handBase = sp + dirToVic * 1.18f + (shooter.transform.right * 0.42f) + Vector3.up * 1.32f;
-                Transform pointHand = BuildPointingHand(r, handBase, Quaternion.LookRotation(dirToVic));
-                Transform sBody = shooter.CharacterHolder ?? shooter.ChairAssembly;
-                SaveTransform(sBody);
-                float jabDur = 0.44f;
+                Vector3 handFallback = sp + dirToVic * 1.18f + (shooter.transform.right * 0.42f) + Vector3.up * 1.32f;
+                Transform pointHand = BuildPointingHand(r, GetHandWorldPos(shooter, true, handFallback), Quaternion.LookRotation(dirToVic));
+                float jabDur = 0.48f;
                 float jel = 0f;
                 while (jel < jabDur)
                 {
-                    float u = jel / jabDur;
-                    float jab = Mathf.Sin(Mathf.Clamp01(u / 0.55f) * Mathf.PI * 0.5f);
-                    pointHand.position = handBase + dirToVic * (jab * 0.58f);
-                    pointHand.localScale = Vector3.one * (0.78f + Mathf.Sin(u * Mathf.PI) * 0.22f);
-                    if (sBody != null) sBody.localRotation = Quaternion.Euler(10f * jab, 0f, 0f);
+                    float u = Mathf.Clamp01(jel / jabDur);
+                    float jab = EaseOutBack(Mathf.Clamp01(u / 0.62f), 1.4f);
+                    StepPosedChairs();
+                    Vector3 pawOrigin = GetHandWorldPos(shooter, true, handFallback);
+                    pointHand.position = pawOrigin + dirToVic * (jab * 0.50f);
+                    pointHand.localScale = Vector3.one * (0.76f + Mathf.Sin(u * Mathf.PI) * 0.24f);
                     jel += Dt;
                     yield return null;
                 }
@@ -2027,13 +2143,10 @@ namespace TikTokBattleChaos.Presentation
                 reticle.localScale = Vector3.one * rScale;
                 if (u < 0.62f) reticle.Rotate(0f, 0f, Dt * 280f);
 
-                // Victim freezes and shivers in pure terror!
-                if (vBody != null)
-                {
-                    float shiver = u > 0.45f ? 0.045f : 0.015f;
-                    vBody.localPosition = new Vector3(Mathf.Sin(el * 78f) * shiver, 0f, Mathf.Cos(el * 66f) * shiver);
-                    vBody.localRotation = Quaternion.Euler(-6f * u, Mathf.Sin(el * 54f) * 5f * u, 0f);
-                }
+                // Victim freezes & shields face in pure articulated plush terror!
+                SetChairPose(victim, ZodiacPose.CowerFear, Mathf.Lerp(0.45f, 1.1f, u), el == 0f);
+                if (_cam != null) _cam.transform.position = faceCamPos + OrganicCamDrift(el, 0.022f);
+                StepPosedChairs();
                 el += Dt;
                 yield return null;
             }
@@ -2240,12 +2353,11 @@ namespace TikTokBattleChaos.Presentation
                     hitRing.transform.localScale = new Vector3(hSc, 0.045f, hSc);
                     impactStar.gameObject.SetActive(u < 0.55f);
                     impactStar.localScale = Vector3.one * Mathf.Lerp(0.95f, 1.55f, u * 1.8f) * (1f - u);
-                    // Hard whiplash knockback on victim!
-                    if (vBody != null)
-                    {
-                        float whip = Mathf.Sin(u * Mathf.PI);
-                        vBody.localRotation = Quaternion.Euler(-28f * whip, Mathf.Sin(el * 62f) * 12f * (1f - u), (i % 2 == 0 ? 12f : -12f) * whip);
-                    }
+                    // Natural articulated whiplash knockback + plush squash on bullet-card impact!
+                    float whip = Mathf.Sin(u * Mathf.PI);
+                    SetChairPose(victim, ZodiacPose.BlownBack, Mathf.Max(0.25f, whip), el == 0f);
+                    if (el == 0f) victim.TriggerSquash(-0.18f);
+                    StepPosedChairs();
                     // Sharp camera impact shake!
                     if (_cam != null)
                     {
@@ -2371,23 +2483,31 @@ namespace TikTokBattleChaos.Presentation
             if (!quickTick)
             {
                 if (audio != null) audio.PlayMicro("heavy_footsteps", 0.96f);
-                float marchDur = 0.56f;
+                float marchDur = 0.58f;
                 float mel = 0f;
+                SetChairPose(victim, ZodiacPose.CowerFear, 0.9f, true);
                 while (mel < marchDur)
                 {
                     float u = Mathf.Clamp01(mel / marchDur);
-                    float s = u * u * (3f - 2f * u);
-                    float stepBob = Mathf.Abs(Mathf.Sin(u * Mathf.PI * 3f)) * 0.14f;
+                    float s = EaseInOutCubic(u);
+                    float stepPhase = u * Mathf.PI * 3f;
+                    float stepBob = Mathf.Abs(Mathf.Sin(stepPhase)) * 0.13f;
+                    float sway = Mathf.Sin(stepPhase) * 6.5f;
                     leftGuard.position = Vector3.Lerp(leftStart, leftEnd, s) + Vector3.up * stepBob;
                     rightGuard.position = Vector3.Lerp(rightStart, rightEnd, s) + Vector3.up * stepBob;
+                    leftGuard.rotation = Quaternion.LookRotation(right) * Quaternion.Euler(4f, 0f, sway);
+                    rightGuard.rotation = Quaternion.LookRotation(-right) * Quaternion.Euler(4f, 0f, -sway);
                     // Batons raise menacingly as they close in!
                     if (leftBaton != null) leftBaton.localRotation = Quaternion.Euler(Mathf.Lerp(28f, -4f, s), 0f, 0f);
                     if (rightBaton != null) rightBaton.localRotation = Quaternion.Euler(Mathf.Lerp(28f, -4f, s), 0f, 0f);
+                    StepPosedChairs();
                     mel += Dt;
                     yield return null;
                 }
                 leftGuard.position = leftEnd;
                 rightGuard.position = rightEnd;
+                leftGuard.rotation = Quaternion.LookRotation(right);
+                rightGuard.rotation = Quaternion.LookRotation(-right);
             }
 
             // Detailed X-Ray skeleton inside a translucent glowing electric-cyan aura shell!
@@ -2493,9 +2613,10 @@ namespace TikTokBattleChaos.Presentation
                 if (body != null)
                 {
                     body.gameObject.SetActive(!showXray);
-                    body.localPosition = bodyOrigPos + spasm;
-                    body.localRotation = spasmRot;
+                    body.localPosition = bodyOrigPos + spasm * 0.55f;
                 }
+                SetChairPose(victim, ZodiacPose.ElectricSpasm, 1f, el == 0f);
+                StepPosedChairs();
                 skeleton.position = p + Vector3.up * 1.24f + spasm;
                 skeleton.rotation = rot * spasmRot;
                 xrayAura.transform.position = p + Vector3.up * 1.28f + spasm;
@@ -2587,19 +2708,17 @@ namespace TikTokBattleChaos.Presentation
                 GameObject w = CreateGlassSphere(r, "OzoneSmoke_" + i, wp, Vector3.one * 0.15f, new Color(0.68f, 0.86f, 0.96f, 0.52f));
                 ozoneWisps.Add((w.transform, w.GetComponent<Renderer>().sharedMaterial, wp, i * 0.20f));
             }
-            float afterDur = quickTick ? 0.28f : 0.56f;
+            float afterDur = quickTick ? 0.30f : 0.60f;
+            SetChairPose(victim, ZodiacPose.Coughing, 1f, true);
             el = 0f;
             while (el < afterDur)
             {
-                float u = el / afterDur;
-                leftGuard.position = Vector3.Lerp(leftEnd, leftStart, u);
-                rightGuard.position = Vector3.Lerp(rightEnd, rightStart, u);
-                if (body != null)
-                {
-                    float lastTwitch = (u > 0.35f && u < 0.52f) ? Mathf.Sin((u - 0.35f) * 90f) * 14f : 0f;
-                    body.localPosition = bodyOrigPos;
-                    body.localRotation = Quaternion.Euler(10f * (1f - u), lastTwitch, Mathf.Sin(el * 12f) * 5f * (1f - u));
-                }
+                float u = Mathf.Clamp01(el / afterDur);
+                float s = EaseInOutCubic(u);
+                leftGuard.position = Vector3.Lerp(leftEnd, leftStart, s);
+                rightGuard.position = Vector3.Lerp(rightEnd, rightStart, s);
+                if (body != null) body.localPosition = bodyOrigPos;
+                StepPosedChairs();
                 for (int i = 0; i < ozoneWisps.Count; i++)
                 {
                     var w = ozoneWisps[i];
@@ -2679,17 +2798,19 @@ namespace TikTokBattleChaos.Presentation
                     c % 2 == 0 ? new Color(0.14f, 0.16f, 0.24f) : new Color(0.19f, 0.22f, 0.30f), false);
             }
 
-            // Sculpted 8-panel colorful umbrellas pop open with crisp elastic spring over EVERY alive chair!
+            // Sculpted 8-panel colorful umbrellas pop open with crisp elastic spring as ALL alive plushies lift their right arm!
             if (audio != null) audio.PlayMicro("umbrella_open_pop", 1.0f);
             Color[] colors = { new Color(0.22f, 0.68f, 0.98f), new Color(0.96f, 0.32f, 0.32f), new Color(0.24f, 0.84f, 0.52f), new Color(0.98f, 0.76f, 0.20f) };
-            var umbrellas = new List<Transform>();
+            var umbrellas = new List<(Transform umb, RocketChair3D owner)>();
             Transform victimUmbrella = null;
             for (int i = 0; i < aliveChairs.Length; i++)
             {
                 if (aliveChairs[i] == null) continue;
+                SetChairPose(aliveChairs[i], ZodiacPose.HoldUmbrella, 1f, true);
+                aliveChairs[i].TriggerSquash(0.08f);
                 Transform umb = BuildUmbrella(r, aliveChairs[i].transform.position + Vector3.up * 2.55f, colors[i % colors.Length]);
                 umb.localScale = new Vector3(0.12f, 1f, 0.12f);
-                umbrellas.Add(umb);
+                umbrellas.Add((umb, aliveChairs[i]));
                 if (aliveChairs[i] == struckChair) victimUmbrella = umb;
             }
 
@@ -2715,12 +2836,16 @@ namespace TikTokBattleChaos.Presentation
             float el = 0f;
             while (el < rainDur)
             {
-                // Pop-open spring on umbrellas during first 0.28s
-                float uPop = Mathf.Clamp01(el / 0.28f);
-                float umbW = uPop < 0.7f ? Mathf.Lerp(0.12f, 1.14f, uPop / 0.7f) : Mathf.Lerp(1.14f, 1.0f, (uPop - 0.7f) / 0.3f);
+                // Pop-open spring on umbrellas during first 0.32s + gentle wind sway in each player's raised paw!
+                float uPop = Mathf.Clamp01(el / 0.32f);
+                float umbW = Mathf.Lerp(0.12f, 1.0f, EaseOutBack(uPop, 1.55f));
                 for (int i = 0; i < umbrellas.Count; i++)
-                    if (umbrellas[i] != null)
-                        umbrellas[i].localScale = new Vector3(umbW, 1f, umbW);
+                {
+                    if (umbrellas[i].umb == null) continue;
+                    umbrellas[i].umb.localScale = new Vector3(umbW, 1f, umbW);
+                    umbrellas[i].umb.rotation = Quaternion.Euler(Mathf.Sin(el * 3.2f + i) * 4.5f, 0f, Mathf.Cos(el * 2.8f + i) * 5.5f);
+                }
+                StepPosedChairs();
 
                 clouds.position = new Vector3(Mathf.Sin(el * 0.8f) * 0.65f, 0f, 0f);
                 foreach (Transform rd in rainDrops)
@@ -2794,10 +2919,12 @@ namespace TikTokBattleChaos.Presentation
                     float rSc = Mathf.Lerp(0.5f, 4.2f, Mathf.Clamp01(el / 0.48f));
                     strikeRing.SetActive(el < 0.48f);
                     strikeRing.transform.localScale = new Vector3(rSc, 0.05f, rSc);
-                    if (vBody != null && el < 0.55f)
-                        vBody.localRotation = Quaternion.Euler(0f, Mathf.Sin(el * 82f) * 18f, Mathf.Cos(el * 74f) * 12f);
+                    if (el < 0.58f) SetChairPose(struckChair, ZodiacPose.ElectricSpasm, 1f, el == 0f);
+                    else SetChairPose(struckChair, ZodiacPose.Coughing, 1f, false);
+                    if (el == 0f) struckChair.TriggerSquash(-0.22f);
                     if (victimUmbrella != null && el > 0.20f)
-                        victimUmbrella.rotation = Quaternion.Euler(Mathf.Lerp(0f, 24f, u), 0f, Mathf.Lerp(0f, -18f, u));
+                        victimUmbrella.rotation = Quaternion.Euler(Mathf.Lerp(0f, 24f, EaseOutCubic(u)), 0f, Mathf.Lerp(0f, -18f, EaseOutCubic(u)));
+                    StepPosedChairs();
                     el += Dt;
                     yield return null;
                 }
@@ -2834,11 +2961,13 @@ namespace TikTokBattleChaos.Presentation
 
             if (v == 0)
             {
-                // Glowing smartphone + floating 3D cyan-gold musical notes while looking away whistling!
+                // Glowing smartphone lifted right up to plush character's ear while head turns casually away whistling!
                 if (audio != null) audio.PlayMicro("phone_ring_short", 0.96f);
+                SetChairPose(chair, ZodiacPose.PhoneWhistle, 1f, true);
+                Vector3 phoneFallback = p + right * 0.56f + fwd * 0.22f + Vector3.up * 1.62f;
                 Transform phone = new GameObject("SmartPhone").transform;
                 phone.SetParent(r, false);
-                phone.position = p + right * 0.56f + fwd * 0.22f + Vector3.up * 1.62f;
+                phone.position = GetHandWorldPos(chair, true, phoneFallback);
                 phone.rotation = chair.transform.rotation * Quaternion.Euler(0f, -20f, -14f);
                 CreateBox(phone, "Case", Vector3.zero, new Vector3(0.06f, 0.36f, 0.20f), new Color(0.14f, 0.16f, 0.22f), false);
                 CreateBox(phone, "Screen", new Vector3(-0.032f, 0f, 0f), new Vector3(0.01f, 0.30f, 0.16f), new Color(0.38f, 0.88f, 1f), true);
@@ -2847,6 +2976,8 @@ namespace TikTokBattleChaos.Presentation
                 float ringEl = 0f;
                 while (ringEl < 0.44f)
                 {
+                    StepPosedChairs();
+                    phone.position = Vector3.Lerp(GetHandWorldPos(chair, true, phoneFallback) + right * 0.14f + fwd * 0.12f + Vector3.up * 0.10f, phoneFallback + right * 0.10f, 0.30f);
                     phone.localRotation = chair.transform.rotation * Quaternion.Euler(0f, -20f, -14f + Mathf.Sin(ringEl * 65f) * 10f);
                     ringEl += Dt;
                     yield return null;
@@ -2861,7 +2992,9 @@ namespace TikTokBattleChaos.Presentation
                 float el = 0f;
                 while (el < 1.55f)
                 {
-                    if (body != null) body.localRotation = Quaternion.Euler(Mathf.Sin(el * 6f) * 5f, Mathf.SmoothStep(0f, 68f, Mathf.Clamp01(el * 2.2f)), Mathf.Sin(el * 7f) * 7f);
+                    StepPosedChairs();
+                    phone.position = Vector3.Lerp(GetHandWorldPos(chair, true, phoneFallback) + right * 0.14f + fwd * 0.12f + Vector3.up * 0.10f, phoneFallback + right * 0.10f, 0.25f);
+                    if (_cam != null) _cam.transform.position = heroCamPos + OrganicCamDrift(el, 0.025f);
                     for (int n = 0; n < notes.Count; n++)
                     {
                         float cyc = (el * 0.85f + n * 0.25f) % 1f;
@@ -2877,58 +3010,65 @@ namespace TikTokBattleChaos.Presentation
             }
             else if (v == 1)
             {
-                // Pulsing stomach rumble wave rings -> clutch belly & frantic cartoon dust-cloud sprint!
+                // Pulsing stomach rumble wave rings -> both paws clutch belly tightly -> frantic articulated running sprint!
                 if (audio != null) audio.PlayMicro("stomach_growl", 1.0f);
+                SetChairPose(chair, ZodiacPose.BellyAche, 1f, true);
+                chair.TriggerSquash(-0.14f);
                 GameObject txt = SpawnWorldPopText(r, "Ọc ọc! Đau bụng quá!!", p + Vector3.up * 2.52f, new Color(1f, 0.82f, 0.30f));
                 GameObject rumbleRing = CreateGlassCylinder(r, "RumbleRing", p + fwd * 0.42f + Vector3.up * 1.15f,
                     new Vector3(0.3f, 0.04f, 0.3f), new Color(0.65f, 0.95f, 0.32f, 0.72f), chair.transform.rotation * Quaternion.Euler(90f, 0f, 0f));
                 float el = 0f;
-                while (el < 0.58f)
+                while (el < 0.60f)
                 {
                     float rs = 0.25f + ((el * 3.5f) % 1f) * 1.15f;
                     rumbleRing.transform.localScale = new Vector3(rs, 0.04f, rs);
-                    if (body != null) body.localRotation = Quaternion.Euler(14f, Mathf.Sin(el * 45f) * 8f, 0f);
+                    StepPosedChairs();
                     el += Dt;
                     yield return null;
                 }
                 DestroyObj(rumbleRing);
 
                 if (audio != null) audio.Play("cartoon_run", 1.0f);
+                SetChairPose(chair, ZodiacPose.Running, 1.1f, true);
                 Vector3 awayLocal = new Vector3(0f, 0.65f, -5.8f);
                 int lastStep = -1;
                 el = 0f;
                 while (el < 0.70f)
                 {
-                    float u = el / 0.70f;
+                    float u = EaseInOutCubic(el / 0.70f);
                     if (body != null)
                     {
-                        body.localPosition = Vector3.Lerp(new Vector3(0f, 0.65f, 0.04f), awayLocal, u) + Vector3.up * Mathf.Abs(Mathf.Sin(el * 26f)) * 0.28f;
-                        body.localRotation = Quaternion.Euler(26f, 180f, Mathf.Sin(el * 24f) * 10f);
+                        body.localPosition = Vector3.Lerp(new Vector3(0f, 0.65f, 0.04f), awayLocal, u) + Vector3.up * Mathf.Abs(Mathf.Sin(el * 22f)) * 0.22f;
+                        body.localRotation = Quaternion.Euler(0f, 180f, 0f);
                         int st = Mathf.FloorToInt(u * 5f);
                         if (st != lastStep) { lastStep = st; SpawnDustPuff(r, body.position + Vector3.down * 0.45f, 0.32f); }
                     }
+                    StepPosedChairs();
                     el += Dt;
                     yield return null;
                 }
-                yield return WaitSec(0.32f);
+                yield return WaitSec(0.30f);
                 el = 0f;
                 while (el < 0.66f)
                 {
-                    float u = el / 0.66f;
+                    float u = EaseInOutCubic(el / 0.66f);
                     if (body != null)
                     {
-                        body.localPosition = Vector3.Lerp(awayLocal, new Vector3(0f, 0.65f, 0.04f), u) + Vector3.up * Mathf.Abs(Mathf.Sin(el * 26f)) * 0.24f;
-                        body.localRotation = Quaternion.Euler(14f, 0f, Mathf.Sin(el * 24f) * 8f);
+                        body.localPosition = Vector3.Lerp(awayLocal, new Vector3(0f, 0.65f, 0.04f), u) + Vector3.up * Mathf.Abs(Mathf.Sin(el * 22f)) * 0.20f;
+                        body.localRotation = Quaternion.identity;
                     }
+                    StepPosedChairs();
                     el += Dt;
                     yield return null;
                 }
+                chair.TriggerSquash(-0.14f);
                 DestroyObj(txt);
             }
             else
             {
-                // Hilarious springy goofy dance + bouncing comic "?" stars!
+                // Hilarious articulated limb-flailing & ear-flopping goofy dance + orbiting comic "?" marks!
                 if (audio != null) audio.Play("goofy_boing", 1.0f);
+                SetChairPose(chair, ZodiacPose.GoofyDance, 1f, true);
                 GameObject txt = SpawnWorldPopText(r, "Ai biết gì đâu~", p + Vector3.up * 2.52f, new Color(0.95f, 0.70f, 1f));
                 var qMarks = new List<Transform>();
                 for (int q = 0; q < 4; q++)
@@ -2937,13 +3077,8 @@ namespace TikTokBattleChaos.Presentation
                 float el = 0f;
                 while (el < 1.75f)
                 {
-                    if (body != null)
-                    {
-                        float bounce = Mathf.Abs(Mathf.Sin(el * 11f));
-                        body.localRotation = Quaternion.Euler(Mathf.Sin(el * 14f) * 15f, Mathf.Sin(el * 9f) * 38f, Mathf.Cos(el * 14f) * 24f);
-                        body.localPosition = new Vector3(0f, 0.65f + bounce * 0.30f, 0.04f);
-                        body.localScale = new Vector3(1f + (1f - bounce) * 0.08f, 1f + bounce * 0.10f, 1f + (1f - bounce) * 0.08f);
-                    }
+                    StepPosedChairs();
+                    if (_cam != null) _cam.transform.position = heroCamPos + OrganicCamDrift(el, 0.028f);
                     for (int q = 0; q < qMarks.Count; q++)
                     {
                         float a = el * 3.8f + q * (Mathf.PI * 0.5f);
@@ -2980,26 +3115,28 @@ namespace TikTokBattleChaos.Presentation
             if (phase == 0 || phase == 1)
             {
                 if (audio != null) audio.Play("coin_plate", 0.98f);
-                GameObject askTxt = SpawnWorldPopText(r, "Xin 1 lá nha :D", a + Vector3.up * 2.55f, new Color(1f, 0.88f, 0.36f));
+                SetChairPose(actorChair, ZodiacPose.Begging, 1f, true);
+                actorChair.TriggerSquash(0.10f);
+                GameObject askTxt = SpawnWorldPopText(r, "Xin 1 lá nha :D", a + actorChair.transform.forward * 0.55f + Vector3.up * 2.55f, new Color(1f, 0.88f, 0.36f));
                 var puppySparkles = SpawnOrbitSparkles(r, a + Vector3.up * 1.75f, 8);
-                Transform body = actorChair.CharacterHolder;
-                SaveTransform(body);
+                Vector3 plateFallback = a + actorChair.transform.forward * 1.10f + Vector3.up * 1.15f;
                 float el = 0f;
                 while (el < 0.98f)
                 {
-                    if (body != null) body.localPosition = new Vector3(0f, 0.65f + Mathf.Abs(Mathf.Sin(el * 11f)) * 0.22f, 0.04f);
-                    plate.localPosition = a + actorChair.transform.forward * (1.10f + Mathf.Sin(el * 11f) * 0.14f) + Vector3.up * (1.15f + Mathf.Abs(Mathf.Sin(el * 11f)) * 0.08f);
+                    StepPosedChairs();
+                    Vector3 handsMid = (GetHandWorldPos(actorChair, false, plateFallback) + GetHandWorldPos(actorChair, true, plateFallback)) * 0.5f;
+                    plate.position = Vector3.Lerp(handsMid + actorChair.transform.forward * 0.28f + Vector3.up * 0.06f, plateFallback, 0.30f);
                     UpdateOrbitSparkles(puppySparkles, a + Vector3.up * 1.65f, el, 1f);
                     el += Dt;
                     yield return null;
                 }
                 DestroyObj(askTxt);
                 foreach (Transform sp in puppySparkles) if (sp != null) DestroyObj(sp.gameObject);
-                RestoreSavedTransforms();
                 if (phase == 1) yield break;
             }
 
-            // Card drops from target onto the begging bowl with golden sparkle!
+            // Card drops from angry target onto the begging bowl with golden sparkle!
+            SetChairPose(targetChair, ZodiacPose.AngryScowl, 1f, true);
             GameObject card = CreateBox(r, "GiftCard", t + Vector3.up * 1.25f, new Vector3(0.58f, 0.05f, 0.84f), new Color(0.96f, 0.86f, 0.48f), true);
             yield return ArcMove(card, t + Vector3.up * 1.25f, plate.position + Vector3.up * 0.10f, 1.35f, 0.68f);
 
@@ -3054,12 +3191,16 @@ namespace TikTokBattleChaos.Presentation
                     audio.Play("peek_chime", 0.94f);
                     audio.PlayMicro("magic_whoosh_cards", 0.96f);
                 }
+                SetChairPose(actorChair, ZodiacPose.CastingMagic, 1f, true);
+                SetChairPose(targetChair, ZodiacPose.CowerFear, 0.7f, true);
+                actorChair.TriggerSquash(0.12f);
                 SpawnBurst(r, actorChair.transform.position + Vector3.up * 1.55f, new Color(0.76f, 0.34f, 1f), 14, 1.25f, unlit: true);
 
                 float el = 0f;
                 while (el < 0.88f)
                 {
-                    float u = Mathf.SmoothStep(0f, 1f, el / 0.88f);
+                    float u = EaseInOutCubic(el / 0.88f);
+                    StepPosedChairs();
                     runeCircle.Rotate(0f, Dt * 260f, 0f);
                     for (int i = 0; i < 4; i++)
                     {
@@ -3131,13 +3272,18 @@ namespace TikTokBattleChaos.Presentation
                 yield return GlideCameraTo(closePos, Quaternion.LookRotation((gPos - closePos).normalized), 42f, 0.24f);
 
                 if (audio != null) audio.PlayMicro("gauntlet_clank", 1.0f);
-                // Pulse all 5 Infinity Stones brightly in sequence!
+                SetChairPose(actorChair, ZodiacPose.SnapGauntlet, 1f, true);
+                actorChair.TriggerSquash(0.10f);
+                // Pulse all 5 Infinity Stones brightly in sequence while lifted on RightHandMount!
                 float chargeDur = 0.72f;
                 float cel = 0f;
                 while (cel < chargeDur)
                 {
                     float u = cel / chargeDur;
-                    gauntlet.position = gPos + Vector3.up * (Mathf.Sin(u * Mathf.PI) * 0.14f);
+                    StepPosedChairs();
+                    Vector3 pawG = Vector3.Lerp(GetHandWorldPos(actorChair, true, gPos) + Vector3.up * 0.16f, gPos, 0.35f);
+                    gauntlet.position = pawG + Vector3.up * (Mathf.Sin(u * Mathf.PI) * 0.12f);
+                    if (_cam != null) _cam.transform.position = closePos + OrganicCamDrift(cel, 0.022f);
                     for (int s = 0; s < 5; s++)
                     {
                         Transform st = gauntlet.Find("Stone_" + s);
@@ -3334,6 +3480,7 @@ namespace TikTokBattleChaos.Presentation
                 audio.Play("magic_but", 1.0f);
                 audio.PlayMicro("magic_whoosh_cards", 0.90f);
             }
+            if (actorChair != null) SetChairPose(actorChair, ZodiacPose.LookUpAtSky, 0.8f, true);
             Transform but = BuildOngBut(r, butPos, rot);
             Transform staff = but.Find("BambooStaff");
             Transform halo = but.Find("Halo");
@@ -3363,9 +3510,11 @@ namespace TikTokBattleChaos.Presentation
             while (el < dur)
             {
                 float u = el / dur;
-                float appear = Mathf.Clamp01(u / 0.18f);
-                but.localScale = Vector3.one * (appear * appear * (3f - 2f * appear));
+                float appear = EaseOutBack(Mathf.Clamp01(u / 0.22f), 1.4f);
+                float exitFade = u > 0.88f ? Mathf.Lerp(1f, 0.02f, (u - 0.88f) / 0.12f) : 1f;
+                but.localScale = Vector3.one * (appear * exitFade);
                 but.position = butPos + Vector3.up * (Mathf.Sin(el * 4.5f) * 0.14f);
+                StepPosedChairs();
                 if (halo != null) halo.Rotate(0f, 0f, Dt * 65f);
                 if (staff != null) staff.localRotation = Quaternion.Euler(Mathf.Sin(el * 6f) * 14f, 0f, Mathf.Cos(el * 5f) * 8f);
                 deckRune.Rotate(0f, Dt * 160f, 0f);
@@ -3405,10 +3554,11 @@ namespace TikTokBattleChaos.Presentation
             Transform chest = BuildTreasureChest(r, cPos + Vector3.up * 4.2f);
             Transform lidPivot = chest.Find("LidPivot");
             float el = 0f;
-            while (el < 0.42f)
+            while (el < 0.48f)
             {
-                float u = el / 0.42f;
-                chest.position = Vector3.Lerp(cPos + Vector3.up * 4.2f, cPos + Vector3.up * 0.35f, u * u);
+                float u = Mathf.Clamp01(el / 0.48f);
+                chest.position = Vector3.Lerp(cPos + Vector3.up * 4.2f, cPos + Vector3.up * 0.35f, EaseOutBounce(u));
+                StepPosedChairs();
                 el += Dt;
                 yield return null;
             }
@@ -3440,10 +3590,11 @@ namespace TikTokBattleChaos.Presentation
             el = 0f;
             while (el < 0.72f)
             {
-                float u = Mathf.SmoothStep(0f, 1f, el / 0.72f);
+                float u = EaseOutBack(Mathf.Clamp01(el / 0.72f), 1.35f);
                 if (lidPivot != null) lidPivot.localRotation = Quaternion.Euler(Mathf.Lerp(0f, -72f, u), 0f, 0f);
-                map.localScale = new Vector3(Mathf.Lerp(0.1f, 1.0f, u), 1f, 1f);
+                map.localScale = new Vector3(Mathf.Lerp(0.1f, 1.0f, Mathf.Clamp01(u)), 1f, 1f);
                 map.position = cPos + Vector3.up * (1.15f + Mathf.Sin(el * 5f) * 0.08f);
+                StepPosedChairs();
                 el += Dt;
                 yield return null;
             }
@@ -3809,7 +3960,10 @@ namespace TikTokBattleChaos.Presentation
             ComputeViewerSideCam(Vector3.Lerp(handPos, botDeck, 0.50f) + Vector3.up * 0.65f, 6.2f, 2.55f, out Vector3 camP, out Quaternion camR);
             yield return GlideCameraTo(camP, camR, 48f, 0.22f);
 
-            // Spider-Man 🤟 wrist pose!
+            // Spider-Man 🤟 wrist pose tracked directly onto actor's pointing plush arm!
+            if (actorChair != null) { SetChairPose(actorChair, ZodiacPose.Pointing, 1f, true); actorChair.TriggerSquash(0.12f); }
+            StepPosedChairs();
+            handPos = Vector3.Lerp(GetHandWorldPos(actorChair, true, handPos), handPos, 0.35f);
             Transform webHand = BuildWebShooterHand(r, handPos, Quaternion.LookRotation(dirToDeck));
             if (audio != null) audio.PlayMicro("spider_thwip", 1.0f);
 
@@ -3903,12 +4057,13 @@ namespace TikTokBattleChaos.Presentation
                 yield return null;
             }
             if (audio != null) audio.Play("table_trapdoor", 1.0f);
-            // 2. Push fresh full deck straight up from under the table (1.05s)
+            // 2. Push fresh full deck straight up from under the table with crisp EaseOutBack settle (1.05s)
             el = 0f;
             while (el < 1.05f)
             {
-                float u = Mathf.SmoothStep(0f, 1f, el / 1.05f);
+                float u = EaseOutBack(Mathf.Clamp01(el / 1.05f), 1.35f);
                 newDeck.position = Vector3.Lerp(holeCenter + Vector3.down * 1.25f, holeCenter + Vector3.up * 0.05f, u);
+                StepPosedChairs();
                 el += Dt;
                 yield return null;
             }
@@ -4493,14 +4648,16 @@ namespace TikTokBattleChaos.Presentation
             Vector3 curPos = _cam.transform.position;
             Quaternion curRot = _cam.transform.rotation;
             float curFov = _cam.fieldOfView;
+            float arcLift = Mathf.Min(0.40f, Vector3.Distance(curPos, _savedCamPos) * 0.04f);
             float el = 0f;
             while (el < dur)
             {
                 float u = Mathf.Clamp01(el / dur);
-                float s = u * u * (3f - 2f * u);
-                _cam.transform.position = Vector3.Lerp(curPos, _savedCamPos, s);
+                float s = EaseInOutCubic(u);
+                _cam.transform.position = Vector3.Lerp(curPos, _savedCamPos, s) + Vector3.up * (Mathf.Sin(u * Mathf.PI) * arcLift);
                 _cam.transform.rotation = Quaternion.Slerp(curRot, _savedCamRot, s);
                 _cam.fieldOfView = Mathf.Lerp(curFov, _savedCamFov, s);
+                StepPosedChairs();
                 el += Dt;
                 yield return null;
             }
@@ -4982,16 +5139,37 @@ namespace TikTokBattleChaos.Presentation
 
         private IEnumerator ArcMove(GameObject go, Vector3 start, Vector3 end, float arcHeight, float dur)
         {
+            Vector3 baseScale = go != null ? go.transform.localScale : Vector3.one;
+            Vector3 prevPos = start;
             float el = 0f;
             while (el < dur)
             {
-                float u = el / dur;
+                float u = Mathf.Clamp01(el / dur);
+                float s = EaseInOutCubic(u);
                 if (go != null)
-                    go.transform.position = Vector3.Lerp(start, end, u) + Vector3.up * Mathf.Sin(u * Mathf.PI) * arcHeight;
+                {
+                    Vector3 cur = Vector3.Lerp(start, end, s) + Vector3.up * Mathf.Sin(s * Mathf.PI) * arcHeight;
+                    Vector3 vel = cur - prevPos;
+                    go.transform.position = cur;
+                    if (vel.sqrMagnitude > 0.00001f)
+                    {
+                        Quaternion bank = Quaternion.LookRotation(vel.normalized, Vector3.up) *
+                                          Quaternion.Euler(Mathf.Sin(u * Mathf.PI * 2f) * 14f, 0f, Mathf.Sin(u * Mathf.PI * 3f) * 18f);
+                        go.transform.rotation = Quaternion.Slerp(go.transform.rotation, bank, 0.35f);
+                    }
+                    float pop = 1f + Mathf.Sin(u * Mathf.PI) * 0.14f;
+                    go.transform.localScale = baseScale * pop;
+                    prevPos = cur;
+                }
+                StepPosedChairs();
                 el += Dt;
                 yield return null;
             }
-            if (go != null) go.transform.position = end;
+            if (go != null)
+            {
+                go.transform.position = end;
+                go.transform.localScale = baseScale;
+            }
         }
 
         private IEnumerator ExpandBurst(Transform root, Vector3 center, Color color, int count, float dist, float dur)
@@ -5213,6 +5391,7 @@ namespace TikTokBattleChaos.Presentation
 
         private void RestoreAllModifiedState()
         {
+            ClearAllChairPoses();
             RestoreCamera();
             RestoreSavedTransforms();
             RestoreHiddenCharacters();

@@ -831,6 +831,12 @@ namespace TikTokBattleChaos.Editor
             l.intensity = 1.45f;
 
             var builder = new ZodiacCharacter3DBuilder();
+            ZodiacPose[] studioPoses =
+            {
+                ZodiacPose.PeaceSign, ZodiacPose.Pointing, ZodiacPose.PanicFuse1, ZodiacPose.Begging,
+                ZodiacPose.CastingMagic, ZodiacPose.PhoneWhistle, ZodiacPose.HappyJump, ZodiacPose.GoofyDance,
+                ZodiacPose.HoldUmbrella, ZodiacPose.LookLeft, ZodiacPose.FanningSelf, ZodiacPose.ButtThudDizzy
+            };
             for (int i = 0; i < 12; i++)
             {
                 int col = i % 4;
@@ -838,6 +844,12 @@ namespace TikTokBattleChaos.Editor
                 GameObject ch = builder.BuildCharacter(i);
                 ch.transform.position = new Vector3((col - 1.5f) * 2.45f, (2 - row) * 2.15f + 0.1f, 0f);
                 ch.transform.rotation = Quaternion.Euler(0f, (col - 1.5f) * -6f, 0f);
+                ZodiacPlushAnimator pa = ch.GetComponent<ZodiacPlushAnimator>();
+                if (pa != null)
+                {
+                    pa.SetPose(studioPoses[i], 1f, true);
+                    for (int s = 0; s < 22; s++) pa.Step(1f / 30f);
+                }
             }
 
             RenderTexture rt12 = new RenderTexture(1280, 720, 24, RenderTextureFormat.ARGB32) { antiAliasing = 4 };
@@ -850,7 +862,7 @@ namespace TikTokBattleChaos.Editor
             Object.DestroyImmediate(tex12);
             builder.Dispose();
 
-            // 2. Render Chest-POV Gameplay Table + Peak Keyframes of 6 newly upgraded card animations!
+            // 2. Render Chest-POV Gameplay Table + Peak Keyframes of natural articulated card animations!
             Scene gameScene = BuildScene(out GheTenLuaGameView view);
             Camera cam = Camera.main;
             view.InitializeAll();
@@ -871,12 +883,12 @@ namespace TikTokBattleChaos.Editor
             {
                 var demos = new (string name, RocketAnimEvent ev, int targetFrame, RocketChair3D[] extras)[]
                 {
-                    ("rain_lightning", MakeReelEv(RocketAnimEventKind.RainLightningStrike, RocketCardType.HoiChieuTroiMua, 0, 1, "HỒI CHIỀU TRỜI MƯA"), 36, new[]{view.GetChair(0), view.GetChair(1), view.GetChair(2), view.GetChair(3)}),
-                    ("muon_tho", MakeReelEv(RocketAnimEventKind.CardEffect, RocketCardType.MuonTho, 0, 1, "MƯỢN THỌ"), 24, System.Array.Empty<RocketChair3D>()),
-                    ("thien_nhan", MakeReelEv(RocketAnimEventKind.CardEffect, RocketCardType.ThienNhan, 0, 0, "THIÊN NHÃN"), 30, System.Array.Empty<RocketChair3D>()),
-                    ("tiet_lo", MakeReelEv(RocketAnimEventKind.CardEffect, RocketCardType.TietLoCoDuyen, 0, 0, "TIẾT LỘ CƠ DUYÊN"), 28, System.Array.Empty<RocketChair3D>()),
-                    ("kho_bau", MakeReelEv(RocketAnimEventKind.CardEffect, RocketCardType.ChonVuiKhoBau, 0, 0, "CHÔN VÙI KHO BÁU"), 36, System.Array.Empty<RocketChair3D>()),
-                    ("xao_tron", MakeReelEv(RocketAnimEventKind.CardEffect, RocketCardType.XaoTronTuongLai, 0, 0, "XÁO TRỘN TƯƠNG LAI"), 26, System.Array.Empty<RocketChair3D>())
+                    ("cancel_look", MakeReelEv(RocketAnimEventKind.CancelMeme, RocketCardType.ChanDon, 1, 1, "KHÔNG PÉ ƠI"), 12, System.Array.Empty<RocketChair3D>()),
+                    ("cancel_peace", MakeReelEv(RocketAnimEventKind.CancelMeme, RocketCardType.ChanDon, 1, 1, "KHÔNG PÉ ƠI"), 36, System.Array.Empty<RocketChair3D>()),
+                    ("dap_lua_fan", MakeReelEv(RocketAnimEventKind.CardEffect, RocketCardType.DapLua, 1, 1, "DẬP LỬA"), 68, System.Array.Empty<RocketChair3D>()),
+                    ("ai_biet_phone", MakeReelEv(RocketAnimEventKind.CardEffect, RocketCardType.AiBietGiDau, 1, 1, "AI BIẾT GÌ ĐÂU"), 26, System.Array.Empty<RocketChair3D>()),
+                    ("an_may_beg", MakeReelEv(RocketAnimEventKind.CardEffect, RocketCardType.AnMay, 1, 2, "ĂN MÀY"), 14, System.Array.Empty<RocketChair3D>()),
+                    ("rain_umbrella", MakeReelEv(RocketAnimEventKind.RainLightningStrike, RocketCardType.HoiChieuTroiMua, 0, 1, "HỒI CHIỀU TRỜI MƯA"), 24, new[]{view.GetChair(0), view.GetChair(1), view.GetChair(2), view.GetChair(3)})
                 };
 
                 foreach (var d in demos)

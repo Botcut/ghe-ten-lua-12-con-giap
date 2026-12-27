@@ -59,6 +59,8 @@ namespace TikTokBattleChaos.Presentation
         private Coroutine _activeSequence;
         private float _idleTime;
         private bool _built;
+        private ZodiacPlushAnimator _plushAnimator;
+        private bool _poseOverrideActive;
 
         private struct FireworkParticle
         {
@@ -75,7 +77,48 @@ namespace TikTokBattleChaos.Presentation
         public Transform ChairAssembly => _chairAssembly;
         public Transform CharacterHolder => _characterHolder;
         public Transform RocketPack => _rocketBody;
+        public ZodiacPlushAnimator PlushAnimator => _plushAnimator;
         public Vector3 FuseTipWorldPosition => _fuseSparkPivot != null ? _fuseSparkPivot.position : transform.position + Vector3.up;
+
+        public void SetPoseOverride(ZodiacPose pose, float intensity = 1f, bool resetTime = false)
+        {
+            _poseOverrideActive = true;
+            if (_plushAnimator != null) _plushAnimator.SetPose(pose, intensity, resetTime);
+        }
+
+        public void ClearPoseOverride()
+        {
+            _poseOverrideActive = false;
+            SyncDefaultPlushPose();
+        }
+
+        public void TriggerSquash(float amount)
+        {
+            if (_plushAnimator != null) _plushAnimator.TriggerSquashImpulse(amount);
+        }
+
+        public void SetGazeTarget(Vector3 worldPos, float weight = 0.72f)
+        {
+            if (_plushAnimator != null) _plushAnimator.SetLookTarget(worldPos, weight);
+        }
+
+        public void ClearGazeTarget()
+        {
+            if (_plushAnimator != null) _plushAnimator.ClearLookTarget();
+        }
+
+        public void StepPlushAnimator(float dt)
+        {
+            if (_plushAnimator != null) _plushAnimator.Step(dt);
+        }
+
+        private void SyncDefaultPlushPose()
+        {
+            if (_plushAnimator == null || _poseOverrideActive) return;
+            if (_state == RocketChairState.BurningFuse1) _plushAnimator.SetPose(ZodiacPose.PanicFuse1, 1f);
+            else if (_state == RocketChairState.BurningFuse2) _plushAnimator.SetPose(ZodiacPose.PanicFuse2, 1f);
+            else _plushAnimator.SetPose(ZodiacPose.Idle, 1f);
+        }
 
         public void Build(int zodiacId, RocketChairState initialState = RocketChairState.Safe,
             ZodiacCharacter3DBuilder sharedBuilder = null)
@@ -154,6 +197,7 @@ namespace TikTokBattleChaos.Presentation
                     SetSequenceProgress(2.90f);
                     break;
             }
+            SyncDefaultPlushPose();
         }
 
         /// <summary>Plays the full 2.85s animation: Ignite -> Launch -> Fireworks -> Disappear completely.</summary>
@@ -262,16 +306,23 @@ namespace TikTokBattleChaos.Presentation
             _idleTime += Time.deltaTime;
             if (_state == RocketChairState.Safe)
             {
-                _chairAssembly.localPosition = _baseLocalPosition + Vector3.up * (Mathf.Sin(_idleTime * 2.4f) * 0.014f);
+                // Metal chair stays firmly planted on the floor; plush character breathes, blinks & glances naturally!
+                _chairAssembly.localPosition = _baseLocalPosition;
+                _chairAssembly.localRotation = Quaternion.identity;
             }
             else if (_state == RocketChairState.BurningFuse2 || _state == RocketChairState.BurningFuse1)
             {
-                float intensity = _state == RocketChairState.BurningFuse1 ? 0.042f : 0.016f;
-                float speed = _state == RocketChairState.BurningFuse1 ? 42f : 22f;
+                float intensity = _state == RocketChairState.BurningFuse1 ? 0.024f : 0.008f;
+                float speed = _state == RocketChairState.BurningFuse1 ? 38f : 20f;
+                // Grounded horizontal shudder + tiny tilt while plush character visibly panics in the seat!
                 _chairAssembly.localPosition = _baseLocalPosition + new Vector3(
                     Mathf.Sin(_idleTime * speed) * intensity,
                     0f,
-                    Mathf.Cos(_idleTime * (speed * 0.85f)) * intensity * 0.7f);
+                    Mathf.Cos(_idleTime * (speed * 0.87f)) * intensity * 0.65f);
+                _chairAssembly.localRotation = Quaternion.Euler(
+                    Mathf.Sin(_idleTime * (speed * 0.6f)) * (_state == RocketChairState.BurningFuse1 ? 1.4f : 0.45f),
+                    0f,
+                    Mathf.Cos(_idleTime * (speed * 0.7f)) * (_state == RocketChairState.BurningFuse1 ? 1.8f : 0.55f));
                 if (_fuseSparkPivot != null)
                 {
                     float pulse = (_state == RocketChairState.BurningFuse1 ? 1.35f : 0.85f) *
@@ -280,6 +331,7 @@ namespace TikTokBattleChaos.Presentation
                     _fuseSparkPivot.localRotation = Quaternion.Euler(0f, _idleTime * 240f, _idleTime * 180f);
                 }
             }
+            SyncDefaultPlushPose();
 
             if (_badgeRoot != null && _badgeRoot.activeSelf && Camera.main != null)
                 _badgeRoot.transform.rotation = Quaternion.LookRotation(_badgeRoot.transform.position - Camera.main.transform.position);
@@ -525,7 +577,9 @@ namespace TikTokBattleChaos.Presentation
             _characterHolder.SetParent(parent, false);
             _characterHolder.localPosition = new Vector3(0f, SeatTopY + 0.03f, 0.04f);
             _characterHolder.localScale = Vector3.one * 0.88f;
-            builder.BuildCharacter(zodiacId, _characterHolder);
+            GameObject builtChar = builder.BuildCharacter(zodiacId, _characterHolder);
+            _plushAnimator = builtChar != null ? builtChar.GetComponent<ZodiacPlushAnimator>() : null;
+            _poseOverrideActive = false;
 
             // Cartoon belt straps around waist hugging the backrest + shiny golden buckle!
             Color strap = new Color(0.24f, 0.26f, 0.31f);

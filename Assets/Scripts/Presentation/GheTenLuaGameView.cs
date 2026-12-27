@@ -689,6 +689,28 @@ namespace TikTokBattleChaos.Presentation
                 }
             }
 
+            // Subtle natural table gaze: non-active players look toward whoever's turn it currently is,
+            // while the active player glances comfortably toward the center Draw Deck!
+            Vector3 activeLookPos = DeckPos + Vector3.up * 0.85f;
+            int activeTurnId = -1;
+            foreach (RocketPlayerPublicSnapshot p in _pub.Players)
+            {
+                if (!p.IsEliminated && p.IsCurrentTurn && _chairsByPlayerId.TryGetValue(p.Id, out RocketChair3D ac))
+                {
+                    activeTurnId = p.Id;
+                    activeLookPos = ac.transform.position + Vector3.up * 1.45f;
+                    break;
+                }
+            }
+            foreach (var kv in _chairsByPlayerId)
+            {
+                if (kv.Value == null) continue;
+                if (kv.Key == activeTurnId)
+                    kv.Value.SetGazeTarget(DeckPos + Vector3.up * 0.75f, 0.55f);
+                else
+                    kv.Value.SetGazeTarget(activeLookPos, 0.68f);
+            }
+
             if (_deckLabel != null)
             {
                 _deckLabel.gameObject.SetActive((RocketGamePhase)_pub.Phase == RocketGamePhase.Playing);
