@@ -412,7 +412,7 @@ namespace TikTokBattleChaos.Core
         public const int MinSupportedPlayers = 2;
         public const int MaxSupportedPlayers = 10;
         public const int DefaultFuseTurns = 2;
-        public const float DefaultReactionWindowSeconds = 2.8f;
+        public const float DefaultReactionWindowSeconds = 5.0f;
 
         private int _maxRoomPlayers = MaxSupportedPlayers;
         public int MaxRoomPlayers
@@ -975,7 +975,7 @@ namespace TikTokBattleChaos.Core
                 reactor.Hand.Remove(card);
                 DiscardPile.Add(card);
                 _pendingCancelCount++;
-                _reactionTimer = 2.2f; // brief window for counter-cancel chain!
+                _reactionTimer = 3.5f; // comfortable window for counter-cancel chain!
                 _passedReactionPlayers.Clear();
                 string state = (_pendingCancelCount % 2 == 1) ? "HỦY" : "KHÔI PHỤC";
                 LastMessage = $"{reactor.Name} tung [{RocketCardCatalog.DisplayName(card)}] → {state} lá [{RocketCardCatalog.DisplayName(_pendingActCard)}]!";
