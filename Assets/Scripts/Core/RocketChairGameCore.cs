@@ -298,8 +298,7 @@ namespace TikTokBattleChaos.Core
                    type != RocketCardType.DapLua &&
                    type != RocketCardType.DuCuuSinh &&
                    type != RocketCardType.HoiChieuTroiMua &&
-                   type != RocketCardType.ChanDon &&
-                   type != RocketCardType.PhanDon;
+                   type != RocketCardType.ChanDon;
         }
     }
 
@@ -358,6 +357,9 @@ namespace TikTokBattleChaos.Core
         public int PendingActionCardVariant;
         public int PendingCancelCount;
         public bool PendingCounterSwapped;
+        public int PendingCounterActorId;
+        public int PendingCounterCardVariant;
+        public int PendingCounterCancelCount;
         public int PendingTargetHandCount;
         public int PendingHeavenEyeStep;
         public float ReactionSecondsLeft;
@@ -454,7 +456,11 @@ namespace TikTokBattleChaos.Core
         private RocketCard _pendingActCard;
         private int _pendingCancelCount;
         private bool _pendingCounterSwapped;
+        private bool _pendingCounterSwappedBeforeThis;
         private int _pendingCounterActorId = -1;
+        private RocketCard _pendingCounterCard;
+        private int _pendingCounterCancelCount;
+        private bool _pendingShockReflect;
         private float _reactionTimer;
         private readonly HashSet<int> _passedReactionPlayers = new HashSet<int>();
 
@@ -838,6 +844,29 @@ namespace TikTokBattleChaos.Core
                     DiscardPile.Add(card);
                     if (origAttacker != null && !origAttacker.IsEliminated)
                     {
+                        // Allow rivals (especially origAttacker!) to Cancel this Counter before shock reflects!
+                        if (!skipReactionWindow && HasAnyCancelReactorExcluding(actorId))
+                        {
+                            ActiveInteraction = RocketInteractionKind.ReactionWindow;
+                            InteractionOwnerId = -1;
+                            _pendingShockReflect = true;
+                            _pendingActActorId = origAttacker.Id;
+                            _pendingActTargetId = actorId;
+                            _pendingActCard = card;
+                            _pendingCancelCount = 0;
+                            _pendingCounterSwappedBeforeThis = false;
+                            _pendingCounterSwapped = true;
+                            _pendingCounterActorId = actorId;
+                            _pendingCounterCard = card;
+                            _pendingCounterCancelCount = 0;
+                            _reactionTimer = DefaultReactionWindowSeconds;
+                            _passedReactionPlayers.Clear();
+                            LastMessage = $"{actor.Name} tung [{RocketCardCatalog.DisplayName(card)}] dội ngược CHÍCH ĐIỆN sang {origAttacker.Name}! Đang chờ Chặn Phản Đòn...";
+                            EvaluateBotCancelOnCounter();
+                            CheckIfAllHumansPassedOrIneligible();
+                            return true;
+                        }
+
                         ShockTargetId = origAttacker.Id;
                         ShockAttackerId = actorId;
                         LastMessage = $"{actor.Name} tung [{RocketCardCatalog.DisplayName(card)}] — dội ngược CHÍCH ĐIỆN sang {origAttacker.Name}!";
@@ -944,16 +973,30 @@ namespace TikTokBattleChaos.Core
             return false;
         }
 
+        private bool HasAnyCancelReactorExcluding(int excludedPlayerId)
+        {
+            foreach (RocketPlayerState p in Players)
+            {
+                if (p.IsEliminated || p.Id == excludedPlayerId) continue;
+                if (p.CountCards(RocketCardType.ChanDon) > 0) return true;
+            }
+            return false;
+        }
+
         private void OpenReactionWindow(int actorId, int targetId, RocketCard card)
         {
             ActiveInteraction = RocketInteractionKind.ReactionWindow;
             InteractionOwnerId = -1; // multiple players may react
+            _pendingShockReflect = false;
             _pendingActActorId = actorId;
             _pendingActTargetId = targetId;
             _pendingActCard = card;
             _pendingCancelCount = 0;
             _pendingCounterSwapped = false;
+            _pendingCounterSwappedBeforeThis = false;
             _pendingCounterActorId = -1;
+            _pendingCounterCard = null;
+            _pendingCounterCancelCount = 0;
             _reactionTimer = DefaultReactionWindowSeconds;
             _passedReactionPlayers.Clear();
 
@@ -972,23 +1015,45 @@ namespace TikTokBattleChaos.Core
             error = string.Empty;
             if (card.Type == RocketCardType.ChanDon)
             {
+                if (!CanPlayerReactCancel(reactor.Id))
+                {
+                    error = "Bạn không thể dùng Chặn Đòn lúc này!";
+                    return false;
+                }
                 reactor.Hand.Remove(card);
                 DiscardPile.Add(card);
-                _pendingCancelCount++;
                 _reactionTimer = 3.5f; // comfortable window for counter-cancel chain!
                 _passedReactionPlayers.Clear();
-                string state = (_pendingCancelCount % 2 == 1) ? "HỦY" : "KHÔI PHỤC";
-                LastMessage = $"{reactor.Name} tung [{RocketCardCatalog.DisplayName(card)}] → {state} lá [{RocketCardCatalog.DisplayName(_pendingActCard)}]!";
-                EmitEvent(RocketAnimEventKind.CancelMeme, card.Type, card.Variant, reactor.Id, _pendingActActorId, LastMessage);
+
+                if (_pendingCounterCard != null)
+                {
+                    _pendingCounterCancelCount++;
+                    RocketPlayerState counterOwner = GetPlayer(_pendingCounterActorId);
+                    string state = (_pendingCounterCancelCount % 2 == 1) ? "HỦY PHẢN ĐÒN" : "KHÔI PHỤC PHẢN ĐÒN";
+                    LastMessage = $"{reactor.Name} tung [{RocketCardCatalog.DisplayName(card)}] → {state} [{RocketCardCatalog.DisplayName(_pendingCounterCard)}] của {counterOwner?.Name}!";
+                    EmitEvent(RocketAnimEventKind.CancelMeme, card.Type, card.Variant, reactor.Id, _pendingCounterActorId, LastMessage);
+                }
+                else
+                {
+                    _pendingCancelCount++;
+                    string state = (_pendingCancelCount % 2 == 1) ? "HỦY" : "KHÔI PHỤC";
+                    LastMessage = $"{reactor.Name} tung [{RocketCardCatalog.DisplayName(card)}] → {state} lá [{RocketCardCatalog.DisplayName(_pendingActCard)}]!";
+                    EmitEvent(RocketAnimEventKind.CancelMeme, card.Type, card.Variant, reactor.Id, _pendingActActorId, LastMessage);
+                }
                 CheckIfAllHumansPassedOrIneligible();
                 return true;
             }
 
             if (card.Type == RocketCardType.PhanDon)
             {
-                if (!RocketCardCatalog.IsCounterableAttack(_pendingActCard.Type))
+                if (_pendingShockReflect || !RocketCardCatalog.IsCounterableAttack(_pendingActCard.Type))
                 {
                     error = "Phản Đòn chỉ dùng trước đòn Tấn Công hoặc Chích Điện!";
+                    return false;
+                }
+                if (_pendingCancelCount % 2 == 1 || (_pendingCounterCard != null && _pendingCounterCancelCount % 2 == 1))
+                {
+                    error = "Hành động hiện tại đang bị chặn!";
                     return false;
                 }
                 int currentVictim = _pendingCounterSwapped ? _pendingActActorId : _pendingActTargetId;
@@ -999,17 +1064,39 @@ namespace TikTokBattleChaos.Core
                 }
                 reactor.Hand.Remove(card);
                 DiscardPile.Add(card);
+                _pendingCounterSwappedBeforeThis = _pendingCounterSwapped;
                 _pendingCounterSwapped = !_pendingCounterSwapped;
                 _pendingCounterActorId = reactor.Id;
+                _pendingCounterCard = card;
+                _pendingCounterCancelCount = 0;
                 _pendingCancelCount = 0; // counter overrides pending attack directly!
-                LastMessage = $"{reactor.Name} tung [{RocketCardCatalog.DisplayName(card)}] — HOÁN ĐỔI THÂN PHẬN, dội đòn ngược lại!";
-                // Execute immediately with swap flag so the attacker eats their own animation!
-                ResolveReactionWindow();
+                _reactionTimer = DefaultReactionWindowSeconds; // 5s window so attacker/rivals can Cancel the Counter!
+                _passedReactionPlayers.Clear();
+                LastMessage = $"{reactor.Name} tung [{RocketCardCatalog.DisplayName(card)}] — HOÁN ĐỔI THÂN PHẬN! Đang chờ Chặn Phản Đòn...";
+                EvaluateBotCancelOnCounter();
+                CheckIfAllHumansPassedOrIneligible();
                 return true;
             }
 
             error = "Chỉ có thể đánh lá Chặn hoặc Phản Đòn lúc này!";
             return false;
+        }
+
+        private void EvaluateBotCancelOnCounter()
+        {
+            if (ActiveInteraction != RocketInteractionKind.ReactionWindow || _pendingCounterCard == null) return;
+            // If a bot is now about to eat the reflected attack and holds ChanDon, give it a smart ~45% chance to Cancel the Counter!
+            int reflectedVictimId = _pendingShockReflect
+                ? _pendingActActorId
+                : (_pendingCounterSwapped ? _pendingActActorId : _pendingActTargetId);
+            RocketPlayerState botVictim = GetPlayer(reflectedVictimId);
+            if (botVictim != null && botVictim.IsBot && !botVictim.IsEliminated &&
+                botVictim.Id != _pendingCounterActorId &&
+                botVictim.CountCards(RocketCardType.ChanDon) > 0 && _rng.NextInt(100) < 45)
+            {
+                RocketCard cancel = botVictim.Hand.First(c => c.Type == RocketCardType.ChanDon);
+                HandleReactionPlay(botVictim, cancel, out _);
+            }
         }
 
         public bool PassReaction(int playerId)
@@ -1073,6 +1160,12 @@ namespace TikTokBattleChaos.Core
             if (ActiveInteraction != RocketInteractionKind.ReactionWindow || _pendingActCard == null) return false;
             RocketPlayerState p = GetPlayer(playerId);
             if (p == null || p.IsEliminated) return false;
+            if (_pendingCounterCard != null)
+            {
+                // Anyone (including original attacker!) can Cancel a Counter; counter owner can only chain-cancel back once cancelled!
+                if (_pendingCounterCancelCount == 0 && p.Id == _pendingCounterActorId) return false;
+                return p.CountCards(RocketCardType.ChanDon) > 0;
+            }
             // Allow even original actor to counter-cancel if someone cancelled them!
             if (_pendingCancelCount == 0 && p.Id == _pendingActActorId) return false;
             return p.CountCards(RocketCardType.ChanDon) > 0;
@@ -1081,8 +1174,10 @@ namespace TikTokBattleChaos.Core
         public bool CanPlayerReactCounter(int playerId)
         {
             if (ActiveInteraction != RocketInteractionKind.ReactionWindow || _pendingActCard == null) return false;
+            if (_pendingShockReflect) return false;
             if (!RocketCardCatalog.IsCounterableAttack(_pendingActCard.Type)) return false;
             if (_pendingCancelCount % 2 == 1) return false; // already cancelled
+            if (_pendingCounterCard != null && _pendingCounterCancelCount % 2 == 1) return false; // counter currently cancelled
             RocketPlayerState p = GetPlayer(playerId);
             if (p == null || p.IsEliminated) return false;
             int currentVictim = _pendingCounterSwapped ? _pendingActActorId : _pendingActTargetId;
@@ -1098,9 +1193,43 @@ namespace TikTokBattleChaos.Core
             int targetId = _pendingActTargetId;
             bool cancelled = (_pendingCancelCount % 2) == 1;
             bool swapped = _pendingCounterSwapped;
+            bool swappedBeforeCounter = _pendingCounterSwappedBeforeThis;
+            bool wasShockReflect = _pendingShockReflect;
+            RocketCard counterCard = _pendingCounterCard;
+            RocketPlayerState counterActor = GetPlayer(_pendingCounterActorId);
+            int counterCancelCount = _pendingCounterCancelCount;
 
             ClearInteraction();
             if (actor == null || card == null) return;
+
+            if (wasShockReflect)
+            {
+                bool counterCancelled = (counterCancelCount % 2) == 1;
+                if (counterCancelled)
+                {
+                    LastMessage = $"Phản Đòn [{RocketCardCatalog.DisplayName(counterCard)}] của {counterActor?.Name} đã bị CHẶN! {counterActor?.Name} vẫn bị CHÍCH ĐIỆN!";
+                    return;
+                }
+                if (counterActor != null && !actor.IsEliminated)
+                {
+                    ShockTargetId = actor.Id;
+                    ShockAttackerId = counterActor.Id;
+                    LastMessage = $"{counterActor.Name} tung [{RocketCardCatalog.DisplayName(counterCard)}] — dội ngược CHÍCH ĐIỆN sang {actor.Name}!";
+                    EmitEvent(RocketAnimEventKind.CounterSwapAttack, RocketCardType.ChichDien, counterCard.Variant, counterActor.Id, actor.Id, LastMessage);
+                    SwitchTurnTo(actor, 1, fromNormalAttack: false, tickFuse: false);
+                }
+                return;
+            }
+
+            if (counterCard != null)
+            {
+                bool counterCancelled = (counterCancelCount % 2) == 1;
+                swapped = counterCancelled ? swappedBeforeCounter : swapped;
+                if (counterCancelled)
+                    LastMessage = $"Phản Đòn [{RocketCardCatalog.DisplayName(counterCard)}] của {counterActor?.Name} đã bị CHẶN! Đòn [{RocketCardCatalog.DisplayName(card)}] vẫn giáng xuống mục tiêu!";
+                ExecuteCommittedCard(actor, card, targetId, wasCounterSwapped: swapped);
+                return;
+            }
 
             if (cancelled)
             {
@@ -1882,7 +2011,11 @@ namespace TikTokBattleChaos.Core
             _pendingActTargetId = -1;
             _pendingCancelCount = 0;
             _pendingCounterSwapped = false;
+            _pendingCounterSwappedBeforeThis = false;
             _pendingCounterActorId = -1;
+            _pendingCounterCard = null;
+            _pendingCounterCancelCount = 0;
+            _pendingShockReflect = false;
             _stealTargetId = -1;
             _heavenEyeStep = 0;
             _privateReveal.Clear();
@@ -2050,6 +2183,9 @@ namespace TikTokBattleChaos.Core
                 PendingActionCardVariant = _pendingActCard != null ? _pendingActCard.Variant : 0,
                 PendingCancelCount = _pendingCancelCount,
                 PendingCounterSwapped = _pendingCounterSwapped,
+                PendingCounterActorId = _pendingCounterCard != null ? _pendingCounterActorId : -1,
+                PendingCounterCardVariant = _pendingCounterCard != null ? _pendingCounterCard.Variant : 0,
+                PendingCounterCancelCount = _pendingCounterCancelCount,
                 PendingTargetHandCount = targetHandCount,
                 PendingHeavenEyeStep = _heavenEyeStep,
                 ReactionSecondsLeft = Mathf.Max(0f, _reactionTimer),

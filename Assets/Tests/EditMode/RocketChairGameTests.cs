@@ -465,5 +465,83 @@ namespace TikTokBattleChaos.Tests.EditMode
             Assert.IsTrue(engine.RenamePlayer("c1", "Rồng Hỏa Tiễn", out _));
             Assert.AreEqual("Rồng Hỏa Tiễn", p1.Name);
         }
+
+        [Test]
+        public void Counter_CanBeCancelled_AndRestoredByChainCancel_AndWorksOnShockReflect()
+        {
+            var engine = new RocketChairGameEngine();
+            engine.StartNewOfflineMatch("P0", 0, botCount: 1, deterministicSeed: 77);
+            var p0 = engine.Players[0];
+            var p1 = engine.Players[1];
+            p1.IsBot = false;
+            p0.Hand.Clear();
+            p1.Hand.Clear();
+            for (int i = 0; i < 8; i++) engine.DrawPile.Insert(0, new RocketCard(8500 + i, RocketCardType.AiBietGiDau));
+
+            // 1. P0 shoots P1 (PhatSungBatNgo) -> P1 plays PhanDon -> P0 cancels P1's PhanDon with ChanDon -> P1 eats 2 cards!
+            var sniper = new RocketCard(8601, RocketCardType.PhatSungBatNgo);
+            var cancelP0 = new RocketCard(8602, RocketCardType.ChanDon, 0);
+            var counterP1 = new RocketCard(8603, RocketCardType.PhanDon, 0);
+            p0.Hand.Add(sniper);
+            p0.Hand.Add(cancelP0);
+            p1.Hand.Add(counterP1);
+
+            Assert.IsTrue(engine.PlayCard(0, sniper.Id, p1.Id, out _));
+            Assert.AreEqual(RocketInteractionKind.ReactionWindow, engine.ActiveInteraction);
+            Assert.IsTrue(engine.PlayCard(1, counterP1.Id, -1, out _));
+            Assert.AreEqual(RocketInteractionKind.ReactionWindow, engine.ActiveInteraction, "ReactionWindow must stay open so P0 can Cancel P1's Counter!");
+            Assert.IsTrue(engine.CanPlayerReactCancel(0), "Original attacker P0 must be allowed to cancel P1's Counter.");
+            Assert.IsFalse(engine.CanPlayerReactCancel(1), "Counter player P1 should not cancel their own uncancelled Counter.");
+
+            Assert.IsTrue(engine.PlayCard(0, cancelP0.Id, -1, out _));
+            Assert.AreEqual(RocketInteractionKind.None, engine.ActiveInteraction, "No one else can chain-cancel, so window resolves immediately.");
+            Assert.AreEqual(2, p1.Hand.Count, "Cancelled Counter means original victim P1 must receive the 2 sniper cards!");
+            Assert.AreEqual(0, p0.Hand.Count);
+
+            // 2. Chain Cancel on Counter: fresh match -> P0 attacks P1 -> P1 Counters -> P0 Cancels Counter -> P1 Restores Counter with STOP -> P0 eats 2 turns!
+            engine = new RocketChairGameEngine();
+            engine.StartNewOfflineMatch("P0", 0, botCount: 1, deterministicSeed: 78);
+            p0 = engine.Players[0];
+            p1 = engine.Players[1];
+            p1.IsBot = false;
+            p0.Hand.Clear();
+            p1.Hand.Clear();
+            var gift = new RocketCard(8610, RocketCardType.NiemVuiNhanDoi);
+            var cancelA = new RocketCard(8611, RocketCardType.ChanDon, 1);
+            var counterB = new RocketCard(8612, RocketCardType.PhanDon, 1);
+            var restoreB = new RocketCard(8613, RocketCardType.ChanDon, 3); // STOP!
+            p0.Hand.Add(gift);
+            p0.Hand.Add(cancelA);
+            p1.Hand.Add(counterB);
+            p1.Hand.Add(restoreB);
+
+            Assert.IsTrue(engine.PlayCard(0, gift.Id, -1, out _));
+            Assert.IsTrue(engine.PlayCard(1, counterB.Id, -1, out _));
+            Assert.IsTrue(engine.PlayCard(0, cancelA.Id, -1, out _));
+            Assert.AreEqual(RocketInteractionKind.ReactionWindow, engine.ActiveInteraction, "P1 holds STOP to restore their cancelled Counter!");
+            Assert.IsTrue(engine.CanPlayerReactCancel(1));
+            Assert.IsTrue(engine.PlayCard(1, restoreB.Id, -1, out _));
+            Assert.AreEqual(RocketInteractionKind.None, engine.ActiveInteraction);
+            Assert.AreEqual(0, engine.CurrentPlayerId, "Restored Counter must reflect NiemVuiNhanDoi back onto P0!");
+            Assert.AreEqual(2, p0.TurnsRemaining);
+
+            // 3. Active Electric Shock reflect can ALSO be cancelled! (Currently P0's turn from Part 2!)
+            p0.Hand.Clear();
+            p1.Hand.Clear();
+            var zap = new RocketCard(8620, RocketCardType.ChichDien);
+            var cancelShockReflect = new RocketCard(8621, RocketCardType.ChanDon, 2);
+            var reflectP1 = new RocketCard(8622, RocketCardType.PhanDon, 2);
+            p0.Hand.Add(zap);
+            p0.Hand.Add(cancelShockReflect);
+            p1.Hand.Add(reflectP1);
+
+            Assert.IsTrue(engine.PlayCard(0, zap.Id, -1, out _, skipReactionWindow: true));
+            Assert.AreEqual(1, engine.ShockTargetId);
+            Assert.IsTrue(engine.PlayCard(1, reflectP1.Id, -1, out _));
+            Assert.AreEqual(RocketInteractionKind.ReactionWindow, engine.ActiveInteraction, "P0 must get a window to cancel P1's shock-reflect Counter!");
+            Assert.IsTrue(engine.PlayCard(0, cancelShockReflect.Id, -1, out _));
+            Assert.AreEqual(RocketInteractionKind.None, engine.ActiveInteraction);
+            Assert.AreEqual(1, engine.ShockTargetId, "Cancelled shock-reflect means P1 stays shocked!");
+        }
     }
 }

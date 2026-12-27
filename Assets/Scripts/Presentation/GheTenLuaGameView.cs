@@ -2251,7 +2251,12 @@ namespace TikTokBattleChaos.Presentation
 
                     _reactCancelBtn.gameObject.SetActive(_priv.CanReactCancel && firstCancel != null);
                     if (firstCancel != null)
-                        _reactCancelBtnText.text = $"CHẶN ({RocketCardCatalog.DisplayName(firstCancel)})";
+                    {
+                        string cancelPrefix = _pub.PendingCounterActorId >= 0
+                            ? (_pub.PendingCounterCancelCount % 2 == 1 ? "KHÔI PHỤC PHẢN ĐÒN" : "CHẶN PHẢN ĐÒN")
+                            : (_pub.PendingCancelCount % 2 == 1 ? "KHÔI PHỤC" : "CHẶN");
+                        _reactCancelBtnText.text = $"{cancelPrefix} ({RocketCardCatalog.DisplayName(firstCancel)})";
+                    }
 
                     _reactCounterBtn.gameObject.SetActive(_priv.CanReactCounter && firstCounter != null);
                     if (firstCounter != null)
@@ -2310,15 +2315,28 @@ namespace TikTokBattleChaos.Presentation
         private void UpdateReactionBannerCaption()
         {
             if (_pub == null) return;
+            int sec = Mathf.Max(1, Mathf.CeilToInt(_localReactionCountdown));
+            bool isCounterPending = _pub.PendingCounterActorId >= 0;
+            if (isCounterPending)
+            {
+                string counterName = _pub.Players?.FirstOrDefault(p => p.Id == _pub.PendingCounterActorId)?.Name ?? "Đối thủ";
+                string counterCard = RocketCardCatalog.DisplayName(RocketCardType.PhanDon, _pub.PendingCounterCardVariant);
+                string chainStr = _pub.PendingCounterCancelCount > 0 ? $" [Đã chặn Phản Đòn {_pub.PendingCounterCancelCount} lần]" : "";
+                if (_reactionBanner != null && _reactionBanner.activeSelf && _reactionBannerText != null)
+                    _reactionBannerText.text = $"⚡ {counterName} vừa PHẢN ĐÒN [{counterCard}]!{chainStr}  ({sec}s)";
+                else if (_statusBanner != null)
+                    _statusBanner.text = $"⏳ {counterName} vừa tung PHẢN ĐÒN [{counterCard}] — chờ Chặn Phản Đòn ({sec}s)...";
+                return;
+            }
+
             string actorName = _pub.Players?.FirstOrDefault(p => p.Id == _pub.PendingActionActorId)?.Name ?? "Đối thủ";
             string targetName = _pub.Players?.FirstOrDefault(p => p.Id == _pub.PendingActionTargetId)?.Name ?? "";
             string cardName = RocketCardCatalog.DisplayName((RocketCardType)_pub.PendingActionCardType, _pub.PendingActionCardVariant);
             string toStr = !string.IsNullOrEmpty(targetName) ? $" → {targetName}" : "";
-            string chainStr = _pub.PendingCancelCount > 0 ? $" [Đã chặn {_pub.PendingCancelCount} lần]" : "";
-            int sec = Mathf.Max(1, Mathf.CeilToInt(_localReactionCountdown));
+            string actChainStr = _pub.PendingCancelCount > 0 ? $" [Đã chặn {_pub.PendingCancelCount} lần]" : "";
             if (_reactionBanner != null && _reactionBanner.activeSelf && _reactionBannerText != null)
             {
-                _reactionBannerText.text = $"⚡ {actorName} sắp đánh [{cardName}]{toStr}{chainStr}  ({sec}s)";
+                _reactionBannerText.text = $"⚡ {actorName} sắp đánh [{cardName}]{toStr}{actChainStr}  ({sec}s)";
             }
             else if (_statusBanner != null)
             {
