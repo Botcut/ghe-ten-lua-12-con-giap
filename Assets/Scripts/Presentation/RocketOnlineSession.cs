@@ -37,14 +37,23 @@ namespace TikTokBattleChaos.Presentation
     public sealed class RocketOnlineSession : MonoBehaviour
     {
         private const string MsgCommand = "gtl_cmd_v2";
+        private const string MsgState = "gtl_state_v2";
         private const string MsgPublic = "gtl_pub_v2";
         private const string MsgPrivate = "gtl_priv_v2";
         private const string MsgError = "gtl_err_v2";
         private const string MsgChat = "gtl_chat_v2";
+        private const string MsgPing = "gtl_ping_v2";
         public const int MaxPlayers = RocketChairGameEngine.MaxSupportedPlayers;
         private const ushort DefaultLanPort = 7779;
         private int _roomMaxPlayers = 4;
         public int RoomMaxPlayers => _engine != null ? _engine.MaxRoomPlayers : _roomMaxPlayers;
+
+        [Serializable]
+        private sealed class StateBundlePayload
+        {
+            public RocketPublicSnapshot Public;
+            public RocketPrivateSnapshot Private;
+        }
 
         private enum CmdKind
         {
@@ -88,17 +97,21 @@ namespace TikTokBattleChaos.Presentation
         private int _localZodiacId = 3;
         private string _roomCode = string.Empty;
         private int _nextBotCounter = 1;
-        private float _botThinkTimer = 1.0f;
+        private float _botThinkTimer = 0.75f;
         private float _pauseBotGuardTimer = 0f;
+        private float _pingSendTimer = 1.0f;
         public bool PauseHostBots { get; set; }
+        public int PingMs { get; private set; } = -1;
+        public string RelayRegion { get; private set; } = string.Empty;
 
-        // Vivox optional voice
+        // Vivox optional voice (lazy-initialized on first Mic tap so joining Online never stalls!)
         private bool _vivoxInit;
         private bool _vivoxLoggedIn;
         private bool _voiceJoined;
         private bool _micEnabled;
         private string _voiceChannel = string.Empty;
 
+        public event Action<RocketPublicSnapshot, RocketPrivateSnapshot> StateBundleReceived;
         public event Action<RocketPublicSnapshot> PublicSnapshotReceived;
         public event Action<RocketPrivateSnapshot> PrivateSnapshotReceived;
         public event Action<string> StatusChanged;
@@ -118,6 +131,8 @@ namespace TikTokBattleChaos.Presentation
 
         private void Awake()
         {
+            // Keep Host & Client ticking smoothly at full speed even when PC window isn't focused!
+            UnityEngine.Application.runInBackground = true;
             EnsureInitialized();
         }
 
@@ -235,6 +250,17 @@ namespace TikTokBattleChaos.Presentation
 
         private void Update()
         {
+            // Lightweight RTT Ping measurement every 2.5s for remote Online/LAN clients
+            if (!_offline && !_host && _nm != null && _nm.IsListening && _nm.IsConnectedClient)
+            {
+                _pingSendTimer -= Time.unscaledDeltaTime;
+                if (_pingSendTimer <= 0f)
+                {
+                    _pingSendTimer = 2.5f;
+                    SendPingToServer();
+                }
+            }
+
             if (!_host || _engine == null || !_engine.IsPlaying) return;
 
             if (_engine.ActiveInteraction == RocketInteractionKind.ReactionWindow)
@@ -263,7 +289,7 @@ namespace TikTokBattleChaos.Presentation
                 _botThinkTimer -= Time.deltaTime;
                 if (_botThinkTimer <= 0f)
                 {
-                    _botThinkTimer = UnityEngine.Random.Range(0.95f, 1.45f);
+                    _botThinkTimer = UnityEngine.Random.Range(0.65f, 1.05f);
                     _engine.ExecuteBotStep();
                     BroadcastAll();
                 }
@@ -305,18 +331,20 @@ namespace TikTokBattleChaos.Presentation
             {
                 await EnsureUnityServicesAsync();
                 Allocation alloc = await RelayService.Instance.CreateAllocationAsync(_roomMaxPlayers - 1);
+                RelayRegion = alloc.Region ?? string.Empty;
                 _roomCode = await RelayService.Instance.GetJoinCodeAsync(alloc.AllocationId);
                 _transport.SetRelayServerData(AllocationUtils.ToRelayServerData(alloc, "dtls"));
                 _host = true;
                 _offline = false;
+                PingMs = 0;
                 if (!_nm.StartHost()) throw new InvalidOperationException("Không khởi động được Host.");
                 RegisterMessages();
                 _engine = new RocketChairGameEngine { MaxRoomPlayers = _roomMaxPlayers };
                 RocketPlayerState p = _engine.AddLobbyPlayer(_nm.LocalClientId.ToString(), _localName, _localZodiacId, false);
                 LocalPlayerId = p != null ? p.Id : 0;
-                StatusChanged?.Invoke($"Đã tạo phòng Online ({_roomMaxPlayers} chỗ)! Gửi mã [{_roomCode}] cho bạn bè vào chơi cùng!");
+                string regInfo = string.IsNullOrEmpty(RelayRegion) ? "" : $" [{RelayRegion}]";
+                StatusChanged?.Invoke($"Đã tạo phòng Online ({_roomMaxPlayers} chỗ){regInfo}! Gửi mã [{_roomCode}] cho bạn bè vào chơi cùng!");
                 BroadcastAll();
-                _ = JoinVoiceAsync(_localName);
             }
             catch (Exception ex)
             {
@@ -357,13 +385,15 @@ namespace TikTokBattleChaos.Presentation
             {
                 await EnsureUnityServicesAsync();
                 JoinAllocation alloc = await RelayService.Instance.JoinAllocationAsync(_roomCode);
+                RelayRegion = alloc.Region ?? string.Empty;
                 _transport.SetRelayServerData(AllocationUtils.ToRelayServerData(alloc, "dtls"));
                 _host = false;
                 _offline = false;
+                PingMs = -1;
+                _pingSendTimer = 0.4f;
                 if (!_nm.StartClient()) throw new InvalidOperationException("Không kết nối được tới phòng.");
                 RegisterMessages();
                 StatusChanged?.Invoke($"Đã nối Relay phòng {_roomCode}, đang bắt tay với chủ phòng...");
-                _ = JoinVoiceAsync(_localName);
             }
             catch (Exception ex)
             {
@@ -454,12 +484,14 @@ namespace TikTokBattleChaos.Presentation
             _host = false;
             _offline = false;
             _roomCode = string.Empty;
+            RelayRegion = string.Empty;
+            PingMs = -1;
             LocalPlayerId = 0;
             _engine = new RocketChairGameEngine();
             if (!silent)
             {
                 StatusChanged?.Invoke("Đã rời phòng.");
-                PublicSnapshotReceived?.Invoke(_engine.CreatePublicSnapshot());
+                DeliverLocalState(_engine.CreatePublicSnapshot(), null);
             }
         }
 
@@ -492,10 +524,20 @@ namespace TikTokBattleChaos.Presentation
 
         public async void ToggleMic()
         {
+            if (_offline || string.IsNullOrEmpty(_roomCode))
+            {
+                VoiceChanged?.Invoke(false, "Voice chat chỉ bật khi kết nối phòng Online.");
+                return;
+            }
             if (!_voiceJoined)
             {
-                VoiceChanged?.Invoke(false, "Voice chat chỉ bật khi kết nối phòng Relay có Vivox.");
-                return;
+                VoiceChanged?.Invoke(false, "Đang kết nối Voice...");
+                await JoinVoiceAsync(_localName);
+                if (!_voiceJoined)
+                {
+                    VoiceChanged?.Invoke(false, "Voice chat chỉ bật khi phòng Relay có Vivox.");
+                    return;
+                }
             }
             try
             {
@@ -527,6 +569,7 @@ namespace TikTokBattleChaos.Presentation
             _nm.NetworkConfig = new NetworkConfig
             {
                 NetworkTransport = _transport,
+                TickRate = 60, // 60Hz message pump halves Netcode poll delay (16ms vs 33ms)!
                 ConnectionApproval = false,
                 EnableSceneManagement = false
             };
@@ -568,10 +611,12 @@ namespace TikTokBattleChaos.Presentation
             if (_messagesRegistered || _nm == null || _nm.CustomMessagingManager == null) return;
             var cm = _nm.CustomMessagingManager;
             cm.RegisterNamedMessageHandler(MsgCommand, OnServerCommandMsg);
+            cm.RegisterNamedMessageHandler(MsgState, OnClientStateBundleMsg);
             cm.RegisterNamedMessageHandler(MsgPublic, OnClientPublicMsg);
             cm.RegisterNamedMessageHandler(MsgPrivate, OnClientPrivateMsg);
             cm.RegisterNamedMessageHandler(MsgError, OnClientErrorMsg);
             cm.RegisterNamedMessageHandler(MsgChat, OnChatMsg);
+            cm.RegisterNamedMessageHandler(MsgPing, OnPingMsg);
             _messagesRegistered = true;
         }
 
@@ -582,10 +627,12 @@ namespace TikTokBattleChaos.Presentation
             if (!wasRegistered || _nm == null || _nm.CustomMessagingManager == null) return;
             var cm = _nm.CustomMessagingManager;
             cm.UnregisterNamedMessageHandler(MsgCommand);
+            cm.UnregisterNamedMessageHandler(MsgState);
             cm.UnregisterNamedMessageHandler(MsgPublic);
             cm.UnregisterNamedMessageHandler(MsgPrivate);
             cm.UnregisterNamedMessageHandler(MsgError);
             cm.UnregisterNamedMessageHandler(MsgChat);
+            cm.UnregisterNamedMessageHandler(MsgPing);
         }
 
         private void OnClientConnected(ulong clientId)
@@ -700,7 +747,7 @@ namespace TikTokBattleChaos.Presentation
 
             if (ok)
             {
-                _botThinkTimer = 1.0f;
+                _botThinkTimer = 0.72f;
                 BroadcastAll();
             }
             else if (!string.IsNullOrEmpty(error))
@@ -715,18 +762,21 @@ namespace TikTokBattleChaos.Presentation
         {
             if (_engine == null) return;
             RocketPublicSnapshot pub = _engine.CreatePublicSnapshot(_roomCode);
-            string pubJson = JsonUtility.ToJson(pub);
-
-            PublicSnapshotReceived?.Invoke(pub);
 
             if (_offline)
             {
                 LocalPlayerId = 0;
-                PrivateSnapshotReceived?.Invoke(_engine.CreatePrivateSnapshot(0));
+                RocketPrivateSnapshot localPriv = _engine.CreatePrivateSnapshot(0);
+                DeliverLocalState(pub, localPriv);
                 return;
             }
 
-            if (_nm == null || !_nm.IsListening || !_host) return;
+            if (_nm == null || !_nm.IsListening || !_host)
+            {
+                PublicSnapshotReceived?.Invoke(pub);
+                return;
+            }
+
             foreach (ulong cid in _nm.ConnectedClientsIds)
             {
                 RocketPlayerState ps = _engine.GetPlayerByClientKey(cid.ToString());
@@ -736,14 +786,22 @@ namespace TikTokBattleChaos.Presentation
                 if (cid == _nm.LocalClientId)
                 {
                     LocalPlayerId = pid;
-                    PrivateSnapshotReceived?.Invoke(priv);
+                    DeliverLocalState(pub, priv);
                 }
                 else
                 {
-                    SendToClient(cid, MsgPublic, pubJson);
-                    SendToClient(cid, MsgPrivate, JsonUtility.ToJson(priv));
+                    // Single atomic state packet -> eliminates double UI refresh & cuts Relay round-trip overhead in half!
+                    string bundleJson = JsonUtility.ToJson(new StateBundlePayload { Public = pub, Private = priv });
+                    SendToClient(cid, MsgState, bundleJson);
                 }
             }
+        }
+
+        private void DeliverLocalState(RocketPublicSnapshot pub, RocketPrivateSnapshot priv)
+        {
+            StateBundleReceived?.Invoke(pub, priv);
+            PublicSnapshotReceived?.Invoke(pub);
+            if (priv != null) PrivateSnapshotReceived?.Invoke(priv);
         }
 
         private void BroadcastChat(RocketChatMessage msg)
@@ -764,6 +822,15 @@ namespace TikTokBattleChaos.Presentation
             else ChatReceived?.Invoke(msg);
         }
 
+        private void OnClientStateBundleMsg(ulong senderId, FastBufferReader reader)
+        {
+            reader.ReadValueSafe(out string json);
+            StateBundlePayload bundle = JsonUtility.FromJson<StateBundlePayload>(json);
+            if (bundle == null || bundle.Public == null) return;
+            if (bundle.Private != null) LocalPlayerId = bundle.Private.PlayerId;
+            DeliverLocalState(bundle.Public, bundle.Private);
+        }
+
         private void OnClientPublicMsg(ulong senderId, FastBufferReader reader)
         {
             reader.ReadValueSafe(out string json);
@@ -782,6 +849,35 @@ namespace TikTokBattleChaos.Presentation
             }
         }
 
+        private void SendPingToServer()
+        {
+            if (_nm == null || !_nm.IsListening) return;
+            using (var w = new FastBufferWriter(16, Allocator.Temp))
+            {
+                w.WriteValueSafe(Time.realtimeSinceStartup);
+                _nm.CustomMessagingManager.SendNamedMessage(MsgPing, NetworkManager.ServerClientId, w, NetworkDelivery.Unreliable);
+            }
+        }
+
+        private void OnPingMsg(ulong senderId, FastBufferReader reader)
+        {
+            reader.ReadValueSafe(out float sentTime);
+            if (_host)
+            {
+                if (_nm == null || !_nm.IsListening || !_nm.ConnectedClientsIds.Contains(senderId)) return;
+                using (var w = new FastBufferWriter(16, Allocator.Temp))
+                {
+                    w.WriteValueSafe(sentTime);
+                    _nm.CustomMessagingManager.SendNamedMessage(MsgPing, senderId, w, NetworkDelivery.Unreliable);
+                }
+            }
+            else
+            {
+                int rtt = Mathf.Clamp(Mathf.RoundToInt((Time.realtimeSinceStartup - sentTime) * 1000f), 1, 999);
+                PingMs = PingMs < 0 ? rtt : Mathf.RoundToInt(PingMs * 0.55f + rtt * 0.45f);
+            }
+        }
+
         private void OnClientErrorMsg(ulong senderId, FastBufferReader reader)
         {
             reader.ReadValueSafe(out string err);
@@ -791,20 +887,29 @@ namespace TikTokBattleChaos.Presentation
         private void SendToServer(string msgName, string json)
         {
             if (_nm == null || !_nm.IsListening) return;
-            using (var w = new FastBufferWriter(4096, Allocator.Temp, 131072))
+            int byteLen = System.Text.Encoding.UTF8.GetByteCount(json ?? string.Empty);
+            // Use zero-fragmentation ReliableSequenced for small packets (<= 1050 bytes) for minimum latency!
+            NetworkDelivery delivery = byteLen <= 1050
+                ? NetworkDelivery.ReliableSequenced
+                : NetworkDelivery.ReliableFragmentedSequenced;
+            using (var w = new FastBufferWriter(Mathf.Clamp(byteLen + 64, 512, 4096), Allocator.Temp, 131072))
             {
                 w.WriteValueSafe(json);
-                _nm.CustomMessagingManager.SendNamedMessage(msgName, NetworkManager.ServerClientId, w, NetworkDelivery.ReliableFragmentedSequenced);
+                _nm.CustomMessagingManager.SendNamedMessage(msgName, NetworkManager.ServerClientId, w, delivery);
             }
         }
 
         private void SendToClient(ulong clientId, string msgName, string json)
         {
             if (_nm == null || !_nm.IsListening || !_nm.ConnectedClientsIds.Contains(clientId)) return;
-            using (var w = new FastBufferWriter(4096, Allocator.Temp, 131072))
+            int byteLen = System.Text.Encoding.UTF8.GetByteCount(json ?? string.Empty);
+            NetworkDelivery delivery = byteLen <= 1050
+                ? NetworkDelivery.ReliableSequenced
+                : NetworkDelivery.ReliableFragmentedSequenced;
+            using (var w = new FastBufferWriter(Mathf.Clamp(byteLen + 64, 512, 4096), Allocator.Temp, 131072))
             {
                 w.WriteValueSafe(json);
-                _nm.CustomMessagingManager.SendNamedMessage(msgName, clientId, w, NetworkDelivery.ReliableFragmentedSequenced);
+                _nm.CustomMessagingManager.SendNamedMessage(msgName, clientId, w, delivery);
             }
         }
 

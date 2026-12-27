@@ -51,16 +51,20 @@ namespace TikTokBattleChaos.Presentation
         private Material _discardArtMat;
         private Material _discardBaseMat;
         private readonly Dictionary<int, RocketChair3D> _chairsByPlayerId = new Dictionary<int, RocketChair3D>();
+        private readonly Dictionary<int, (int zodiacId, int vSlot, int totalSeats)> _chairMetaByPlayerId = new Dictionary<int, (int, int, int)>();
         private readonly List<GameObject> _floorRings = new List<GameObject>();
+        private GameObject _turnRingObj;
         private readonly List<Material> _stageMaterials = new List<Material>();
         private TextMesh _deckLabel;
 
-        // Sequential animation queue
+        // Sequential animation queue & online responsiveness state
         private readonly Queue<RocketAnimEvent> _animQueue = new Queue<RocketAnimEvent>();
         private int _lastQueuedEventSeq;
         private bool _isBusyAnimating;
         private float _busyTimer;
         private float _localReactionCountdown;
+        private float _pendingCmdGuardTimer;
+        private int _lastDisplayedPing = -99;
 
         // UI Panels
         private Canvas _canvas;
@@ -198,8 +202,7 @@ namespace TikTokBattleChaos.Presentation
 
             _session = gameObject.GetComponent<RocketOnlineSession>() ?? gameObject.AddComponent<RocketOnlineSession>();
             _session.EnsureInitialized();
-            _session.PublicSnapshotReceived += OnPublicSnapshot;
-            _session.PrivateSnapshotReceived += OnPrivateSnapshot;
+            _session.StateBundleReceived += OnStateBundle;
             _session.StatusChanged += OnSessionStatus;
             _session.ChatReceived += OnChatReceived;
             _session.VoiceChanged += OnVoiceChanged;
@@ -212,7 +215,22 @@ namespace TikTokBattleChaos.Presentation
         {
             if (!_initialized || !UnityEngine.Application.isPlaying) return;
 
-            // Smooth local ReactionWindow timer display
+            // Expire brief optimistic double-tap guard if server rejected silently
+            if (_pendingCmdGuardTimer > 0f)
+            {
+                _pendingCmdGuardTimer -= Time.unscaledDeltaTime;
+                if (_pendingCmdGuardTimer <= 0f)
+                    RefreshGameplayUI();
+            }
+
+            // Refresh top info pill cleanly when live Online Ping changes
+            if (_session != null && !_session.IsOffline && _gamePanel != null && _gamePanel.activeSelf && _session.PingMs != _lastDisplayedPing)
+            {
+                _lastDisplayedPing = _session.PingMs;
+                UpdateTopInfoText();
+            }
+
+            // Smooth local ReactionWindow timer display for BOTH reactors and waiting players!
             if (_pub != null && (RocketInteractionKind)_pub.InteractionKind == RocketInteractionKind.ReactionWindow && _localReactionCountdown > 0f)
             {
                 _localReactionCountdown = Mathf.Max(0f, _localReactionCountdown - Time.deltaTime);
@@ -245,6 +263,10 @@ namespace TikTokBattleChaos.Presentation
 
             if (!_isBusyAnimating && _animQueue.Count > 0 && _pub != null && (RocketGamePhase)_pub.Phase != RocketGamePhase.Lobby)
             {
+                // Fast catch-up: if remote client fell 3+ events behind, skip minor old CardDraw arcs so it stays synced live!
+                while (_animQueue.Count > 2 && (RocketAnimEventKind)_animQueue.Peek().Kind == RocketAnimEventKind.CardDraw)
+                    _animQueue.Dequeue();
+
                 RocketAnimEvent nextEv = _animQueue.Dequeue();
                 PlayQueuedEvent(nextEv);
             }
@@ -262,6 +284,8 @@ namespace TikTokBattleChaos.Presentation
             _lastQueuedEventSeq = 0;
             _isBusyAnimating = false;
             _busyTimer = 0f;
+            _pendingCmdGuardTimer = 0f;
+            _lastDisplayedPing = -99;
             if (_cinematic != null) _cinematic.Stop();
             if (_cardVfx != null) _cardVfx.ClearVfx();
             if (_session != null && _session.IsConnected) _session.LeaveRoom();
@@ -307,6 +331,8 @@ namespace TikTokBattleChaos.Presentation
             _lastQueuedEventSeq = 0;
             _isBusyAnimating = false;
             _busyTimer = 0f;
+            _pendingCmdGuardTimer = 0f;
+            _lastDisplayedPing = -99;
             if (_cinematic != null) _cinematic.Stop();
             if (_cardVfx != null) _cardVfx.ClearVfx();
 
@@ -337,12 +363,15 @@ namespace TikTokBattleChaos.Presentation
         }
 
         // ============================================================
-        // SESSION SNAPSHOT HANDLERS
+        // SESSION SNAPSHOT HANDLERS (Single atomic pass -> zero double rebuilds!)
         // ============================================================
-        private void OnPublicSnapshot(RocketPublicSnapshot pub)
+        private void OnStateBundle(RocketPublicSnapshot pub, RocketPrivateSnapshot priv)
         {
             if (pub == null) return;
+            _pendingCmdGuardTimer = 0f; // Server replied -> unlock immediately!
+            bool playerChanged = priv != null && (_priv == null || _priv.PlayerId != priv.PlayerId);
             _pub = pub;
+            if (priv != null) _priv = priv;
             _localReactionCountdown = pub.ReactionSecondsLeft;
 
             // Detect fresh match or reset sequence IDs
@@ -419,7 +448,7 @@ namespace TikTokBattleChaos.Presentation
                 return;
             }
 
-            if (enteringGame) ResetGameplayCamera();
+            if (enteringGame || playerChanged) ResetGameplayCamera();
 
             if (!_isBusyAnimating)
             {
@@ -428,17 +457,6 @@ namespace TikTokBattleChaos.Presentation
                 RebuildChairsFromSnapshot();
             }
             RefreshGameplayUI();
-        }
-
-        private void OnPrivateSnapshot(RocketPrivateSnapshot priv)
-        {
-            bool playerChanged = _priv == null || (priv != null && _priv.PlayerId != priv.PlayerId);
-            _priv = priv;
-            if (_pub != null && (RocketGamePhase)_pub.Phase == RocketGamePhase.Playing)
-            {
-                if (playerChanged && !_isBusyAnimating) RebuildChairsFromSnapshot();
-                RefreshGameplayUI();
-            }
         }
 
         private void OnSessionStatus(string msg)
@@ -770,31 +788,79 @@ namespace TikTokBattleChaos.Presentation
             }
         }
 
+        /// <summary>
+        /// Smart in-place 3D chair synchronization: reuses existing fluffy plushies & rocket chairs
+        /// across turns (zero 150-600ms online rebuild hitch!) and ONLY creates/destroys chairs
+        /// when players actually join, change zodiac/seat, or get eliminated.
+        /// </summary>
         private void RebuildChairsFromSnapshot()
         {
-            ClearChairs();
-            if (_pub == null || _pub.Players == null) return;
+            if (_pub == null || _pub.Players == null)
+            {
+                ClearChairs();
+                return;
+            }
 
             int seatTotal = ActiveSeatCount();
             UpdateTableScaleForSeatCount(seatTotal);
 
+            var aliveIds = new HashSet<int>();
+            foreach (RocketPlayerPublicSnapshot p in _pub.Players)
+                if (!p.IsEliminated) aliveIds.Add(p.Id);
+
+            // 1. Remove ONLY eliminated / departed players (or stale chairs from Home/Showcase)
+            var toRemove = new List<int>();
+            foreach (var kv in _chairsByPlayerId)
+            {
+                if (!aliveIds.Contains(kv.Key) || kv.Value == null)
+                    toRemove.Add(kv.Key);
+            }
+            foreach (int rid in toRemove)
+            {
+                if (_chairsByPlayerId.TryGetValue(rid, out RocketChair3D dead) && dead != null)
+                    SafeDestroy(dead.gameObject);
+                _chairsByPlayerId.Remove(rid);
+                _chairMetaByPlayerId.Remove(rid);
+            }
+
+            // Clear temporary shock rings (lightweight, rare)
+            foreach (GameObject r in _floorRings) SafeDestroy(r);
+            _floorRings.Clear();
+            bool turnRingPlaced = false;
+
+            // 2. Reuse existing chairs in-place; build ONLY missing or changed chairs!
             foreach (RocketPlayerPublicSnapshot p in _pub.Players)
             {
-                if (p.IsEliminated) continue; // Eliminated players leave an EMPTY seat!
+                if (p.IsEliminated) continue;
                 int vSlot = VisualSeatForSeatSlot(p.SeatSlot);
                 GetSeatPose(vSlot, seatTotal, out Vector3 sPos, out float sYaw);
-                GameObject go = new GameObject($"Chair_P{p.Id}_VSlot{vSlot}");
-                go.transform.SetParent(_chairsRoot, false);
-                go.transform.position = sPos;
-                go.transform.rotation = Quaternion.Euler(0f, sYaw, 0f);
 
-                RocketChair3D chair = go.AddComponent<RocketChair3D>();
-                chair.Build(p.ZodiacId, RocketChairState.Safe, _charBuilder);
+                bool canReuse = _chairsByPlayerId.TryGetValue(p.Id, out RocketChair3D chair) && chair != null &&
+                                _chairMetaByPlayerId.TryGetValue(p.Id, out var meta) &&
+                                meta.zodiacId == p.ZodiacId && meta.vSlot == vSlot && meta.totalSeats == seatTotal;
+
+                if (!canReuse)
+                {
+                    if (chair != null) SafeDestroy(chair.gameObject);
+                    GameObject go = new GameObject($"Chair_P{p.Id}_VSlot{vSlot}");
+                    go.transform.SetParent(_chairsRoot, false);
+                    go.transform.position = sPos;
+                    go.transform.rotation = Quaternion.Euler(0f, sYaw, 0f);
+
+                    chair = go.AddComponent<RocketChair3D>();
+                    chair.Build(p.ZodiacId, RocketChairState.Safe, _charBuilder);
+                    _chairsByPlayerId[p.Id] = chair;
+                    _chairMetaByPlayerId[p.Id] = (p.ZodiacId, vSlot, seatTotal);
+                }
+                else
+                {
+                    chair.transform.position = sPos;
+                    chair.transform.rotation = Quaternion.Euler(0f, sYaw, 0f);
+                }
+
                 chair.ApplyGameplayStatus(p.FuseTurns, p.MaxFuseMemory, p.IsOiled);
                 chair.FaceBadgeToward(_camera);
-                _chairsByPlayerId[p.Id] = chair;
 
-                // Floor indicator ring (cyan if shocked, dark-amber if oiled, gold if active turn!)
                 if (p.IsShocked)
                 {
                     _floorRings.Add(AddCyl("ShockRing_" + p.Id, _chairsRoot,
@@ -803,14 +869,25 @@ namespace TikTokBattleChaos.Presentation
                 }
                 else if (p.IsCurrentTurn)
                 {
-                    _floorRings.Add(AddCyl("TurnRing_" + p.Id, _chairsRoot,
-                        sPos + new Vector3(0f, 0.04f, 0f),
-                        new Vector3(1.98f, 0.035f, 1.98f), new Color(1f, 0.78f, 0.24f), 0.5f));
+                    if (_turnRingObj == null)
+                    {
+                        _turnRingObj = AddCyl("ActiveTurnRing", _chairsRoot,
+                            sPos + new Vector3(0f, 0.04f, 0f),
+                            new Vector3(1.98f, 0.035f, 1.98f), new Color(1f, 0.78f, 0.24f), 0.5f);
+                    }
+                    else
+                    {
+                        _turnRingObj.SetActive(true);
+                        _turnRingObj.transform.localPosition = sPos + new Vector3(0f, 0.04f, 0f);
+                    }
+                    turnRingPlaced = true;
                 }
             }
 
-            // Subtle natural table gaze: non-active players look toward whoever's turn it currently is,
-            // while the active player glances comfortably toward the center Draw Deck!
+            if (_turnRingObj != null && !turnRingPlaced)
+                _turnRingObj.SetActive(false);
+
+            // Subtle natural table gaze
             Vector3 activeLookPos = DeckPos + Vector3.up * 0.85f;
             int activeTurnId = -1;
             foreach (RocketPlayerPublicSnapshot p in _pub.Players)
@@ -848,19 +925,23 @@ namespace TikTokBattleChaos.Presentation
         private void ClearChairs()
         {
             _chairsByPlayerId.Clear();
+            _chairMetaByPlayerId.Clear();
             foreach (GameObject r in _floorRings) SafeDestroy(r);
             _floorRings.Clear();
+            if (_turnRingObj != null) { SafeDestroy(_turnRingObj); _turnRingObj = null; }
             if (_chairsRoot != null)
                 for (int i = _chairsRoot.childCount - 1; i >= 0; i--)
                     SafeDestroy(_chairsRoot.GetChild(i).gameObject);
         }
 
         // ============================================================
-        // MOBILE RUNTIME SETUP & UI BUILDING (Desktop + Phone SafeArea)
+        // MOBILE & PC RUNTIME SETUP (Smooth 60fps + background ticking!)
         // ============================================================
         private static void ConfigureMobileRuntime()
         {
             if (!UnityEngine.Application.isPlaying) return;
+            UnityEngine.Application.runInBackground = true;
+            UnityEngine.Application.targetFrameRate = 60;
             if (UnityEngine.Application.isMobilePlatform)
             {
                 Screen.autorotateToLandscapeLeft = true;
@@ -869,7 +950,6 @@ namespace TikTokBattleChaos.Presentation
                 Screen.autorotateToPortraitUpsideDown = false;
                 Screen.orientation = ScreenOrientation.AutoRotation;
                 Screen.sleepTimeout = SleepTimeout.NeverSleep;
-                UnityEngine.Application.targetFrameRate = 60;
                 Input.multiTouchEnabled = true;
             }
         }
@@ -1750,6 +1830,16 @@ namespace TikTokBattleChaos.Presentation
             }
         }
 
+        private void UpdateTopInfoText()
+        {
+            if (_pub == null || _pub.Players == null || _topInfoText == null) return;
+            int alive = _pub.Players.Count(p => !p.IsEliminated);
+            string dir = _pub.PlayDirection > 0 ? "VÒNG XUÔI" : "VÒNG NGƯỢC";
+            string roomTag = (!_session.IsOffline && !string.IsNullOrEmpty(_pub.RoomCode)) ? $" · {_pub.RoomCode}" : "";
+            string pingTag = (!_session.IsOffline && _session.PingMs >= 0) ? $" · ⚡{_session.PingMs}ms" : "";
+            _topInfoText.text = $"{dir} · {alive}/{_pub.Players.Length} · RÚT: {_pub.DrawPileCount}{roomTag}{pingTag}";
+        }
+
         private void RefreshGameplayUI()
         {
             if (_pub == null || _pub.Players == null) return;
@@ -1757,11 +1847,7 @@ namespace TikTokBattleChaos.Presentation
             int myId = LocalPlayerId;
             RocketPlayerPublicSnapshot me = _pub.Players.FirstOrDefault(p => p.Id == myId);
             RocketPlayerPublicSnapshot cur = _pub.Players.FirstOrDefault(p => p.Id == _pub.CurrentPlayerId);
-            int alive = _pub.Players.Count(p => !p.IsEliminated);
-
-            string dir = _pub.PlayDirection > 0 ? "VÒNG XUÔI" : "VÒNG NGƯỢC";
-            string roomTag = (!_session.IsOffline && !string.IsNullOrEmpty(_pub.RoomCode)) ? $" · PHÒNG {_pub.RoomCode}" : "";
-            _topInfoText.text = $"{dir} · CÒN {alive}/{_pub.Players.Length} · RÚT: {_pub.DrawPileCount}{roomTag}";
+            UpdateTopInfoText();
 
             bool myTurn = (RocketGamePhase)_pub.Phase == RocketGamePhase.Playing && _pub.CurrentPlayerId == myId && me != null && !me.IsEliminated;
             bool meShocked = me != null && me.IsShocked;
@@ -1884,7 +1970,7 @@ namespace TikTokBattleChaos.Presentation
             RocketInteractionKind inter = (RocketInteractionKind)_pub.InteractionKind;
             if (_drawButton != null)
             {
-                bool canDraw = myTurn && !_isBusyAnimating && inter == RocketInteractionKind.None;
+                bool canDraw = myTurn && !_isBusyAnimating && _pendingCmdGuardTimer <= 0f && inter == RocketInteractionKind.None;
                 _drawButton.interactable = canDraw;
                 _drawButton.GetComponent<Image>().color = !canDraw
                     ? new Color(0.24f, 0.25f, 0.30f, 0.78f)
@@ -1932,7 +2018,7 @@ namespace TikTokBattleChaos.Presentation
 
                 // Determine playability (wait until active/queued animations finish!)
                 bool canPlay = false;
-                if (!_isBusyAnimating && _animQueue.Count == 0)
+                if (!_isBusyAnimating && _animQueue.Count == 0 && _pendingCmdGuardTimer <= 0f)
                 {
                     if (inter == RocketInteractionKind.ReactionWindow)
                     {
@@ -1996,6 +2082,10 @@ namespace TikTokBattleChaos.Presentation
                     if (firstCounter != null)
                         _reactCounterBtnText.text = $"PHẢN ĐÒN ({RocketCardCatalog.DisplayName(firstCounter)})";
                 }
+                else
+                {
+                    UpdateReactionBannerCaption();
+                }
                 return;
             }
 
@@ -2044,13 +2134,22 @@ namespace TikTokBattleChaos.Presentation
 
         private void UpdateReactionBannerCaption()
         {
-            if (_pub == null || _reactionBannerText == null) return;
+            if (_pub == null) return;
             string actorName = _pub.Players?.FirstOrDefault(p => p.Id == _pub.PendingActionActorId)?.Name ?? "Đối thủ";
             string targetName = _pub.Players?.FirstOrDefault(p => p.Id == _pub.PendingActionTargetId)?.Name ?? "";
             string cardName = RocketCardCatalog.DisplayName((RocketCardType)_pub.PendingActionCardType, _pub.PendingActionCardVariant);
             string toStr = !string.IsNullOrEmpty(targetName) ? $" → {targetName}" : "";
             string chainStr = _pub.PendingCancelCount > 0 ? $" [Đã chặn {_pub.PendingCancelCount} lần]" : "";
-            _reactionBannerText.text = $"⚡ {actorName} sắp đánh [{cardName}]{toStr}{chainStr}  ({Mathf.CeilToInt(_localReactionCountdown)}s)";
+            int sec = Mathf.Max(1, Mathf.CeilToInt(_localReactionCountdown));
+            if (_reactionBanner != null && _reactionBanner.activeSelf && _reactionBannerText != null)
+            {
+                _reactionBannerText.text = $"⚡ {actorName} sắp đánh [{cardName}]{toStr}{chainStr}  ({sec}s)";
+            }
+            else if (_statusBanner != null)
+            {
+                // Instant clear feedback for the card player & spectators so the ReactionWindow NEVER feels like online lag!
+                _statusBanner.text = $"⏳ {actorName} đã tung [{cardName}]{toStr} — chờ đối thủ Chặn / Phản Đòn ({sec}s)...";
+            }
         }
 
         // ============================================================
@@ -2270,6 +2369,7 @@ namespace TikTokBattleChaos.Presentation
             if (inter == RocketInteractionKind.ReactionWindow)
             {
                 _selectedHandCardId = -1;
+                SendOptimisticCommand($"⚡ Đang tung [{RocketCardCatalog.DisplayName(type)}]...");
                 _session.RequestPlayCard(cardId, -1);
                 return;
             }
@@ -2295,6 +2395,7 @@ namespace TikTokBattleChaos.Presentation
                 if (targets.Count == 0) return;
                 if (targets.Count == 1)
                 {
+                    SendOptimisticCommand($"⚡ Đang tung [{RocketCardCatalog.DisplayName(type)}]...");
                     _session.RequestPlayCard(cardId, targets[0].Id);
                     return;
                 }
@@ -2317,6 +2418,7 @@ namespace TikTokBattleChaos.Presentation
                         {
                             PlayClick();
                             _targetPickerPanel.SetActive(false);
+                            SendOptimisticCommand($"⚡ Đang tung [{RocketCardCatalog.DisplayName(type)}] → {t.Name}...");
                             _session.RequestPlayCard(_pendingTargetCardId, tid);
                         }, radius: 14);
                     LayoutElement tle = tb.gameObject.AddComponent<LayoutElement>();
@@ -2327,26 +2429,46 @@ namespace TikTokBattleChaos.Presentation
                 return;
             }
 
+            SendOptimisticCommand($"⚡ Đang tung [{RocketCardCatalog.DisplayName(type)}]...");
             _session.RequestPlayCard(cardId, -1);
+        }
+
+        private void SendOptimisticCommand(string statusText)
+        {
+            if (!_session.IsOffline && !_session.IsHost)
+            {
+                _pendingCmdGuardTimer = 0.55f;
+                if (_statusBanner != null) _statusBanner.text = statusText;
+                if (_drawButton != null) _drawButton.interactable = false;
+            }
         }
 
         private void OnReactCancelClicked()
         {
             PlayClick();
             RocketCard c = _priv?.Hand?.FirstOrDefault(x => x.Type == RocketCardType.ChanDon);
-            if (c != null) _session.RequestPlayCard(c.Id, -1);
+            if (c != null)
+            {
+                SendOptimisticCommand($"⚡ Đang CHẶN bằng [{RocketCardCatalog.DisplayName(c)}]...");
+                _session.RequestPlayCard(c.Id, -1);
+            }
         }
 
         private void OnReactCounterClicked()
         {
             PlayClick();
             RocketCard c = _priv?.Hand?.FirstOrDefault(x => x.Type == RocketCardType.PhanDon);
-            if (c != null) _session.RequestPlayCard(c.Id, -1);
+            if (c != null)
+            {
+                SendOptimisticCommand($"⚡ Đang PHẢN ĐÒN bằng [{RocketCardCatalog.DisplayName(c)}]...");
+                _session.RequestPlayCard(c.Id, -1);
+            }
         }
 
         private void OnDrawClicked()
         {
             PlayClick();
+            SendOptimisticCommand("⚡ Đang rút bài...");
             _session.RequestDrawCard();
         }
 
@@ -2917,8 +3039,7 @@ namespace TikTokBattleChaos.Presentation
         {
             if (_session != null)
             {
-                _session.PublicSnapshotReceived -= OnPublicSnapshot;
-                _session.PrivateSnapshotReceived -= OnPrivateSnapshot;
+                _session.StateBundleReceived -= OnStateBundle;
                 _session.StatusChanged -= OnSessionStatus;
                 _session.ChatReceived -= OnChatReceived;
                 _session.VoiceChanged -= OnVoiceChanged;

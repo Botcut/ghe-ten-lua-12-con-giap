@@ -303,7 +303,7 @@ namespace TikTokBattleChaos.Presentation
             {
                 if (audio != null) audio.PlayDraw();
                 GameObject drawnCard = CreateBox(r, "DrawCard", deckPos + Vector3.up * 0.25f, new Vector3(0.65f, 0.05f, 0.95f), new Color(0.96f, 0.90f, 0.72f), true);
-                yield return ArcMove(drawnCard, deckPos + Vector3.up * 0.25f, aPos + Vector3.up * 1.25f, 1.2f, 0.52f);
+                yield return ArcMove(drawnCard, deckPos + Vector3.up * 0.25f, aPos + Vector3.up * 1.25f, 1.15f, 0.30f);
             }
             else
             {
