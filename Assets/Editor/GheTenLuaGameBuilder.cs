@@ -75,6 +75,108 @@ namespace TikTokBattleChaos.Editor
             Debug.Log($"[GheTenLua] BUILD SUCCEEDED! Path={exePath} | Size={mb:F1} MB | Time={summary.totalTime.TotalSeconds:F1}s | Warnings={summary.totalWarnings}");
         }
 
+        [MenuItem("Ghế Tên Lửa/Build Android Mobile (.apk)")]
+        public static void BuildAndroidApk()
+        {
+            Scene scene = BuildScene(out _);
+            EditorSceneManager.SaveScene(scene, ScenePath);
+
+            EnsureShadersIncluded("Universal Render Pipeline/Lit", "Universal Render Pipeline/Unlit", "GheTenLua/PlushVelvetFur");
+
+            PlayerSettings.companyName = "GheTenLuaStudio";
+            PlayerSettings.productName = "Ghe Ten Lua - 12 Con Giap";
+            PlayerSettings.SetApplicationIdentifier(UnityEditor.Build.NamedBuildTarget.Android, "com.ghetenlua.zodiacrocket");
+            PlayerSettings.bundleVersion = "2.0.0";
+            PlayerSettings.Android.bundleVersionCode = 200;
+
+            // Mobile landscape ergonomic orientation + modern Android ARM64 support + Internet for Online/LAN!
+            PlayerSettings.defaultInterfaceOrientation = UIOrientation.AutoRotation;
+            PlayerSettings.allowedAutorotateToLandscapeLeft = true;
+            PlayerSettings.allowedAutorotateToLandscapeRight = true;
+            PlayerSettings.allowedAutorotateToPortrait = false;
+            PlayerSettings.allowedAutorotateToPortraitUpsideDown = false;
+            PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel24;
+            PlayerSettings.Android.forceInternetPermission = true;
+            PlayerSettings.SetScriptingBackend(UnityEditor.Build.NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);
+            PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
+            EditorUserBuildSettings.buildAppBundle = false;
+
+            EditorBuildSettings.scenes = new[]
+            {
+                new EditorBuildSettingsScene(ScenePath, true)
+            };
+
+            string buildDir = Path.GetFullPath(Path.Combine(UnityEngine.Application.dataPath, "..", "Builds"));
+            Directory.CreateDirectory(buildDir);
+            string apkPath = Path.Combine(buildDir, "GheTenLua_Mobile.apk");
+
+            BuildPlayerOptions options = new BuildPlayerOptions
+            {
+                scenes = new[] { ScenePath },
+                locationPathName = apkPath,
+                target = BuildTarget.Android,
+                options = BuildOptions.None
+            };
+
+            Debug.Log($"[GheTenLua] Starting Android ARM64 APK build -> {apkPath}");
+            BuildReport report = BuildPipeline.BuildPlayer(options);
+            BuildSummary summary = report.summary;
+
+            if (summary.result != BuildResult.Succeeded)
+            {
+                Debug.LogError($"[GheTenLua] ANDROID BUILD FAILED: {summary.result} ({summary.totalErrors} errors)");
+                if (UnityEngine.Application.isBatchMode) EditorApplication.Exit(1);
+                return;
+            }
+
+            double mb = summary.totalSize / (1024.0 * 1024.0);
+            Debug.Log($"[GheTenLua] ANDROID APK SUCCEEDED! Path={apkPath} | Size={mb:F1} MB | Time={summary.totalTime.TotalSeconds:F1}s | Warnings={summary.totalWarnings}");
+        }
+
+        [MenuItem("Ghế Tên Lửa/Render Mobile & Desktop UI Previews")]
+        public static void RenderMobileAndDesktopUiPreviews()
+        {
+            string outDir = Path.GetFullPath(Path.Combine(UnityEngine.Application.dataPath, "..", "Tools", "FullGamePreviews", "mobile_ui"));
+            Directory.CreateDirectory(outDir);
+
+            Scene scene = BuildScene(out GheTenLuaGameView view);
+            Camera cam = Camera.main;
+            view.InitializeAll();
+            Canvas canvas = view.GetComponentInChildren<Canvas>(true);
+            canvas.renderMode = RenderMode.ScreenSpaceCamera;
+            canvas.worldCamera = cam;
+            canvas.planeDistance = 1.0f;
+
+            void CaptureAt(string file, int w, int h)
+            {
+                RenderTexture rt = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32) { antiAliasing = 2 };
+                Texture2D tex = new Texture2D(w, h, TextureFormat.RGB24, false);
+                cam.aspect = (float)w / h;
+                Warmup(cam);
+                CaptureJpg(cam, rt, tex, Path.Combine(outDir, file));
+                cam.targetTexture = null;
+                rt.Release();
+                Object.DestroyImmediate(rt);
+                Object.DestroyImmediate(tex);
+            }
+
+            // 1. Home screen (Desktop 16:9 + Android Phone 20:9!)
+            view.ShowHome();
+            CaptureAt("ui_home_desktop.jpg", 1280, 720);
+            CaptureAt("ui_home_phone.jpg", 1600, 720);
+
+            // 2. Active Gameplay Match with full hand + opponent pills + turn pill + giant Draw button!
+            view.StartOfflineMatch("Bạn", 3, 3, seed: 42);
+            CaptureAt("ui_game_desktop.jpg", 1280, 720);
+            CaptureAt("ui_game_phone.jpg", 1600, 720);
+
+            // 3. 28-Animation Showcase on 20:9 Phone!
+            view.ShowAnimationShowcase();
+            CaptureAt("ui_showcase_phone.jpg", 1600, 720);
+
+            Debug.Log($"[GheTenLua] Rendered Desktop 16:9 + Phone 20:9 UI previews to {outDir}");
+        }
+
         private static void EnsureShadersIncluded(params string[] shaderNames)
         {
             const string resDir = "Assets/Resources/GheTenLuaShaders";

@@ -58,6 +58,7 @@ namespace TikTokBattleChaos.Presentation
 
         // UI Panels
         private Canvas _canvas;
+        private RectTransform _safeRoot;
         private GameObject _homePanel;
         private GameObject _lobbyPanel;
         private GameObject _showcasePanel;
@@ -77,6 +78,7 @@ namespace TikTokBattleChaos.Presentation
         private Text _selectedZodiacDesc;
         private Text _homeStatusText;
         private readonly List<Button> _zodiacButtons = new List<Button>();
+        private readonly List<Image> _zodiacBorders = new List<Image>();
         private int _selectedZodiacId = 3; // Default Mão (Mèo)
         private int _lastOfflineBotCount = 3;
 
@@ -94,16 +96,21 @@ namespace TikTokBattleChaos.Presentation
         // Gameplay HUD UI
         private Text _topInfoText;
         private Text _turnBadgeText;
+        private Image _turnBadgeBg;
         private Text _statusBanner;
         private Text _soundToggleText;
         private Text _micToggleText;
+        private ScrollRect _handScrollRect;
         private RectTransform _handContent;
         private Button _drawButton;
         private Text _drawButtonText;
+        private Image _drawButtonBorder;
         private readonly Text[] _opponentPills = new Text[3];
+        private readonly Image[] _opponentBorders = new Image[3];
         private GameObject _ingameChatPanel;
         private Text _ingameChatLog;
         private InputField _ingameChatInput;
+        private int _selectedHandCardId = -1;
 
         // Interactive Popups (v2.0)
         private GameObject _reactionBanner;
@@ -156,6 +163,7 @@ namespace TikTokBattleChaos.Presentation
         {
             if (_initialized) return;
             _initialized = true;
+            ConfigureMobileRuntime();
 
             _charBuilder = new ZodiacCharacter3DBuilder();
             _litShader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
@@ -736,8 +744,24 @@ namespace TikTokBattleChaos.Presentation
         }
 
         // ============================================================
-        // UI BUILDING (Home + Online Lobby + Gameplay HUD + All v2.0 Popups)
+        // MOBILE RUNTIME SETUP & UI BUILDING (Desktop + Phone SafeArea)
         // ============================================================
+        private static void ConfigureMobileRuntime()
+        {
+            if (!UnityEngine.Application.isPlaying) return;
+            if (UnityEngine.Application.isMobilePlatform)
+            {
+                Screen.autorotateToLandscapeLeft = true;
+                Screen.autorotateToLandscapeRight = true;
+                Screen.autorotateToPortrait = false;
+                Screen.autorotateToPortraitUpsideDown = false;
+                Screen.orientation = ScreenOrientation.AutoRotation;
+                Screen.sleepTimeout = SleepTimeout.NeverSleep;
+                UnityEngine.Application.targetFrameRate = 60;
+                Input.multiTouchEnabled = true;
+            }
+        }
+
         private void BuildUI()
         {
             GameObject canvasGo = new GameObject("GheTenLuaCanvas");
@@ -747,8 +771,19 @@ namespace TikTokBattleChaos.Presentation
             CanvasScaler scaler = canvasGo.AddComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
             scaler.referenceResolution = new Vector2(1600f, 900f);
-            scaler.matchWidthOrHeight = 0.5f;
+            scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
+            scaler.matchWidthOrHeight = 0.55f;
             canvasGo.AddComponent<GraphicRaycaster>();
+
+            // SafeArea container protects all HUD & touch buttons from phone camera notches & home gesture bars!
+            GameObject safeGo = new GameObject("SafeAreaRoot");
+            safeGo.transform.SetParent(_canvas.transform, false);
+            _safeRoot = safeGo.AddComponent<RectTransform>();
+            _safeRoot.anchorMin = Vector2.zero;
+            _safeRoot.anchorMax = Vector2.one;
+            _safeRoot.offsetMin = Vector2.zero;
+            _safeRoot.offsetMax = Vector2.zero;
+            safeGo.AddComponent<SafeAreaFitter>().Apply();
 
             BuildHomeUI();
             BuildLobbyUI();
@@ -760,89 +795,167 @@ namespace TikTokBattleChaos.Presentation
 
         private void BuildHomeUI()
         {
-            _homePanel = MakePanel(_canvas.transform, "HomePanel", new Color(0.045f, 0.055f, 0.105f, 0.92f),
+            // Full-bleed translucent dark backdrop so the live 3D fluffy Zodiac plushies remain visible!
+            _homePanel = MakePanel(_canvas.transform, "HomePanel", new Color(0.035f, 0.048f, 0.095f, 0.76f),
                 Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
 
-            MakeText(_homePanel.transform, "Title", "GHẾ TÊN LỬA — 12 CON GIÁP", 52,
-                new Vector2(0f, 376f), new Vector2(1280f, 68f), new Color(1f, 0.78f, 0.28f), TextAnchor.MiddleCenter);
-            MakeText(_homePanel.transform, "Sub", "v2.0 · 22 Lá Bài · Bộ 96 Lá Ngẫu Nhiên 100% · Chế Độ Online & LAN · Âm Thanh Thực Tế", 18,
-                new Vector2(0f, 326f), new Vector2(1280f, 32f), new Color(0.74f, 0.94f, 0.88f), TextAnchor.MiddleCenter);
+            GameObject safe = new GameObject("HomeSafe");
+            safe.transform.SetParent(_homePanel.transform, false);
+            RectTransform srt = safe.AddComponent<RectTransform>();
+            srt.anchorMin = Vector2.zero; srt.anchorMax = Vector2.one;
+            srt.offsetMin = Vector2.zero; srt.offsetMax = Vector2.zero;
+            safe.AddComponent<SafeAreaFitter>().Apply();
 
-            _nameInput = MakeInput(_homePanel.transform, "NameInput", "Người chơi", new Vector2(0f, 272f), new Vector2(360f, 44f));
+            // Clean Top Title Header
+            GameObject header = MakePanel(safe.transform, "HomeHeader", new Color(0f, 0f, 0f, 0f),
+                new Vector2(0.03f, 0.85f), new Vector2(0.97f, 0.98f), Vector2.zero, Vector2.zero);
+            Text titleTxt = MakeStretchText(header.transform, "Title", "GHẾ TÊN LỬA — 12 CON GIÁP", 44,
+                new Vector2(0f, 0.36f), new Vector2(1f, 1f), new Color(1f, 0.82f, 0.30f), TextAnchor.MiddleCenter);
+            titleTxt.resizeTextForBestFit = true; titleTxt.resizeTextMinSize = 26; titleTxt.resizeTextMaxSize = 48;
+            Text subTxt = MakeStretchText(header.transform, "Sub", "22 Lá Bài · Bộ 96 Lá · Chơi PC & Điện Thoại · Offline AI · Online & LAN", 18,
+                new Vector2(0f, 0f), new Vector2(1f, 0.38f), new Color(0.76f, 0.94f, 0.90f), TextAnchor.MiddleCenter);
+            subTxt.resizeTextForBestFit = true; subTxt.resizeTextMinSize = 12; subTxt.resizeTextMaxSize = 19;
 
-            // 6 x 2 Grid for ALL 12 Con Giáp!
+            // LEFT CARD (52%): Clean 4 x 3 Rounded Grid of ALL 12 Con Giáp!
+            GameObject leftCard = MakeRoundedPanel(safe.transform, "ZodiacCard", new Color(0.07f, 0.09f, 0.16f, 0.90f),
+                new Vector2(0.03f, 0.11f), new Vector2(0.54f, 0.83f), Vector2.zero, Vector2.zero, 24,
+                new Color(1f, 0.84f, 0.42f, 0.22f));
+            MakeStretchText(leftCard.transform, "ZodiacHdr", "CHỌN NHÂN VẬT 12 CON GIÁP", 20,
+                new Vector2(0.03f, 0.89f), new Vector2(0.97f, 0.98f), new Color(1f, 0.86f, 0.46f), TextAnchor.MiddleLeft);
+
+            GameObject gridHost = new GameObject("ZodiacGrid");
+            gridHost.transform.SetParent(leftCard.transform, false);
+            RectTransform grt = gridHost.AddComponent<RectTransform>();
+            grt.anchorMin = new Vector2(0.03f, 0.15f);
+            grt.anchorMax = new Vector2(0.97f, 0.87f);
+            grt.offsetMin = Vector2.zero; grt.offsetMax = Vector2.zero;
+
             _zodiacButtons.Clear();
-            const float cellW = 196f, cellH = 82f, gapX = 14f, gapY = 12f;
+            _zodiacBorders.Clear();
             for (int id = 0; id < ZodiacCharacterCatalog.Count; id++)
             {
                 int capturedId = id;
-                int row = id / 6;
-                int col = id % 6;
-                float x = (col - 2.5f) * (cellW + gapX);
-                float y = 166f - row * (cellH + gapY);
+                int row = id / 4;
+                int col = id % 4;
+                float x0 = col * 0.25f + 0.008f;
+                float x1 = (col + 1) * 0.25f - 0.008f;
+                float y1 = 1f - row * (1f / 3f) - 0.018f;
+                float y0 = 1f - (row + 1) * (1f / 3f) + 0.018f;
 
                 Color accent = ZodiacCharacterCatalog.PedestalAccent(id);
-                Color btnBg = id == _selectedZodiacId ? Color.Lerp(accent, Color.black, 0.24f) : new Color(0.14f, 0.15f, 0.22f, 0.95f);
-                Button b = MakeButton(_homePanel.transform, $"Zodiac_{id}",
-                    $"{ZodiacCharacterCatalog.AnimalLabel(id)}\n<size=12>{ZodiacCharacterCatalog.Name(id)}</size>",
-                    new Vector2(x, y), new Vector2(cellW, cellH), btnBg, () => SelectZodiac(capturedId));
+                bool sel = id == _selectedZodiacId;
+                Color btnBg = sel ? Color.Lerp(accent, Color.black, 0.24f) : new Color(0.13f, 0.15f, 0.24f, 0.96f);
+                Button b = MakeAnchoredButton(gridHost.transform, $"Zodiac_{id}",
+                    $"<b>{ZodiacCharacterCatalog.AnimalLabel(id)}</b>\n<size=13>{ZodiacCharacterCatalog.Name(id)}</size>",
+                    new Vector2(x0, y0), new Vector2(x1, y1), btnBg, () => SelectZodiac(capturedId), radius: 16);
 
-                GameObject strip = MakePanel(b.transform, "Accent", accent,
-                    new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -7f), Vector2.zero);
-                strip.GetComponent<RectTransform>().offsetMin = new Vector2(0f, -7f);
-                strip.GetComponent<RectTransform>().offsetMax = Vector2.zero;
+                // Vibrant top color bar inside rounded button
+                GameObject strip = MakeRoundedPanel(b.transform, "Accent", accent,
+                    new Vector2(0.10f, 0.87f), new Vector2(0.90f, 0.95f), Vector2.zero, Vector2.zero, 6);
+                strip.GetComponent<Image>().raycastTarget = false;
+                Image bdr = UiRoundedStyle.AddBorder(b.transform, sel ? new Color(1f, 0.86f, 0.30f, 1f) : new Color(1f, 1f, 1f, 0.10f), 16, sel ? 4 : 2);
                 _zodiacButtons.Add(b);
+                _zodiacBorders.Add(bdr);
             }
 
-            _selectedZodiacDesc = MakeText(_homePanel.transform, "Desc",
-                $"{ZodiacCharacterCatalog.Name(_selectedZodiacId)}: {ZodiacCharacterCatalog.Description(_selectedZodiacId)}", 18,
-                new Vector2(0f, -18f), new Vector2(1060f, 34f), new Color(0.96f, 0.90f, 0.76f), TextAnchor.MiddleCenter);
+            // Selected character description pill at bottom of Left Card
+            GameObject descPill = MakeRoundedPanel(leftCard.transform, "DescPill", new Color(0.05f, 0.07f, 0.12f, 0.86f),
+                new Vector2(0.03f, 0.025f), new Vector2(0.97f, 0.13f), Vector2.zero, Vector2.zero, 14);
+            _selectedZodiacDesc = MakeStretchText(descPill.transform, "Desc",
+                $"<b>{ZodiacCharacterCatalog.Name(_selectedZodiacId)}</b> — {ZodiacCharacterCatalog.Description(_selectedZodiacId)}", 16,
+                new Vector2(0.03f, 0.05f), new Vector2(0.97f, 0.95f), new Color(1f, 0.93f, 0.78f), TextAnchor.MiddleCenter);
+            _selectedZodiacDesc.resizeTextForBestFit = true; _selectedZodiacDesc.resizeTextMinSize = 11; _selectedZodiacDesc.resizeTextMaxSize = 17;
 
-            // Row 1: Play Offline & Create Online/LAN Rooms
-            MakeButton(_homePanel.transform, "Start3AI", "OFFLINE (1 vs 3 AI)",
-                new Vector2(-435f, -104f), new Vector2(270f, 64f), new Color(0.84f, 0.30f, 0.20f),
-                () => { PlayClick(); StartOfflineMatch(_nameInput.text, _selectedZodiacId, 3); });
+            // RIGHT CARD (41%): Player Name + Big Primary Play CTA + Clean Online/LAN Box!
+            GameObject rightCard = MakeRoundedPanel(safe.transform, "PlayCard", new Color(0.07f, 0.09f, 0.16f, 0.90f),
+                new Vector2(0.56f, 0.11f), new Vector2(0.97f, 0.83f), Vector2.zero, Vector2.zero, 24,
+                new Color(1f, 0.84f, 0.42f, 0.22f));
 
-            MakeButton(_homePanel.transform, "Start1AI", "ĐẤU NHANH (1 vs 1 AI)",
-                new Vector2(-145f, -104f), new Vector2(270f, 64f), new Color(0.20f, 0.56f, 0.42f),
-                () => { PlayClick(); StartOfflineMatch(_nameInput.text, _selectedZodiacId, 1); });
+            MakeStretchText(rightCard.transform, "NameLbl", "TÊN NGƯỜI CHƠI", 15,
+                new Vector2(0.05f, 0.89f), new Vector2(0.95f, 0.96f), new Color(0.76f, 0.84f, 0.94f), TextAnchor.MiddleLeft);
+            _nameInput = MakeAnchoredInput(rightCard.transform, "NameInput", "Người chơi",
+                new Vector2(0.05f, 0.77f), new Vector2(0.95f, 0.88f), "Nhập tên của bạn...");
 
-            MakeButton(_homePanel.transform, "CreateOnline", "TẠO PHÒNG ONLINE\n<size=12>(Unity Relay)</size>",
-                new Vector2(145f, -104f), new Vector2(270f, 64f), new Color(0.18f, 0.46f, 0.80f),
-                () => { PlayClick(); _session.CreateOnlineRoom(_nameInput.text, _selectedZodiacId); });
+            // GIANT Primary CTA button (thumb-friendly & unmistakable!)
+            Button playMainBtn = MakeAnchoredButton(rightCard.transform, "Start3AI",
+                "▶  CHƠI NGAY (1 vs 3 AI)",
+                new Vector2(0.05f, 0.59f), new Vector2(0.95f, 0.73f),
+                new Color(0.90f, 0.32f, 0.18f),
+                () => { PlayClick(); StartOfflineMatch(_nameInput.text, _selectedZodiacId, 3); }, radius: 18, fontSize: 23);
+            UiRoundedStyle.AddBorder(playMainBtn.transform, new Color(1f, 0.86f, 0.42f, 0.85f), 18, 3);
 
-            MakeButton(_homePanel.transform, "CreateLan", "TẠO PHÒNG LAN\n<size=12>(Cổng 7779)</size>",
-                new Vector2(435f, -104f), new Vector2(270f, 64f), new Color(0.42f, 0.30f, 0.72f),
-                () => { PlayClick(); _session.CreateLanRoom(_nameInput.text, _selectedZodiacId); });
+            // Secondary row: Quick 1v1 + 28 Animation Studio
+            MakeAnchoredButton(rightCard.transform, "Start1AI",
+                "ĐẤU NHANH (1v1)",
+                new Vector2(0.05f, 0.45f), new Vector2(0.485f, 0.56f),
+                new Color(0.18f, 0.58f, 0.44f),
+                () => { PlayClick(); StartOfflineMatch(_nameInput.text, _selectedZodiacId, 1); }, radius: 14, fontSize: 17);
 
-            // Row 2: Join Room by Relay Code or LAN IP + Interactive 22-Animation Showcase button!
-            _roomCodeInput = MakeInput(_homePanel.transform, "RoomCodeInput", "", new Vector2(-345f, -196f), new Vector2(410f, 52f),
-                placeholder: "Nhập Mã Phòng Relay hoặc IP LAN (vd: 127.0.0.1)");
-            MakeButton(_homePanel.transform, "JoinRoomBtn", "VÀO PHÒNG ONLINE / LAN",
-                new Vector2(20f, -196f), new Vector2(270f, 52f), new Color(0.24f, 0.60f, 0.54f),
-                () => { PlayClick(); _session.JoinOnlineRoom(_nameInput.text, _roomCodeInput.text, _selectedZodiacId); });
-            MakeButton(_homePanel.transform, "OpenShowcaseBtn", "XEM & TEST 22 ANIMATION\n<size=11>(77 Âm Thanh YouTube)</size>",
-                new Vector2(380f, -196f), new Vector2(380f, 52f), new Color(0.84f, 0.56f, 0.14f),
-                () => { PlayClick(); ShowAnimationShowcase(); });
+            MakeAnchoredButton(rightCard.transform, "OpenShowcaseBtn",
+                "XEM 28 ANIMATION",
+                new Vector2(0.515f, 0.45f), new Vector2(0.95f, 0.56f),
+                new Color(0.84f, 0.56f, 0.14f),
+                () => { PlayClick(); ShowAnimationShowcase(); }, radius: 14, fontSize: 17);
 
-            _homeStatusText = MakeText(_homePanel.transform, "HomeStatus",
-                "Mẹo v2.0: Dầu + Lửa = PHÓNG LUÔN không được dập · Dùng Tắm Xà Phòng rửa dầu · Dù Cứu Sinh bung dù ngoài Trái Đất!", 16,
-                new Vector2(0f, -296f), new Vector2(1320f, 46f), new Color(0.76f, 0.82f, 0.92f), TextAnchor.MiddleCenter);
+            // Clean Online / LAN Group Card
+            GameObject netBox = MakeRoundedPanel(rightCard.transform, "OnlineBox", new Color(0.05f, 0.07f, 0.13f, 0.88f),
+                new Vector2(0.05f, 0.04f), new Vector2(0.95f, 0.41f), Vector2.zero, Vector2.zero, 18,
+                new Color(0.36f, 0.74f, 1f, 0.24f));
+            MakeStretchText(netBox.transform, "NetHdr", "CHƠI ONLINE / LAN CÙNG BẠN BÈ", 15,
+                new Vector2(0.04f, 0.80f), new Vector2(0.96f, 0.96f), new Color(0.55f, 0.88f, 1f), TextAnchor.MiddleLeft);
+
+            MakeAnchoredButton(netBox.transform, "CreateOnline",
+                "TẠO PHÒNG ONLINE\n<size=11>(Mã Unity Relay)</size>",
+                new Vector2(0.04f, 0.43f), new Vector2(0.485f, 0.76f),
+                new Color(0.16f, 0.46f, 0.82f),
+                () => { PlayClick(); _session.CreateOnlineRoom(_nameInput.text, _selectedZodiacId); }, radius: 14, fontSize: 16);
+
+            MakeAnchoredButton(netBox.transform, "CreateLan",
+                "TẠO PHÒNG LAN\n<size=11>(Cùng Wi-Fi)</size>",
+                new Vector2(0.515f, 0.43f), new Vector2(0.96f, 0.76f),
+                new Color(0.40f, 0.30f, 0.74f),
+                () => { PlayClick(); _session.CreateLanRoom(_nameInput.text, _selectedZodiacId); }, radius: 14, fontSize: 16);
+
+            _roomCodeInput = MakeAnchoredInput(netBox.transform, "RoomCodeInput", "",
+                new Vector2(0.04f, 0.08f), new Vector2(0.64f, 0.37f), "Nhập Mã Phòng hoặc IP Wi-Fi...");
+            MakeAnchoredButton(netBox.transform, "JoinRoomBtn", "VÀO PHÒNG",
+                new Vector2(0.66f, 0.08f), new Vector2(0.96f, 0.37f),
+                new Color(0.20f, 0.62f, 0.54f),
+                () => { PlayClick(); _session.JoinOnlineRoom(_nameInput.text, _roomCodeInput.text, _selectedZodiacId); }, radius: 14, fontSize: 16);
+
+            // Compact Bottom Tip Pill
+            GameObject tipBar = MakeRoundedPanel(safe.transform, "HomeTip", new Color(0.06f, 0.08f, 0.14f, 0.82f),
+                new Vector2(0.03f, 0.02f), new Vector2(0.97f, 0.085f), Vector2.zero, Vector2.zero, 14);
+            _homeStatusText = MakeStretchText(tipBar.transform, "HomeStatus",
+                "Mẹo: Chạm 1 lần vào lá bài để xem kỹ, chạm lần 2 để ĐÁNH · Dầu + Lửa = PHÓNG LUÔN · Dù Cứu Sinh tự bung ngoài Trái Đất!", 15,
+                new Vector2(0.02f, 0.05f), new Vector2(0.98f, 0.95f), new Color(0.84f, 0.90f, 0.96f), TextAnchor.MiddleCenter);
+            _homeStatusText.resizeTextForBestFit = true; _homeStatusText.resizeTextMinSize = 11; _homeStatusText.resizeTextMaxSize = 16;
         }
 
         private void BuildShowcaseUI()
         {
-            _showcasePanel = MakePanel(_canvas.transform, "ShowcasePanel", new Color(0f, 0f, 0f, 0f),
+            _showcasePanel = MakePanel(_safeRoot, "ShowcasePanel", new Color(0f, 0f, 0f, 0f),
                 Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
 
-            // Top studio control bar
-            GameObject top = MakePanel(_showcasePanel.transform, "ShowTop", new Color(0.05f, 0.06f, 0.12f, 0.90f),
-                new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -68f), Vector2.zero);
-            MakeText(top.transform, "Title", "PHÒNG XEM ANIMATION 3D — 22 LÁ BÀI + 77 ÂM THANH YOUTUBE", 20,
-                new Vector2(-410f, 0f), new Vector2(720f, 46f), new Color(1f, 0.80f, 0.28f), TextAnchor.MiddleLeft);
+            // Sleek Edge-Anchored Top Studio Bar (adapts cleanly to any phone or desktop width!)
+            GameObject top = MakePanel(_showcasePanel.transform, "ShowTop", new Color(0.04f, 0.05f, 0.10f, 0.86f),
+                new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -66f), Vector2.zero);
 
-            Button camBtn = MakeButton(top.transform, "RotateCamBtn", "GÓC NHÌN: GHẾ 1", new Vector2(125f, 0f), new Vector2(180f, 42f),
-                new Color(0.24f, 0.44f, 0.68f), () =>
+            Text showTitle = MakeStretchText(top.transform, "Title", "PHÒNG XEM 28 ANIMATION 3D", 20,
+                new Vector2(0.015f, 0.10f), new Vector2(0.38f, 0.90f), new Color(1f, 0.82f, 0.30f), TextAnchor.MiddleLeft);
+            showTitle.resizeTextForBestFit = true; showTitle.resizeTextMinSize = 14; showTitle.resizeTextMaxSize = 21;
+
+            GameObject rightBtns = new GameObject("TopBtns");
+            rightBtns.transform.SetParent(top.transform, false);
+            RectTransform rbrt = rightBtns.AddComponent<RectTransform>();
+            rbrt.anchorMin = new Vector2(0.39f, 0.12f); rbrt.anchorMax = new Vector2(0.985f, 0.88f);
+            rbrt.offsetMin = Vector2.zero; rbrt.offsetMax = Vector2.zero;
+            HorizontalLayoutGroup hlg = rightBtns.AddComponent<HorizontalLayoutGroup>();
+            hlg.spacing = 8f; hlg.childControlWidth = true; hlg.childControlHeight = true;
+            hlg.childForceExpandWidth = true; hlg.childForceExpandHeight = true;
+
+            Button camBtn = MakeLayoutButton(rightBtns.transform, "RotateCamBtn", "GÓC NHÌN: GHẾ 1",
+                new Color(0.22f, 0.44f, 0.70f), () =>
                 {
                     PlayClick();
                     _showcaseCamSeatIndex = (_showcaseCamSeatIndex + 1) % 4;
@@ -850,47 +963,53 @@ namespace TikTokBattleChaos.Presentation
                 });
             _showcaseCamBtnText = camBtn.GetComponentInChildren<Text>();
 
-            MakeButton(top.transform, "AutoAllBtn", "CHẠY TỰ ĐỘNG TẤT CẢ", new Vector2(335f, 0f), new Vector2(210f, 42f),
-                new Color(0.82f, 0.34f, 0.18f), () =>
+            MakeLayoutButton(rightBtns.transform, "AutoAllBtn", "CHẠY TẤT CẢ",
+                new Color(0.84f, 0.34f, 0.18f), () =>
                 {
                     PlayClick();
                     if (_showcaseAutoPlayRoutine != null) { StopCoroutine(_showcaseAutoPlayRoutine); _showcaseAutoPlayRoutine = null; }
                     _showcaseAutoPlayRoutine = StartCoroutine(AutoPlayAllShowcaseRoutine());
                 });
 
-            MakeButton(top.transform, "ShowSoundBtn", "TẮT / BẬT ÂM", new Vector2(535f, 0f), new Vector2(150f, 42f),
-                new Color(0.18f, 0.42f, 0.46f), ToggleSound);
+            MakeLayoutButton(rightBtns.transform, "ShowSoundBtn", "ÂM THANH",
+                new Color(0.18f, 0.44f, 0.48f), ToggleSound);
 
-            MakeButton(top.transform, "BackMenuBtn", "VỀ MENU", new Vector2(705f, 0f), new Vector2(140f, 42f),
-                new Color(0.40f, 0.20f, 0.24f), () => { PlayClick(); ShowHome(); });
+            MakeLayoutButton(rightBtns.transform, "BackMenuBtn", "VỀ MENU",
+                new Color(0.46f, 0.20f, 0.24f), () => { PlayClick(); ShowHome(); });
 
-            // Status caption right under top bar
-            GameObject cap = MakePanel(_showcasePanel.transform, "ShowCap", new Color(0.06f, 0.08f, 0.14f, 0.85f),
-                new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(-560f, -110f), new Vector2(560f, -72f));
-            _showcaseStatusText = MakeText(cap.transform, "CapTxt", "Chọn 1 animation bên dưới!", 17,
-                Vector2.zero, new Vector2(1090f, 34f), Color.white, TextAnchor.MiddleCenter);
+            // Clean Caption Pill
+            GameObject cap = MakeRoundedPanel(_showcasePanel.transform, "ShowCap", new Color(0.05f, 0.07f, 0.13f, 0.86f),
+                new Vector2(0.08f, 1f), new Vector2(0.92f, 1f), new Vector2(0f, -112f), new Vector2(0f, -72f), 16,
+                new Color(1f, 1f, 1f, 0.14f));
+            _showcaseStatusText = MakeStretchText(cap.transform, "CapTxt", "Vuốt & chạm bất kỳ lá bài nào bên dưới để xem animation 3D!", 16,
+                new Vector2(0.02f, 0.05f), new Vector2(0.98f, 0.95f), Color.white, TextAnchor.MiddleCenter);
+            _showcaseStatusText.resizeTextForBestFit = true; _showcaseStatusText.resizeTextMinSize = 11; _showcaseStatusText.resizeTextMaxSize = 17;
 
-            // Bottom 7 x 4 button grid covering ALL 28 animations (each button displays Card Name + Function underneath!)
-            GameObject tray = MakePanel(_showcasePanel.transform, "ShowTray", new Color(0.04f, 0.05f, 0.10f, 0.93f),
+            // Touch-Scrollable Bottom Showcase Grid (big readable rounded buttons on BOTH phone & PC!)
+            GameObject tray = MakePanel(_showcasePanel.transform, "ShowTray", new Color(0.03f, 0.04f, 0.09f, 0.90f),
                 new Vector2(0f, 0f), new Vector2(1f, 0f), Vector2.zero, new Vector2(0f, 224f));
 
+            ScrollRect sr = CreateScrollView(tray.transform, "ShowScroll",
+                new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(12f, 8f), new Vector2(-12f, -8f),
+                horizontal: false, vertical: true, out RectTransform content);
+            GridLayoutGroup grid = content.gameObject.AddComponent<GridLayoutGroup>();
+            grid.cellSize = new Vector2(216f, 54f);
+            grid.spacing = new Vector2(8f, 8f);
+            grid.childAlignment = TextAnchor.UpperCenter;
+            grid.padding = new RectOffset(4, 4, 4, 4);
+            ContentSizeFitter csf = content.gameObject.AddComponent<ContentSizeFitter>();
+            csf.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
             var entries = GetAllShowcaseEntries();
-            const int cols = 7;
-            const float bw = 216f, bh = 48f, gx = 8f, gy = 6f;
             for (int i = 0; i < entries.Length; i++)
             {
                 int idx = i;
-                int r = i / cols;
-                int c = i % cols;
-                float x = (c - (cols - 1) * 0.5f) * (bw + gx);
-                float y = 82f - r * (bh + gy);
-                string btnLabel = $"<b>{entries[i].label}</b>\n<size=11><color=#FFF2CC>{entries[i].func}</color></size>";
-                MakeButton(tray.transform, "AnimBtn_" + i, btnLabel,
-                    new Vector2(x, y), new Vector2(bw, bh), entries[i].color, () =>
-                    {
-                        if (_showcaseAutoPlayRoutine != null) { StopCoroutine(_showcaseAutoPlayRoutine); _showcaseAutoPlayRoutine = null; }
-                        PlayShowcaseItem(entries[idx]);
-                    });
+                string btnLabel = $"<b>{entries[i].label}</b>\n<size=11><color=#FFF4D2>{entries[i].func}</color></size>";
+                MakeLayoutButton(content, "AnimBtn_" + i, btnLabel, entries[i].color, () =>
+                {
+                    if (_showcaseAutoPlayRoutine != null) { StopCoroutine(_showcaseAutoPlayRoutine); _showcaseAutoPlayRoutine = null; }
+                    PlayShowcaseItem(entries[idx]);
+                }, radius: 12);
             }
 
             _showcasePanel.SetActive(false);
@@ -1037,16 +1156,28 @@ namespace TikTokBattleChaos.Presentation
 
         private void BuildLobbyUI()
         {
-            _lobbyPanel = MakePanel(_canvas.transform, "LobbyPanel", new Color(0.045f, 0.06f, 0.115f, 0.92f),
+            _lobbyPanel = MakePanel(_canvas.transform, "LobbyPanel", new Color(0.035f, 0.05f, 0.105f, 0.88f),
                 Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
 
-            MakeText(_lobbyPanel.transform, "LobbyTitle", "PHÒNG CHỜ ONLINE — GHẾ TÊN LỬA", 40,
-                new Vector2(0f, 355f), new Vector2(1000f, 58f), new Color(1f, 0.78f, 0.28f), TextAnchor.MiddleCenter);
+            GameObject safe = new GameObject("LobbySafe");
+            safe.transform.SetParent(_lobbyPanel.transform, false);
+            RectTransform srt = safe.AddComponent<RectTransform>();
+            srt.anchorMin = Vector2.zero; srt.anchorMax = Vector2.one;
+            srt.offsetMin = Vector2.zero; srt.offsetMax = Vector2.zero;
+            safe.AddComponent<SafeAreaFitter>().Apply();
 
-            _lobbyCodeText = MakeText(_lobbyPanel.transform, "RoomCodeLbl", "MÃ PHÒNG: ---", 30,
-                new Vector2(-90f, 286f), new Vector2(540f, 48f), new Color(0.42f, 0.95f, 0.84f), TextAnchor.MiddleCenter);
-            MakeButton(_lobbyPanel.transform, "CopyCodeBtn", "SAO CHÉP MÃ",
-                new Vector2(270f, 286f), new Vector2(180f, 44f), new Color(0.22f, 0.48f, 0.68f), () =>
+            MakeStretchText(safe.transform, "LobbyTitle", "PHÒNG CHỜ ONLINE — GHẾ TÊN LỬA", 34,
+                new Vector2(0.05f, 0.88f), new Vector2(0.95f, 0.97f), new Color(1f, 0.82f, 0.30f), TextAnchor.MiddleCenter);
+
+            // Room Code Banner + Big Copy Button
+            GameObject codeBar = MakeRoundedPanel(safe.transform, "RoomCodeBar", new Color(0.08f, 0.11f, 0.20f, 0.94f),
+                new Vector2(0.20f, 0.78f), new Vector2(0.80f, 0.87f), Vector2.zero, Vector2.zero, 18,
+                new Color(0.38f, 0.92f, 0.82f, 0.45f));
+            _lobbyCodeText = MakeStretchText(codeBar.transform, "RoomCodeLbl", "MÃ PHÒNG: ---", 26,
+                new Vector2(0.04f, 0.08f), new Vector2(0.70f, 0.92f), new Color(0.45f, 0.96f, 0.86f), TextAnchor.MiddleCenter);
+            _lobbyCodeText.resizeTextForBestFit = true; _lobbyCodeText.resizeTextMinSize = 16; _lobbyCodeText.resizeTextMaxSize = 28;
+            MakeAnchoredButton(codeBar.transform, "CopyCodeBtn", "SAO CHÉP MÃ",
+                new Vector2(0.72f, 0.14f), new Vector2(0.97f, 0.86f), new Color(0.20f, 0.50f, 0.74f), () =>
                 {
                     PlayClick();
                     if (_session != null && !string.IsNullOrEmpty(_session.RoomCode))
@@ -1054,195 +1185,291 @@ namespace TikTokBattleChaos.Presentation
                         GUIUtility.systemCopyBuffer = _session.RoomCode;
                         OnSessionStatus($"Đã sao chép mã phòng: {_session.RoomCode}");
                     }
-                });
+                }, radius: 14, fontSize: 16);
 
-            // 4 Player Slots container
+            // 4 Player Slots Container (responsive horizontal row)
             GameObject slotsGo = new GameObject("LobbySlots");
-            slotsGo.transform.SetParent(_lobbyPanel.transform, false);
+            slotsGo.transform.SetParent(safe.transform, false);
             _lobbySlotsRoot = slotsGo.AddComponent<RectTransform>();
-            _lobbySlotsRoot.sizeDelta = new Vector2(1200f, 150f);
-            _lobbySlotsRoot.anchoredPosition = new Vector2(0f, 145f);
+            _lobbySlotsRoot.anchorMin = new Vector2(0.05f, 0.56f);
+            _lobbySlotsRoot.anchorMax = new Vector2(0.95f, 0.75f);
+            _lobbySlotsRoot.offsetMin = Vector2.zero; _lobbySlotsRoot.offsetMax = Vector2.zero;
+            HorizontalLayoutGroup slotHlg = slotsGo.AddComponent<HorizontalLayoutGroup>();
+            slotHlg.spacing = 14f; slotHlg.childControlWidth = true; slotHlg.childControlHeight = true;
+            slotHlg.childForceExpandWidth = true; slotHlg.childForceExpandHeight = true;
 
-            // Host / Player Actions
-            _lobbyAddBotBtn = MakeButton(_lobbyPanel.transform, "AddBotBtn", "+ THÊM AI VÀO BÀN",
-                new Vector2(-300f, 10f), new Vector2(260f, 56f), new Color(0.32f, 0.44f, 0.66f),
-                () => { PlayClick(); _session.AddBotToOnlineLobby(); });
+            // Host / Player Actions Row
+            GameObject actRow = new GameObject("LobbyActions");
+            actRow.transform.SetParent(safe.transform, false);
+            RectTransform art = actRow.AddComponent<RectTransform>();
+            art.anchorMin = new Vector2(0.14f, 0.45f); art.anchorMax = new Vector2(0.86f, 0.535f);
+            art.offsetMin = Vector2.zero; art.offsetMax = Vector2.zero;
+            HorizontalLayoutGroup ahlg = actRow.AddComponent<HorizontalLayoutGroup>();
+            ahlg.spacing = 14f; ahlg.childControlWidth = true; ahlg.childControlHeight = true;
+            ahlg.childForceExpandWidth = true; ahlg.childForceExpandHeight = true;
 
-            _lobbyStartBtn = MakeButton(_lobbyPanel.transform, "StartOnlineBtn", "BẮT ĐẦU VÁN!",
-                new Vector2(0f, 10f), new Vector2(280f, 56f), new Color(0.84f, 0.30f, 0.20f),
-                () => { PlayClick(); _session.RequestStartMatch(); });
+            _lobbyAddBotBtn = MakeLayoutButton(actRow.transform, "AddBotBtn", "+ THÊM AI VÀO BÀN",
+                new Color(0.28f, 0.44f, 0.68f), () => { PlayClick(); _session.AddBotToOnlineLobby(); }, radius: 16);
+            _lobbyStartBtn = MakeLayoutButton(actRow.transform, "StartOnlineBtn", "▶ BẮT ĐẦU VÁN!",
+                new Color(0.88f, 0.30f, 0.18f), () => { PlayClick(); _session.RequestStartMatch(); }, radius: 16);
+            MakeLayoutButton(actRow.transform, "LeaveLobbyBtn", "RỜI PHÒNG",
+                new Color(0.42f, 0.20f, 0.24f), () => { PlayClick(); ShowHome(); }, radius: 16);
 
-            MakeButton(_lobbyPanel.transform, "LeaveLobbyBtn", "RỜI PHÒNG",
-                new Vector2(300f, 10f), new Vector2(220f, 56f), new Color(0.36f, 0.22f, 0.26f),
-                () => { PlayClick(); ShowHome(); });
+            // Lobby Chat & Voice Box
+            GameObject chatBg = MakeRoundedPanel(safe.transform, "LobbyChatBg", new Color(0.07f, 0.09f, 0.16f, 0.94f),
+                new Vector2(0.14f, 0.11f), new Vector2(0.86f, 0.42f), Vector2.zero, Vector2.zero, 18,
+                new Color(1f, 1f, 1f, 0.14f));
+            _lobbyChatLog = MakeStretchText(chatBg.transform, "ChatLog", "Chat phòng sẵn sàng...", 16,
+                new Vector2(0.03f, 0.30f), new Vector2(0.97f, 0.94f), new Color(0.90f, 0.94f, 0.98f), TextAnchor.UpperLeft);
+            _lobbyChatInput = MakeAnchoredInput(chatBg.transform, "ChatInput", "",
+                new Vector2(0.03f, 0.06f), new Vector2(0.71f, 0.26f), "Nhắn tin cho cả phòng...");
+            MakeAnchoredButton(chatBg.transform, "SendChatBtn", "GỬI",
+                new Vector2(0.73f, 0.06f), new Vector2(0.85f, 0.26f), new Color(0.20f, 0.60f, 0.44f), () =>
+                {
+                    _session.SendChat(_lobbyChatInput.text);
+                    _lobbyChatInput.text = string.Empty;
+                }, radius: 12, fontSize: 16);
+            MakeAnchoredButton(chatBg.transform, "LobbyMicBtn", "MIC",
+                new Vector2(0.87f, 0.06f), new Vector2(0.97f, 0.26f), new Color(0.38f, 0.28f, 0.62f), () => _session.ToggleMic(), radius: 12, fontSize: 15);
 
-            // Lobby Chat & Voice box
-            GameObject chatBg = MakePanel(_lobbyPanel.transform, "LobbyChatBg", new Color(0.08f, 0.10f, 0.16f, 0.94f),
-                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-460f, -320f), new Vector2(460f, -60f));
-            _lobbyChatLog = MakeText(chatBg.transform, "ChatLog", "Chat phòng sẵn sàng...", 16,
-                new Vector2(0f, 28f), new Vector2(880f, 175f), new Color(0.88f, 0.92f, 0.96f), TextAnchor.UpperLeft);
-            _lobbyChatInput = MakeInput(chatBg.transform, "ChatInput", "", new Vector2(-110f, -92f), new Vector2(640f, 44f), placeholder: "Nhắn tin cho cả phòng...");
-            MakeButton(chatBg.transform, "SendChatBtn", "GỬI", new Vector2(275f, -92f), new Vector2(110f, 44f), new Color(0.20f, 0.58f, 0.44f), () =>
-            {
-                _session.SendChat(_lobbyChatInput.text);
-                _lobbyChatInput.text = string.Empty;
-            });
-            MakeButton(chatBg.transform, "LobbyMicBtn", "MIC", new Vector2(395f, -92f), new Vector2(100f, 44f), new Color(0.36f, 0.28f, 0.58f), () => _session.ToggleMic());
-
-            _lobbyVoiceText = MakeText(_lobbyPanel.transform, "VoiceStatus", "Voice: TẮT", 15,
-                new Vector2(0f, -352f), new Vector2(900f, 28f), new Color(0.74f, 0.84f, 0.94f), TextAnchor.MiddleCenter);
-            _lobbyStatusText = MakeText(_lobbyPanel.transform, "LobbyStatus", "", 16,
-                new Vector2(0f, -386f), new Vector2(980f, 30f), new Color(1f, 0.86f, 0.45f), TextAnchor.MiddleCenter);
+            _lobbyVoiceText = MakeStretchText(safe.transform, "VoiceStatus", "Voice: TẮT", 15,
+                new Vector2(0.05f, 0.055f), new Vector2(0.95f, 0.10f), new Color(0.74f, 0.86f, 0.96f), TextAnchor.MiddleCenter);
+            _lobbyStatusText = MakeStretchText(safe.transform, "LobbyStatus", "", 16,
+                new Vector2(0.05f, 0.01f), new Vector2(0.95f, 0.055f), new Color(1f, 0.86f, 0.42f), TextAnchor.MiddleCenter);
 
             _lobbyPanel.SetActive(false);
         }
 
         private void BuildGameUI()
         {
-            _gamePanel = MakePanel(_canvas.transform, "GamePanel", new Color(0f, 0f, 0f, 0f),
+            _gamePanel = MakePanel(_safeRoot, "GamePanel", new Color(0f, 0f, 0f, 0f),
                 Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
 
-            // Top HUD bar
-            GameObject top = MakePanel(_gamePanel.transform, "TopHUD", new Color(0.05f, 0.06f, 0.11f, 0.88f),
+            // 1. Sleek Gradient Top HUD Bar (edge-anchored: Left Info Pill | Center Turn Pill | Right Action Buttons!)
+            GameObject topGrad = MakePanel(_gamePanel.transform, "TopGrad", new Color(0.03f, 0.04f, 0.08f, 0.84f),
                 new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -72f), Vector2.zero);
-            _topInfoText = MakeText(top.transform, "TopInfo", "GHẾ TÊN LỬA v2.0", 20,
-                new Vector2(-465f, 0f), new Vector2(620f, 50f), new Color(1f, 0.78f, 0.28f), TextAnchor.MiddleLeft);
-            _turnBadgeText = MakeText(top.transform, "TurnBadge", "LƯỢT CỦA BẠN", 21,
-                new Vector2(-10f, 0f), new Vector2(390f, 50f), new Color(0.46f, 0.95f, 0.76f), TextAnchor.MiddleCenter);
+            Image tgImg = topGrad.GetComponent<Image>();
+            tgImg.sprite = UiRoundedStyle.GetVerticalGradientSprite(solidAtBottom: false);
+            tgImg.raycastTarget = false;
 
-            MakeButton(top.transform, "ChatToggleBtn", "CHAT", new Vector2(330f, 0f), new Vector2(96f, 44f),
-                new Color(0.24f, 0.36f, 0.56f), () => { PlayClick(); if (_ingameChatPanel != null) _ingameChatPanel.SetActive(!_ingameChatPanel.activeSelf); });
-            Button micBtn = MakeButton(top.transform, "MicBtn", "MIC: TẮT", new Vector2(442f, 0f), new Vector2(112f, 44f),
-                new Color(0.34f, 0.26f, 0.54f), () => { PlayClick(); _session.ToggleMic(); });
+            // Left compact match stats pill
+            GameObject infoPill = MakeRoundedPanel(_gamePanel.transform, "TopInfoPill", new Color(0.06f, 0.08f, 0.15f, 0.88f),
+                new Vector2(0.012f, 1f), new Vector2(0.32f, 1f), new Vector2(0f, -60f), new Vector2(0f, -10f), 20,
+                new Color(1f, 0.84f, 0.40f, 0.25f));
+            _topInfoText = MakeStretchText(infoPill.transform, "TopInfo", "↻ · 4/4 · RÚT: 96", 17,
+                new Vector2(0.04f, 0.05f), new Vector2(0.96f, 0.95f), new Color(1f, 0.84f, 0.36f), TextAnchor.MiddleCenter);
+            _topInfoText.resizeTextForBestFit = true; _topInfoText.resizeTextMinSize = 12; _topInfoText.resizeTextMaxSize = 18;
+
+            // Center prominent Turn Badge pill
+            GameObject turnPill = MakeRoundedPanel(_gamePanel.transform, "TurnPill", new Color(0.08f, 0.16f, 0.14f, 0.92f),
+                new Vector2(0.34f, 1f), new Vector2(0.66f, 1f), new Vector2(0f, -62f), new Vector2(0f, -8f), 22,
+                new Color(0.42f, 0.95f, 0.72f, 0.60f));
+            _turnBadgeBg = turnPill.GetComponent<Image>();
+            _turnBadgeText = MakeStretchText(turnPill.transform, "TurnBadge", "LƯỢT CỦA BẠN", 20,
+                new Vector2(0.04f, 0.05f), new Vector2(0.96f, 0.95f), new Color(0.48f, 0.98f, 0.76f), TextAnchor.MiddleCenter);
+            _turnBadgeText.resizeTextForBestFit = true; _turnBadgeText.resizeTextMinSize = 13; _turnBadgeText.resizeTextMaxSize = 21;
+
+            // Right utility buttons (HorizontalLayoutGroup -> NEVER clips on phones!)
+            GameObject utilRow = new GameObject("TopUtilityBtns");
+            utilRow.transform.SetParent(_gamePanel.transform, false);
+            RectTransform urt = utilRow.AddComponent<RectTransform>();
+            urt.anchorMin = new Vector2(0.68f, 1f); urt.anchorMax = new Vector2(0.988f, 1f);
+            urt.offsetMin = new Vector2(0f, -60f); urt.offsetMax = new Vector2(0f, -10f);
+            HorizontalLayoutGroup uhlg = utilRow.AddComponent<HorizontalLayoutGroup>();
+            uhlg.spacing = 8f; uhlg.childControlWidth = true; uhlg.childControlHeight = true;
+            uhlg.childForceExpandWidth = true; uhlg.childForceExpandHeight = true;
+
+            MakeLayoutButton(utilRow.transform, "ChatToggleBtn", "CHAT", new Color(0.20f, 0.36f, 0.58f),
+                () => { PlayClick(); if (_ingameChatPanel != null) _ingameChatPanel.SetActive(!_ingameChatPanel.activeSelf); }, radius: 14);
+            Button micBtn = MakeLayoutButton(utilRow.transform, "MicBtn", "MIC", new Color(0.34f, 0.24f, 0.56f),
+                () => { PlayClick(); _session.ToggleMic(); }, radius: 14);
             _micToggleText = micBtn.GetComponentInChildren<Text>();
-            Button soundBtn = MakeButton(top.transform, "SoundBtn", "ÂM: BẬT", new Vector2(566f, 0f), new Vector2(118f, 44f),
-                new Color(0.18f, 0.38f, 0.44f), ToggleSound);
+            Button soundBtn = MakeLayoutButton(utilRow.transform, "SoundBtn", "ÂM: BẬT", new Color(0.16f, 0.42f, 0.46f),
+                ToggleSound, radius: 14);
             _soundToggleText = soundBtn.GetComponentInChildren<Text>();
-            MakeButton(top.transform, "MenuBtn", "THOÁT", new Vector2(704f, 0f), new Vector2(132f, 44f),
-                new Color(0.38f, 0.20f, 0.24f), () => { PlayClick(); ShowHome(); });
+            MakeLayoutButton(utilRow.transform, "MenuBtn", "THOÁT", new Color(0.46f, 0.18f, 0.22f),
+                () => { PlayClick(); ShowHome(); }, radius: 14);
 
-            // Floating status action ticker
-            GameObject banner = MakePanel(_gamePanel.transform, "StatusBanner", new Color(0.06f, 0.08f, 0.14f, 0.84f),
-                new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(-500f, -120f), new Vector2(500f, -78f));
-            _statusBanner = MakeText(banner.transform, "BannerText", "Sẵn sàng!", 17,
-                Vector2.zero, new Vector2(970f, 36f), Color.white, TextAnchor.MiddleCenter);
+            // 2. Clean Floating Action Ticker Pill
+            GameObject banner = MakeRoundedPanel(_gamePanel.transform, "StatusBanner", new Color(0.05f, 0.07f, 0.13f, 0.82f),
+                new Vector2(0.20f, 1f), new Vector2(0.80f, 1f), new Vector2(0f, -108f), new Vector2(0f, -70f), 16,
+                new Color(1f, 1f, 1f, 0.14f));
+            _statusBanner = MakeStretchText(banner.transform, "BannerText", "Sẵn sàng!", 16,
+                new Vector2(0.02f, 0.05f), new Vector2(0.98f, 0.95f), Color.white, TextAnchor.MiddleCenter);
+            _statusBanner.resizeTextForBestFit = true; _statusBanner.resizeTextMinSize = 11; _statusBanner.resizeTextMaxSize = 17;
 
-            // 3 Opponent Status Pills (Visual Slots 1=Left, 2=Top, 3=Right) — tucked cleanly inside screen edges clear of chest-POV characters & badges!
-            Vector2[] pillAnchors =
-            {
-                new Vector2(-625f, 292f),  // Visual Slot 1 (Left)
-                new Vector2(245f, 298f),   // Visual Slot 2 (Top across)
-                new Vector2(625f, 292f)    // Visual Slot 3 (Right)
-            };
+            // 3. Edge-Anchored Opponent Status Pills (Visual Slots 1=Left, 2=Top-Right-of-Center, 3=Right)
+            //    Tucked neatly in the upper sky margins clear of plush ears/hats on BOTH 16:9 desktop & 20:9 phones!
+            Vector2[] oppMin = { new Vector2(0f, 0.80f), new Vector2(0.5f, 1f), new Vector2(1f, 0.80f) };
+            Vector2[] oppMax = { new Vector2(0f, 0.80f), new Vector2(0.5f, 1f), new Vector2(1f, 0.80f) };
+            Vector2[] oppOffMin = { new Vector2(14f, -32f), new Vector2(126f, -178f), new Vector2(-246f, -32f) };
+            Vector2[] oppOffMax = { new Vector2(246f, 32f), new Vector2(362f, -116f), new Vector2(-14f, 32f) };
             for (int i = 0; i < 3; i++)
             {
-                GameObject pill = MakePanel(_gamePanel.transform, "OppPill_" + i, new Color(0.06f, 0.08f, 0.14f, 0.82f),
-                    new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
-                    pillAnchors[i] - new Vector2(138f, 34f), pillAnchors[i] + new Vector2(138f, 34f));
-                _opponentPills[i] = MakeText(pill.transform, "Txt", "", 15, Vector2.zero, new Vector2(264f, 62f), Color.white, TextAnchor.MiddleCenter);
+                GameObject pill = MakeRoundedPanel(_gamePanel.transform, "OppPill_" + i, new Color(0.06f, 0.08f, 0.15f, 0.86f),
+                    oppMin[i], oppMax[i], oppOffMin[i], oppOffMax[i], 16);
+                _opponentBorders[i] = UiRoundedStyle.AddBorder(pill.transform, new Color(1f, 1f, 1f, 0.18f), 16, 3);
+                _opponentPills[i] = MakeStretchText(pill.transform, "Txt", "", 15,
+                    new Vector2(0.04f, 0.06f), new Vector2(0.96f, 0.94f), Color.white, TextAnchor.MiddleCenter);
+                _opponentPills[i].resizeTextForBestFit = true; _opponentPills[i].resizeTextMinSize = 11; _opponentPills[i].resizeTextMaxSize = 15;
                 pill.SetActive(false);
             }
 
-            // Compact In-game Chat Drawer (hidden by default)
-            _ingameChatPanel = MakePanel(_gamePanel.transform, "IngameChat", new Color(0.05f, 0.07f, 0.13f, 0.92f),
-                new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-410f, -380f), new Vector2(-14f, -82f));
-            _ingameChatLog = MakeText(_ingameChatPanel.transform, "Log", "Chat phòng...", 14,
-                new Vector2(0f, 28f), new Vector2(372f, 220f), new Color(0.90f, 0.94f, 0.98f), TextAnchor.UpperLeft);
-            _ingameChatInput = MakeInput(_ingameChatPanel.transform, "In", "", new Vector2(-46f, -118f), new Vector2(280f, 40f), placeholder: "Nhắn tin...");
-            MakeButton(_ingameChatPanel.transform, "Send", "GỬI", new Vector2(142f, -118f), new Vector2(82f, 40f), new Color(0.20f, 0.58f, 0.44f), () =>
-            {
-                _session.SendChat(_ingameChatInput.text);
-                _ingameChatInput.text = string.Empty;
-            });
+            // 4. Compact Rounded In-Game Chat Drawer
+            _ingameChatPanel = MakeRoundedPanel(_gamePanel.transform, "IngameChat", new Color(0.05f, 0.07f, 0.14f, 0.94f),
+                new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-416f, -396f), new Vector2(-14f, -76f), 18,
+                new Color(0.40f, 0.75f, 1f, 0.35f));
+            _ingameChatLog = MakeStretchText(_ingameChatPanel.transform, "Log", "Chat phòng...", 14,
+                new Vector2(0.04f, 0.22f), new Vector2(0.96f, 0.95f), new Color(0.92f, 0.95f, 0.99f), TextAnchor.UpperLeft);
+            _ingameChatInput = MakeAnchoredInput(_ingameChatPanel.transform, "In", "",
+                new Vector2(0.04f, 0.05f), new Vector2(0.74f, 0.19f), "Nhắn tin...");
+            MakeAnchoredButton(_ingameChatPanel.transform, "Send", "GỬI",
+                new Vector2(0.76f, 0.05f), new Vector2(0.96f, 0.19f), new Color(0.20f, 0.60f, 0.44f), () =>
+                {
+                    _session.SendChat(_ingameChatInput.text);
+                    _ingameChatInput.text = string.Empty;
+                }, radius: 10, fontSize: 15);
             _ingameChatPanel.SetActive(false);
 
-            // Bottom Hand Tray (spacious 200px height so every card clearly shows Card Name + Function below!)
-            GameObject bottom = MakePanel(_gamePanel.transform, "BottomTray", new Color(0.04f, 0.05f, 0.09f, 0.93f),
-                new Vector2(0f, 0f), new Vector2(1f, 0f), Vector2.zero, new Vector2(0f, 200f));
+            // 5. Soft-Gradient Bottom Hand Dock + Smooth Touch-Scrollable Card Hand + Right-Edge Giant Draw Button!
+            GameObject bottom = MakePanel(_gamePanel.transform, "BottomTray", new Color(0.03f, 0.04f, 0.08f, 0.92f),
+                new Vector2(0f, 0f), new Vector2(1f, 0f), Vector2.zero, new Vector2(0f, 224f));
+            Image botImg = bottom.GetComponent<Image>();
+            botImg.sprite = UiRoundedStyle.GetVerticalGradientSprite(solidAtBottom: true);
+            botImg.raycastTarget = false;
 
-            GameObject handArea = new GameObject("HandArea");
-            handArea.transform.SetParent(bottom.transform, false);
-            _handContent = handArea.AddComponent<RectTransform>();
-            _handContent.anchorMin = Vector2.zero;
-            _handContent.anchorMax = Vector2.one;
-            _handContent.offsetMin = new Vector2(18f, 12f);
-            _handContent.offsetMax = new Vector2(-236f, -12f);
+            // Touch-swipeable horizontal ScrollRect for hand cards (works effortlessly with 3 OR 12+ cards on phones!)
+            _handScrollRect = CreateScrollView(bottom.transform, "HandScroll",
+                new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(14f, 8f), new Vector2(-226f, -4f),
+                horizontal: true, vertical: false, out _handContent);
+            HorizontalLayoutGroup handHlg = _handContent.gameObject.AddComponent<HorizontalLayoutGroup>();
+            handHlg.spacing = 10f;
+            handHlg.padding = new RectOffset(10, 10, 18, 6);
+            handHlg.childAlignment = TextAnchor.LowerCenter;
+            handHlg.childControlWidth = false;
+            handHlg.childControlHeight = false;
+            handHlg.childForceExpandWidth = false;
+            handHlg.childForceExpandHeight = false;
+            ContentSizeFitter handCsf = _handContent.gameObject.AddComponent<ContentSizeFitter>();
+            handCsf.horizontalFit = ContentSizeFitter.FitMode.PreferredSize;
+            handCsf.verticalFit = ContentSizeFitter.FitMode.Unconstrained;
 
-            _drawButton = MakeButton(bottom.transform, "DrawButton", "RÚT BÀI\n(Kết thúc lượt)",
-                new Vector2(678f, 0f), new Vector2(204f, 158f), new Color(0.86f, 0.34f, 0.18f), OnDrawClicked);
-            _drawButtonText = _drawButton.GetComponentInChildren<Text>();
+            // Giant Right-Edge Thumb-Friendly DRAW Button (edge-anchored -> never clips on any phone!)
+            GameObject drawGo = new GameObject("DrawButton");
+            drawGo.transform.SetParent(bottom.transform, false);
+            RectTransform drt = drawGo.AddComponent<RectTransform>();
+            drt.anchorMin = new Vector2(1f, 0f);
+            drt.anchorMax = new Vector2(1f, 0f);
+            drt.offsetMin = new Vector2(-214f, 16f);
+            drt.offsetMax = new Vector2(-14f, 188f);
+            Image dImg = drawGo.AddComponent<Image>();
+            UiRoundedStyle.ApplyRounded(dImg, new Color(0.88f, 0.34f, 0.16f), 22);
+            _drawButtonBorder = UiRoundedStyle.AddBorder(drawGo.transform, new Color(1f, 0.88f, 0.42f, 0.85f), 22, 4);
+            _drawButton = drawGo.AddComponent<Button>();
+            _drawButton.onClick.AddListener(OnDrawClicked);
+            _drawButtonText = MakeStretchText(drawGo.transform, "Text", "<b>RÚT BÀI</b>\n<size=13>(Kết thúc lượt)</size>", 20,
+                new Vector2(0.06f, 0.08f), new Vector2(0.94f, 0.92f), Color.white, TextAnchor.MiddleCenter);
+            _drawButtonText.resizeTextForBestFit = true; _drawButtonText.resizeTextMinSize = 13; _drawButtonText.resizeTextMaxSize = 22;
         }
 
         private void BuildPopupsUI()
         {
-            // 1. PRIORITY REACTION WINDOW BANNER (Cancel 5 memes / Counter 3 swap names!)
-            _reactionBanner = MakePanel(_canvas.transform, "ReactionBanner", new Color(0.18f, 0.07f, 0.14f, 0.96f),
-                new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(-460f, -252f), new Vector2(460f, -130f));
-            _reactionBannerText = MakeText(_reactionBanner.transform, "ReactionText", "ĐANG CHỜ PHẢN ỨNG...", 19,
-                new Vector2(0f, 30f), new Vector2(880f, 46f), new Color(1f, 0.88f, 0.36f), TextAnchor.MiddleCenter);
-            _reactCancelBtn = MakeButton(_reactionBanner.transform, "ReactCancelBtn", "CHẶN ĐÒN!",
-                new Vector2(-240f, -26f), new Vector2(260f, 48f), new Color(0.84f, 0.16f, 0.18f), OnReactCancelClicked);
-            _reactCancelBtnText = _reactCancelBtn.GetComponentInChildren<Text>();
-            _reactCounterBtn = MakeButton(_reactionBanner.transform, "ReactCounterBtn", "PHẢN ĐÒN!",
-                new Vector2(35f, -26f), new Vector2(260f, 48f), new Color(0.66f, 0.22f, 0.80f), OnReactCounterClicked);
-            _reactCounterBtnText = _reactCounterBtn.GetComponentInChildren<Text>();
-            MakeButton(_reactionBanner.transform, "ReactPassBtn", "BỎ QUA",
-                new Vector2(290f, -26f), new Vector2(180f, 48f), new Color(0.30f, 0.32f, 0.38f), () => { PlayClick(); _session.RequestPassReaction(); });
+            // 1. PRIORITY REACTION WINDOW BANNER (big touch buttons!)
+            _reactionBanner = MakeRoundedPanel(_safeRoot, "ReactionBanner", new Color(0.16f, 0.06f, 0.12f, 0.96f),
+                new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(-460f, -264f), new Vector2(460f, -118f), 22,
+                new Color(1f, 0.42f, 0.48f, 0.85f));
+            _reactionBannerText = MakeStretchText(_reactionBanner.transform, "ReactionText", "ĐANG CHỜ PHẢN ỨNG...", 20,
+                new Vector2(0.03f, 0.56f), new Vector2(0.97f, 0.94f), new Color(1f, 0.90f, 0.36f), TextAnchor.MiddleCenter);
+            _reactionBannerText.resizeTextForBestFit = true; _reactionBannerText.resizeTextMinSize = 14; _reactionBannerText.resizeTextMaxSize = 21;
 
-            // 2. DOT LUA PROMPT (respects non-reset MaxFuseMemory!)
-            _firePromptPanel = MakePanel(_canvas.transform, "FirePrompt", new Color(0.16f, 0.05f, 0.05f, 0.96f),
-                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-355f, -145f), new Vector2(355f, 145f));
-            _firePromptText = MakeText(_firePromptPanel.transform, "FireText", "BẠN RÚT TRÚNG ĐỐT LỬA!", 21,
-                new Vector2(0f, 68f), new Vector2(660f, 84f), new Color(1f, 0.80f, 0.28f), TextAnchor.MiddleCenter);
-            _fireUseDefuseBtn = MakeButton(_firePromptPanel.transform, "UseDefuse", "DẬP LỬA & GIẤU LẠI",
-                new Vector2(-155f, -54f), new Vector2(275f, 66f), new Color(0.18f, 0.64f, 0.46f), () =>
+            GameObject reactRow = new GameObject("ReactBtnRow");
+            reactRow.transform.SetParent(_reactionBanner.transform, false);
+            RectTransform rrt = reactRow.AddComponent<RectTransform>();
+            rrt.anchorMin = new Vector2(0.04f, 0.10f); rrt.anchorMax = new Vector2(0.96f, 0.52f);
+            rrt.offsetMin = Vector2.zero; rrt.offsetMax = Vector2.zero;
+            HorizontalLayoutGroup rhlg = reactRow.AddComponent<HorizontalLayoutGroup>();
+            rhlg.spacing = 12f; rhlg.childControlWidth = true; rhlg.childControlHeight = true;
+            rhlg.childForceExpandWidth = true; rhlg.childForceExpandHeight = true;
+
+            _reactCancelBtn = MakeLayoutButton(reactRow.transform, "ReactCancelBtn", "CHẶN ĐÒN!", new Color(0.86f, 0.16f, 0.18f), OnReactCancelClicked, radius: 14);
+            _reactCancelBtnText = _reactCancelBtn.GetComponentInChildren<Text>();
+            _reactCounterBtn = MakeLayoutButton(reactRow.transform, "ReactCounterBtn", "PHẢN ĐÒN!", new Color(0.68f, 0.22f, 0.84f), OnReactCounterClicked, radius: 14);
+            _reactCounterBtnText = _reactCounterBtn.GetComponentInChildren<Text>();
+            MakeLayoutButton(reactRow.transform, "ReactPassBtn", "BỎ QUA", new Color(0.28f, 0.30f, 0.38f), () => { PlayClick(); _session.RequestPassReaction(); }, radius: 14);
+
+            // 2. DOT LUA PROMPT (big unmistakable touch buttons!)
+            _firePromptPanel = MakeRoundedPanel(_safeRoot, "FirePrompt", new Color(0.16f, 0.05f, 0.05f, 0.97f),
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-370f, -155f), new Vector2(370f, 155f), 24,
+                new Color(1f, 0.44f, 0.18f, 0.90f));
+            _firePromptText = MakeStretchText(_firePromptPanel.transform, "FireText", "BẠN RÚT TRÚNG ĐỐT LỬA!", 21,
+                new Vector2(0.05f, 0.46f), new Vector2(0.95f, 0.92f), new Color(1f, 0.84f, 0.32f), TextAnchor.MiddleCenter);
+            _firePromptText.resizeTextForBestFit = true; _firePromptText.resizeTextMinSize = 15; _firePromptText.resizeTextMaxSize = 22;
+            _fireUseDefuseBtn = MakeAnchoredButton(_firePromptPanel.transform, "UseDefuse", "DẬP LỬA & GIẤU LẠI",
+                new Vector2(0.05f, 0.10f), new Vector2(0.485f, 0.38f), new Color(0.16f, 0.66f, 0.46f), () =>
                 {
                     PlayClick();
                     int maxIdx = _pub != null ? _pub.DrawPileCount : 10;
                     _session.RequestResolveDotLua(true, UnityEngine.Random.Range(0, maxIdx + 1));
-                });
-            Button takeFuseBtn = MakeButton(_firePromptPanel.transform, "TakeFuse", "CHỊU CHÁY NGÒI",
-                new Vector2(155f, -54f), new Vector2(275f, 66f), new Color(0.80f, 0.24f, 0.18f), () =>
+                }, radius: 16, fontSize: 18);
+            Button takeFuseBtn = MakeAnchoredButton(_firePromptPanel.transform, "TakeFuse", "CHỊU CHÁY NGÒI",
+                new Vector2(0.515f, 0.10f), new Vector2(0.95f, 0.38f), new Color(0.84f, 0.24f, 0.18f), () =>
                 {
                     PlayClick();
                     _session.RequestResolveDotLua(false, 0);
-                });
+                }, radius: 16, fontSize: 18);
             _fireTakeFuseBtnText = takeFuseBtn.GetComponentInChildren<Text>();
 
             // 3. TARGET PICKER PANEL
-            _targetPickerPanel = MakePanel(_canvas.transform, "TargetPicker", new Color(0.08f, 0.10f, 0.18f, 0.96f),
-                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-340f, -175f), new Vector2(340f, 175f));
-            _targetPickerTitle = MakeText(_targetPickerPanel.transform, "TargetTitle", "CHỌN MỤC TIÊU", 24,
-                new Vector2(0f, 130f), new Vector2(620f, 44f), new Color(1f, 0.80f, 0.30f), TextAnchor.MiddleCenter);
+            _targetPickerPanel = MakeRoundedPanel(_safeRoot, "TargetPicker", new Color(0.07f, 0.09f, 0.17f, 0.97f),
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-360f, -195f), new Vector2(360f, 195f), 24,
+                new Color(1f, 0.82f, 0.32f, 0.72f));
+            _targetPickerTitle = MakeStretchText(_targetPickerPanel.transform, "TargetTitle", "CHỌN MỤC TIÊU", 23,
+                new Vector2(0.04f, 0.80f), new Vector2(0.96f, 0.96f), new Color(1f, 0.84f, 0.32f), TextAnchor.MiddleCenter);
+            _targetPickerTitle.resizeTextForBestFit = true; _targetPickerTitle.resizeTextMinSize = 15; _targetPickerTitle.resizeTextMaxSize = 24;
             GameObject listGo = new GameObject("TargetButtons");
             listGo.transform.SetParent(_targetPickerPanel.transform, false);
             _targetButtonList = listGo.AddComponent<RectTransform>();
-            _targetButtonList.sizeDelta = new Vector2(620f, 180f);
-            _targetButtonList.anchoredPosition = new Vector2(0f, 10f);
-            MakeButton(_targetPickerPanel.transform, "CancelTarget", "HỦY",
-                new Vector2(0f, -128f), new Vector2(180f, 46f), new Color(0.32f, 0.24f, 0.28f), () => { PlayClick(); _targetPickerPanel.SetActive(false); });
+            _targetButtonList.anchorMin = new Vector2(0.06f, 0.24f);
+            _targetButtonList.anchorMax = new Vector2(0.94f, 0.78f);
+            _targetButtonList.offsetMin = Vector2.zero; _targetButtonList.offsetMax = Vector2.zero;
+            VerticalLayoutGroup tvlg = listGo.AddComponent<VerticalLayoutGroup>();
+            tvlg.spacing = 10f; tvlg.childControlWidth = true; tvlg.childControlHeight = true;
+            tvlg.childForceExpandWidth = true; tvlg.childForceExpandHeight = true;
+            MakeAnchoredButton(_targetPickerPanel.transform, "CancelTarget", "HỦY",
+                new Vector2(0.32f, 0.05f), new Vector2(0.68f, 0.19f), new Color(0.34f, 0.22f, 0.26f),
+                () => { PlayClick(); _targetPickerPanel.SetActive(false); }, radius: 14, fontSize: 17);
 
-            // 4. UNIVERSAL INTERACTIVE CARD CHOICE POPUP (BegGive / BlindPick / InfinityPick / HeavenEye / ButReorder / TreasureBury!)
-            _choicePopupPanel = MakePanel(_canvas.transform, "ChoicePopup", new Color(0.07f, 0.10f, 0.17f, 0.97f),
-                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-470f, -210f), new Vector2(470f, 210f));
-            _choicePopupTitle = MakeText(_choicePopupPanel.transform, "Title", "LỰA CHỌN", 26,
-                new Vector2(0f, 162f), new Vector2(880f, 44f), new Color(1f, 0.84f, 0.32f), TextAnchor.MiddleCenter);
-            _choicePopupSubtitle = MakeText(_choicePopupPanel.transform, "Sub", "", 17,
-                new Vector2(0f, 118f), new Vector2(880f, 34f), new Color(0.84f, 0.92f, 0.98f), TextAnchor.MiddleCenter);
+            // 4. UNIVERSAL INTERACTIVE CARD CHOICE POPUP (Scrollable Horizontal Row -> thumb-friendly for 10+ cards!)
+            _choicePopupPanel = MakeRoundedPanel(_safeRoot, "ChoicePopup", new Color(0.06f, 0.09f, 0.16f, 0.97f),
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-500f, -225f), new Vector2(500f, 225f), 26,
+                new Color(1f, 0.84f, 0.36f, 0.65f));
+            _choicePopupTitle = MakeStretchText(_choicePopupPanel.transform, "Title", "LỰA CHỌN", 25,
+                new Vector2(0.04f, 0.82f), new Vector2(0.96f, 0.96f), new Color(1f, 0.86f, 0.34f), TextAnchor.MiddleCenter);
+            _choicePopupTitle.resizeTextForBestFit = true; _choicePopupTitle.resizeTextMinSize = 16; _choicePopupTitle.resizeTextMaxSize = 26;
+            _choicePopupSubtitle = MakeStretchText(_choicePopupPanel.transform, "Sub", "", 16,
+                new Vector2(0.04f, 0.72f), new Vector2(0.96f, 0.82f), new Color(0.84f, 0.92f, 0.98f), TextAnchor.MiddleCenter);
+            _choicePopupSubtitle.resizeTextForBestFit = true; _choicePopupSubtitle.resizeTextMinSize = 12; _choicePopupSubtitle.resizeTextMaxSize = 17;
 
-            GameObject gridGo = new GameObject("ChoiceGrid");
-            gridGo.transform.SetParent(_choicePopupPanel.transform, false);
-            _choicePopupGrid = gridGo.AddComponent<RectTransform>();
-            _choicePopupGrid.sizeDelta = new Vector2(880f, 185f);
-            _choicePopupGrid.anchoredPosition = new Vector2(0f, -6f);
+            CreateScrollView(_choicePopupPanel.transform, "ChoiceScroll",
+                new Vector2(0.03f, 0.22f), new Vector2(0.97f, 0.70f), Vector2.zero, Vector2.zero,
+                horizontal: true, vertical: false, out _choicePopupGrid);
+            HorizontalLayoutGroup chlg = _choicePopupGrid.gameObject.AddComponent<HorizontalLayoutGroup>();
+            chlg.spacing = 12f;
+            chlg.padding = new RectOffset(14, 14, 6, 6);
+            chlg.childAlignment = TextAnchor.MiddleCenter;
+            chlg.childControlWidth = false; chlg.childControlHeight = false;
+            chlg.childForceExpandWidth = false; chlg.childForceExpandHeight = false;
+            ContentSizeFitter ccsf = _choicePopupGrid.gameObject.AddComponent<ContentSizeFitter>();
+            ccsf.horizontalFit = ContentSizeFitter.FitMode.PreferredSize;
+            ccsf.verticalFit = ContentSizeFitter.FitMode.Unconstrained;
 
             _choicePopupFooter = new GameObject("ChoiceFooter");
             _choicePopupFooter.transform.SetParent(_choicePopupPanel.transform, false);
             RectTransform frt = _choicePopupFooter.AddComponent<RectTransform>();
-            frt.sizeDelta = new Vector2(880f, 64f);
-            frt.anchoredPosition = new Vector2(0f, -148f);
-            _choiceConfirmBtn = MakeButton(_choicePopupFooter.transform, "ConfirmBtn", "TIẾP THEO →",
-                Vector2.zero, new Vector2(280f, 54f), new Color(0.20f, 0.62f, 0.46f), null);
+            frt.anchorMin = new Vector2(0.28f, 0.04f); frt.anchorMax = new Vector2(0.72f, 0.19f);
+            frt.offsetMin = Vector2.zero; frt.offsetMax = Vector2.zero;
+            _choiceConfirmBtn = MakeAnchoredButton(_choicePopupFooter.transform, "ConfirmBtn", "TIẾP THEO →",
+                Vector2.zero, Vector2.one, new Color(0.18f, 0.64f, 0.46f), null, radius: 16, fontSize: 19);
             _choiceConfirmBtnText = _choiceConfirmBtn.GetComponentInChildren<Text>();
 
             HideAllPopups();
@@ -1250,20 +1477,25 @@ namespace TikTokBattleChaos.Presentation
 
         private void BuildWinnerUI()
         {
-            _winnerPanel = MakePanel(_canvas.transform, "WinnerPanel", new Color(0.05f, 0.06f, 0.12f, 0.88f),
+            _winnerPanel = MakePanel(_canvas.transform, "WinnerPanel", new Color(0.04f, 0.05f, 0.11f, 0.88f),
                 Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-            _winnerTitleText = MakeText(_winnerPanel.transform, "WinnerTitle", "CHIẾN THẮNG!", 50,
-                new Vector2(0f, 115f), new Vector2(1150f, 175f), new Color(1f, 0.82f, 0.26f), TextAnchor.MiddleCenter);
-            Button again = MakeButton(_winnerPanel.transform, "PlayAgain", "CHƠI VÁN MỚI",
-                new Vector2(0f, -70f), new Vector2(300f, 70f), new Color(0.24f, 0.64f, 0.44f), () =>
+            GameObject winCard = MakeRoundedPanel(_winnerPanel.transform, "WinCard", new Color(0.08f, 0.10f, 0.18f, 0.96f),
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-420f, -210f), new Vector2(420f, 210f), 28,
+                new Color(1f, 0.84f, 0.30f, 0.85f));
+            _winnerTitleText = MakeStretchText(winCard.transform, "WinnerTitle", "CHIẾN THẮNG!", 40,
+                new Vector2(0.06f, 0.50f), new Vector2(0.94f, 0.92f), new Color(1f, 0.84f, 0.28f), TextAnchor.MiddleCenter);
+            _winnerTitleText.resizeTextForBestFit = true; _winnerTitleText.resizeTextMinSize = 22; _winnerTitleText.resizeTextMaxSize = 44;
+            Button again = MakeAnchoredButton(winCard.transform, "PlayAgain", "▶  CHƠI VÁN MỚI",
+                new Vector2(0.18f, 0.26f), new Vector2(0.82f, 0.45f), new Color(0.20f, 0.66f, 0.44f), () =>
                 {
                     PlayClick();
                     if (_session.IsOffline) StartOfflineMatch(_nameInput.text, _selectedZodiacId, _lastOfflineBotCount);
                     else if (_session.IsHost) _session.RequestStartMatch();
-                });
+                }, radius: 18, fontSize: 22);
             _winnerPlayAgainBtnObj = again.gameObject;
-            MakeButton(_winnerPanel.transform, "BackHome", "VỀ MÀN HÌNH CHÍNH",
-                new Vector2(0f, -160f), new Vector2(280f, 56f), new Color(0.28f, 0.24f, 0.36f), () => { PlayClick(); ShowHome(); });
+            MakeAnchoredButton(winCard.transform, "BackHome", "VỀ MÀN HÌNH CHÍNH",
+                new Vector2(0.22f, 0.07f), new Vector2(0.78f, 0.22f), new Color(0.28f, 0.24f, 0.38f),
+                () => { PlayClick(); ShowHome(); }, radius: 14, fontSize: 17);
             _winnerPanel.SetActive(false);
         }
 
@@ -1282,16 +1514,19 @@ namespace TikTokBattleChaos.Presentation
             var players = _pub.Players ?? Array.Empty<RocketPlayerPublicSnapshot>();
             for (int i = 0; i < 4; i++)
             {
-                float x = (i - 1.5f) * 288f;
                 RocketPlayerPublicSnapshot p = i < players.Length ? players[i] : null;
-                Color bg = p != null ? Color.Lerp(ZodiacCharacterCatalog.PedestalAccent(p.ZodiacId), Color.black, 0.45f) : new Color(0.12f, 0.14f, 0.20f, 0.88f);
-                GameObject card = MakePanel(_lobbySlotsRoot, "Slot_" + i, bg,
-                    new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
-                    new Vector2(x - 132f, -66f), new Vector2(x + 132f, 66f));
+                Color bg = p != null ? Color.Lerp(ZodiacCharacterCatalog.PedestalAccent(p.ZodiacId), Color.black, 0.44f) : new Color(0.10f, 0.12f, 0.19f, 0.88f);
+                GameObject card = new GameObject("Slot_" + i);
+                card.transform.SetParent(_lobbySlotsRoot, false);
+                card.AddComponent<RectTransform>();
+                Image img = card.AddComponent<Image>();
+                UiRoundedStyle.ApplyRounded(img, bg, 18);
+                UiRoundedStyle.AddBorder(card.transform, p != null ? new Color(1f, 0.86f, 0.42f, 0.55f) : new Color(1f, 1f, 1f, 0.14f), 18, 3);
                 string txt = p != null
                     ? $"<b>{p.Name}</b>\n{ZodiacCharacterCatalog.AnimalLabel(p.ZodiacId)}\n<size=13>{(p.IsBot ? "AI Bot" : (p.Id == 0 ? "Chủ phòng" : "Người chơi"))}</size>"
                     : "<color=#8899AA>Ghế trống\n(Đang chờ...)</color>";
-                MakeText(card.transform, "Txt", txt, 18, Vector2.zero, new Vector2(246f, 118f), Color.white, TextAnchor.MiddleCenter);
+                Text t = MakeStretchText(card.transform, "Txt", txt, 18, new Vector2(0.05f, 0.06f), new Vector2(0.95f, 0.94f), Color.white, TextAnchor.MiddleCenter);
+                t.resizeTextForBestFit = true; t.resizeTextMinSize = 12; t.resizeTextMaxSize = 19;
             }
 
             if (_lobbyAddBotBtn != null) _lobbyAddBotBtn.gameObject.SetActive(_session != null && _session.CanAddBot);
@@ -1311,30 +1546,33 @@ namespace TikTokBattleChaos.Presentation
             RocketPlayerPublicSnapshot cur = _pub.Players.FirstOrDefault(p => p.Id == _pub.CurrentPlayerId);
             int alive = _pub.Players.Count(p => !p.IsEliminated);
 
-            string dir = _pub.PlayDirection > 0 ? "↻" : "↺";
-            string roomTag = (!_session.IsOffline && !string.IsNullOrEmpty(_pub.RoomCode)) ? $"  |  PHÒNG: {_pub.RoomCode}" : "";
-            _topInfoText.text = $"GHẾ TÊN LỬA v2.0  |  {dir}  |  CÒN {alive}/{_pub.Players.Length}  |  RÚT: {_pub.DrawPileCount}{roomTag}";
+            string dir = _pub.PlayDirection > 0 ? "VÒNG XUÔI" : "VÒNG NGƯỢC";
+            string roomTag = (!_session.IsOffline && !string.IsNullOrEmpty(_pub.RoomCode)) ? $" · PHÒNG {_pub.RoomCode}" : "";
+            _topInfoText.text = $"{dir} · CÒN {alive}/{_pub.Players.Length} · RÚT: {_pub.DrawPileCount}{roomTag}";
 
             bool myTurn = (RocketGamePhase)_pub.Phase == RocketGamePhase.Playing && _pub.CurrentPlayerId == myId && me != null && !me.IsEliminated;
             bool meShocked = me != null && me.IsShocked;
 
             if (meShocked)
             {
-                _turnBadgeText.text = "⚡ BỊ CHÍCH ĐIỆN! BỐC HOẶC CHẶN!";
-                _turnBadgeText.color = new Color(0.32f, 0.94f, 1f);
+                _turnBadgeText.text = "⚡ CHÍCH ĐIỆN! BỐC HOẶC CHẶN!";
+                _turnBadgeText.color = new Color(0.45f, 0.96f, 1f);
+                if (_turnBadgeBg != null) _turnBadgeBg.color = new Color(0.06f, 0.18f, 0.28f, 0.94f);
             }
             else if (myTurn)
             {
                 string extra = me.TurnsRemaining > 1 ? $" (x{me.TurnsRemaining})" : "";
-                string oilTag = me.IsOiled ? " · 🛢DẦU" : "";
-                string fuseTag = me.FuseTurns > 0 ? $" · 🔥NGÒI {me.FuseTurns}" : "";
-                _turnBadgeText.text = $"LƯỢT CỦA BẠN{extra}{fuseTag}{oilTag}";
-                _turnBadgeText.color = new Color(0.46f, 0.96f, 0.72f);
+                string oilTag = me.IsOiled ? " · DẦU" : "";
+                string fuseTag = me.FuseTurns > 0 ? $" · NGÒI {me.FuseTurns}" : "";
+                _turnBadgeText.text = $"★ LƯỢT CỦA BẠN{extra}{fuseTag}{oilTag}";
+                _turnBadgeText.color = new Color(0.48f, 0.98f, 0.74f);
+                if (_turnBadgeBg != null) _turnBadgeBg.color = new Color(0.08f, 0.22f, 0.16f, 0.94f);
             }
             else
             {
                 _turnBadgeText.text = $"LƯỢT: {(cur != null ? cur.Name : "")}";
-                _turnBadgeText.color = new Color(1f, 0.82f, 0.42f);
+                _turnBadgeText.color = new Color(1f, 0.84f, 0.42f);
+                if (_turnBadgeBg != null) _turnBadgeBg.color = new Color(0.12f, 0.10f, 0.18f, 0.92f);
             }
 
             if (!_isBusyAnimating) _statusBanner.text = _pub.LastMessage;
@@ -1351,6 +1589,13 @@ namespace TikTokBattleChaos.Presentation
                 Text pillTxt = _opponentPills[vSlot - 1];
                 if (pillTxt == null) continue;
                 pillTxt.transform.parent.gameObject.SetActive(true);
+                Image bdr = _opponentBorders[vSlot - 1];
+                if (bdr != null)
+                {
+                    bdr.color = p.IsEliminated ? new Color(0.4f, 0.4f, 0.45f, 0.25f)
+                        : (p.IsCurrentTurn ? new Color(1f, 0.84f, 0.28f, 0.95f)
+                        : (p.FuseTurns > 0 ? new Color(1f, 0.36f, 0.20f, 0.80f) : new Color(1f, 1f, 1f, 0.18f)));
+                }
                 if (p.IsEliminated)
                 {
                     pillTxt.text = $"<color=#8890A0>{p.Name}\n(ĐÃ PHÓNG!)</color>";
@@ -1370,9 +1615,16 @@ namespace TikTokBattleChaos.Presentation
             RocketInteractionKind inter = (RocketInteractionKind)_pub.InteractionKind;
             if (_drawButton != null)
             {
-                _drawButton.interactable = myTurn && !_isBusyAnimating && inter == RocketInteractionKind.None;
-                _drawButton.GetComponent<Image>().color = meShocked ? new Color(0.16f, 0.56f, 0.82f) : new Color(0.86f, 0.34f, 0.18f);
-                _drawButtonText.text = meShocked ? "⚡ BỐC BÀI\n(Chích điện 50%)" : "RÚT BÀI\n(Kết thúc lượt)";
+                bool canDraw = myTurn && !_isBusyAnimating && inter == RocketInteractionKind.None;
+                _drawButton.interactable = canDraw;
+                _drawButton.GetComponent<Image>().color = !canDraw
+                    ? new Color(0.24f, 0.25f, 0.30f, 0.78f)
+                    : (meShocked ? new Color(0.14f, 0.56f, 0.86f) : new Color(0.90f, 0.34f, 0.16f));
+                if (_drawButtonBorder != null)
+                    _drawButtonBorder.color = canDraw ? new Color(1f, 0.88f, 0.42f, 0.95f) : new Color(1f, 1f, 1f, 0.12f);
+                _drawButtonText.text = meShocked
+                    ? "<b>⚡ BỐC BÀI</b>\n<size=13>(Chích điện 50%)</size>"
+                    : "<b>RÚT BÀI</b>\n<size=13>(Kết thúc lượt)</size>";
             }
 
             // Rebuild local player's hand tray
@@ -1387,13 +1639,19 @@ namespace TikTokBattleChaos.Presentation
             for (int i = _handContent.childCount - 1; i >= 0; i--)
                 SafeDestroy(_handContent.GetChild(i).gameObject);
 
-            if (_priv == null || _priv.Hand == null || _priv.Hand.Length == 0) return;
+            if (_priv == null || _priv.Hand == null || _priv.Hand.Length == 0)
+            {
+                _selectedHandCardId = -1;
+                return;
+            }
+
+            // Clear selection if that card is no longer in hand
+            if (_selectedHandCardId >= 0 && !_priv.Hand.Any(x => x.Id == _selectedHandCardId))
+                _selectedHandCardId = -1;
 
             int count = _priv.Hand.Length;
-            float cardW = Mathf.Clamp((1310f - Mathf.Max(0, count - 1) * 8f) / Mathf.Max(1, count), 112f, 174f);
-            float cardH = 160f;
-            float totalW = count * cardW + Mathf.Max(0, count - 1) * 8f;
-            float startX = -totalW * 0.5f + cardW * 0.5f;
+            const float cardW = 158f;
+            const float cardH = 180f;
 
             for (int i = 0; i < count; i++)
             {
@@ -1402,16 +1660,6 @@ namespace TikTokBattleChaos.Presentation
                 RocketCardType cardType = c.Type;
                 int variant = c.Variant;
                 Color bg = RocketCardCatalog.GroupColor(cardType, variant);
-
-                string title = cardType == RocketCardType.ChanDon && variant == 3
-                    ? "[ STOP ]"
-                    : RocketCardCatalog.DisplayName(cardType, variant);
-                string desc = RocketCardCatalog.ShortDesc(cardType, variant);
-
-                Button btn = MakeCardButton(_handContent, $"Card_{cardId}", title, desc,
-                    new Vector2(startX + i * (cardW + 8f), 0f), new Vector2(cardW, cardH), bg,
-                    isStopCard: cardType == RocketCardType.ChanDon && variant == 3,
-                    onClick: () => OnHandCardClicked(cardId, cardType));
 
                 // Determine playability (wait until active/queued animations finish!)
                 bool canPlay = false;
@@ -1432,6 +1680,20 @@ namespace TikTokBattleChaos.Presentation
                                       cardType != RocketCardType.PhanDon;
                     }
                 }
+
+                bool isSelected = canPlay && (_selectedHandCardId == cardId);
+
+                string title = cardType == RocketCardType.ChanDon && variant == 3
+                    ? "[ STOP ]"
+                    : RocketCardCatalog.DisplayName(cardType, variant);
+                string desc = RocketCardCatalog.ShortDesc(cardType, variant);
+
+                Button btn = MakeCardButton(_handContent, $"Card_{cardId}", title, desc,
+                    Vector2.zero, new Vector2(cardW, cardH), bg,
+                    isStopCard: cardType == RocketCardType.ChanDon && variant == 3,
+                    onClick: () => OnHandCardClicked(cardId, cardType),
+                    canPlay: canPlay,
+                    isSelected: isSelected);
                 btn.interactable = canPlay;
             }
         }
@@ -1568,9 +1830,11 @@ namespace TikTokBattleChaos.Presentation
             OpenChoicePopup($"THIÊN NHÃN — XUYÊN THẤU LÁ #{step + 1} / 5", "Con mắt cơ khí chiếu xuyên chồng bài mà không cầm lên!", showFooter: true);
             if (card != null)
             {
-                MakeButton(_choicePopupGrid, "EyeCard",
+                Button eyeBtn = MakeButton(_choicePopupGrid, "EyeCard",
                     $"<size=14>VỊ TRÍ #{step + 1} TỪ TRÊN XUỐNG</size>\n\n<size=22><b>{RocketCardCatalog.DisplayName(card)}</b></size>\n<size=14>{RocketCardCatalog.ShortDesc(card.Type, card.Variant)}</size>",
-                    Vector2.zero, new Vector2(360f, 162f), RocketCardCatalog.GroupColor(card.Type, card.Variant), () => { PlayClick(); _session.RequestAdvanceHeavenEye(); });
+                    Vector2.zero, new Vector2(380f, 166f), RocketCardCatalog.GroupColor(card.Type, card.Variant), () => { PlayClick(); _session.RequestAdvanceHeavenEye(); });
+                LayoutElement le = eyeBtn.gameObject.AddComponent<LayoutElement>();
+                le.preferredWidth = 380f; le.preferredHeight = 166f;
             }
             _choiceConfirmBtnText.text = step >= 4 ? "XONG ✓" : $"XEM LÁ TIẾP ({step + 2}/5) →";
             _choiceConfirmBtn.onClick.RemoveAllListeners();
@@ -1606,10 +1870,9 @@ namespace TikTokBattleChaos.Presentation
             {
                 int slot = i;
                 RocketCard c = cards.FirstOrDefault(x => x.Id == _butOrderIds[slot]) ?? cards[0];
-                float x = (i - (n - 1) * 0.5f) * 260f;
-                MakeButton(_choicePopupGrid, "ButSlot_" + i,
-                    $"<size=12>VỊ TRÍ #{i + 1}{(i == 0 ? " (ĐỈNH)" : "")}</size>\n<b>{RocketCardCatalog.DisplayName(c)}</b>\n<size=11>{RocketCardCatalog.ShortDesc(c.Type, c.Variant)}</size>",
-                    new Vector2(x, 22f), new Vector2(215f, 126f), RocketCardCatalog.GroupColor(c.Type, c.Variant), () =>
+                Button b = MakeButton(_choicePopupGrid, "ButSlot_" + i,
+                    $"<size=12>VỊ TRÍ #{i + 1}{(i == 0 ? " (ĐỈNH)" : "")}</size>\n<b>{RocketCardCatalog.DisplayName(c)}</b>\n<size=11>{RocketCardCatalog.ShortDesc(c.Type, c.Variant)}</size>\n<size=11><color=#FFE580>Chạm để đổi chỗ →</color></size>",
+                    Vector2.zero, new Vector2(228f, 162f), RocketCardCatalog.GroupColor(c.Type, c.Variant), () =>
                     {
                         PlayClick();
                         int next = (slot + 1) % n;
@@ -1618,8 +1881,8 @@ namespace TikTokBattleChaos.Presentation
                         _butOrderIds[next] = tmp;
                         RenderButOrderCards(cards);
                     });
-                MakeText(_choicePopupGrid, "SwapHint_" + i, "Bấm để đổi chỗ →", 13,
-                    new Vector2(x, -62f), new Vector2(200f, 24f), new Color(1f, 0.90f, 0.50f), TextAnchor.MiddleCenter);
+                LayoutElement le = b.gameObject.AddComponent<LayoutElement>();
+                le.preferredWidth = 228f; le.preferredHeight = 162f;
             }
         }
 
@@ -1651,11 +1914,20 @@ namespace TikTokBattleChaos.Presentation
         private void LayoutChoiceCards(int count, Action<int, Vector2, Vector2> createSlot)
         {
             if (count <= 0) return;
-            float w = Mathf.Clamp((840f - Mathf.Max(0, count - 1) * 12f) / count, 118f, 230f);
-            float totalW = count * w + Mathf.Max(0, count - 1) * 12f;
-            float startX = -totalW * 0.5f + w * 0.5f;
+            float w = count <= 4 ? 196f : 164f;
+            const float h = 164f;
             for (int i = 0; i < count; i++)
-                createSlot(i, new Vector2(startX + i * (w + 12f), 0f), new Vector2(w, 152f));
+            {
+                int before = _choicePopupGrid.childCount;
+                createSlot(i, Vector2.zero, new Vector2(w, h));
+                if (_choicePopupGrid.childCount > before)
+                {
+                    GameObject added = _choicePopupGrid.GetChild(_choicePopupGrid.childCount - 1).gameObject;
+                    LayoutElement le = added.GetComponent<LayoutElement>() ?? added.AddComponent<LayoutElement>();
+                    le.preferredWidth = w;
+                    le.preferredHeight = h;
+                }
+            }
         }
 
         // ============================================================
@@ -1667,13 +1939,19 @@ namespace TikTokBattleChaos.Presentation
             _selectedZodiacId = ZodiacCharacterCatalog.Normalize(id);
             for (int i = 0; i < _zodiacButtons.Count; i++)
             {
+                bool sel = i == _selectedZodiacId;
                 Color accent = ZodiacCharacterCatalog.PedestalAccent(i);
-                _zodiacButtons[i].GetComponent<Image>().color = i == _selectedZodiacId
+                _zodiacButtons[i].GetComponent<Image>().color = sel
                     ? Color.Lerp(accent, Color.black, 0.24f)
-                    : new Color(0.14f, 0.15f, 0.22f, 0.95f);
+                    : new Color(0.13f, 0.15f, 0.24f, 0.96f);
+                if (i < _zodiacBorders.Count && _zodiacBorders[i] != null)
+                {
+                    _zodiacBorders[i].color = sel ? new Color(1f, 0.86f, 0.30f, 1f) : new Color(1f, 1f, 1f, 0.10f);
+                    _zodiacBorders[i].sprite = UiRoundedStyle.GetOutlineSprite(16, sel ? 4 : 2);
+                }
             }
             if (_selectedZodiacDesc != null)
-                _selectedZodiacDesc.text = $"{ZodiacCharacterCatalog.Name(_selectedZodiacId)}: {ZodiacCharacterCatalog.Description(_selectedZodiacId)}";
+                _selectedZodiacDesc.text = $"<b>{ZodiacCharacterCatalog.Name(_selectedZodiacId)}</b> — {ZodiacCharacterCatalog.Description(_selectedZodiacId)}";
             BuildHomePreviewChairs();
         }
 
@@ -1683,11 +1961,27 @@ namespace TikTokBattleChaos.Presentation
             if (_pub == null) return;
             RocketInteractionKind inter = (RocketInteractionKind)_pub.InteractionKind;
 
+            // In ReactionWindow, fire immediately on 1st tap for fast reflexes!
             if (inter == RocketInteractionKind.ReactionWindow)
             {
+                _selectedHandCardId = -1;
                 _session.RequestPlayCard(cardId, -1);
                 return;
             }
+
+            // Mobile-safe Two-Tap play: 1st tap selects & lifts the card showing full description,
+            // 2nd tap on the same card plays it (prevents accidental mis-taps while swiping hand on phone!).
+            if (_selectedHandCardId != cardId)
+            {
+                _selectedHandCardId = cardId;
+                RocketCard selCard = _priv?.Hand?.FirstOrDefault(x => x.Id == cardId);
+                if (selCard != null && _statusBanner != null)
+                    _statusBanner.text = $"<b>{RocketCardCatalog.DisplayName(selCard)}</b>: {RocketCardCatalog.ShortDesc(selCard.Type, selCard.Variant)} — <i>Chạm lần nữa để ĐÁNH!</i>";
+                RefreshGameplayUI();
+                return;
+            }
+
+            _selectedHandCardId = -1;
 
             if (RocketCardCatalog.NeedsTarget(type))
             {
@@ -1709,18 +2003,17 @@ namespace TikTokBattleChaos.Presentation
                 {
                     RocketPlayerPublicSnapshot t = targets[i];
                     int tid = t.Id;
-                    string tags = $" [{t.HandCount} lá]";
-                    if (t.FuseTurns > 0) tags += $" [NGÒI {t.FuseTurns}]";
-                    if (t.IsOiled) tags += " [DÍNH DẦU]";
-                    MakeButton(_targetButtonList, "T_" + tid, $"{t.Name} ({ZodiacCharacterCatalog.AnimalLabel(t.ZodiacId)}){tags}",
-                        new Vector2(0f, 54f - i * 58f), new Vector2(560f, 48f),
-                        t.FuseTurns > 0 || t.IsOiled ? new Color(0.84f, 0.28f, 0.18f) : new Color(0.22f, 0.38f, 0.58f),
+                    string tags = $" · {t.HandCount} lá";
+                    if (t.FuseTurns > 0) tags += $" · NGÒI {t.FuseTurns}";
+                    if (t.IsOiled) tags += " · DÍNH DẦU";
+                    MakeLayoutButton(_targetButtonList, "T_" + tid, $"<b>{t.Name}</b> ({ZodiacCharacterCatalog.AnimalLabel(t.ZodiacId)}){tags}",
+                        t.FuseTurns > 0 || t.IsOiled ? new Color(0.86f, 0.28f, 0.18f) : new Color(0.20f, 0.40f, 0.62f),
                         () =>
                         {
                             PlayClick();
                             _targetPickerPanel.SetActive(false);
                             _session.RequestPlayCard(_pendingTargetCardId, tid);
-                        });
+                        }, radius: 14);
                 }
                 _targetPickerPanel.SetActive(true);
                 return;
@@ -1865,39 +2158,227 @@ namespace TikTokBattleChaos.Presentation
             return t;
         }
 
-        private static Button MakeCardButton(Transform parent, string name, string title, string functionDesc,
-            Vector2 pos, Vector2 dim, Color bg, bool isStopCard, Action onClick)
+        private static GameObject MakeRoundedPanel(Transform parent, string name, Color bg, Vector2 min, Vector2 max,
+            Vector2 offsetMin, Vector2 offsetMax, int radius = 20, Color? borderColor = null)
+        {
+            GameObject go = MakePanel(parent, name, bg, min, max, offsetMin, offsetMax);
+            UiRoundedStyle.ApplyRounded(go.GetComponent<Image>(), bg, radius);
+            if (borderColor.HasValue)
+                UiRoundedStyle.AddBorder(go.transform, borderColor.Value, radius, 3);
+            return go;
+        }
+
+        private static Text MakeStretchText(Transform parent, string name, string content, int size,
+            Vector2 anchorMin, Vector2 anchorMax, Color color, TextAnchor align)
         {
             GameObject go = new GameObject(name);
             go.transform.SetParent(parent, false);
             RectTransform rt = go.AddComponent<RectTransform>();
-            rt.sizeDelta = dim;
-            rt.anchoredPosition = pos;
-            go.AddComponent<Image>().color = bg;
+            rt.anchorMin = anchorMin;
+            rt.anchorMax = anchorMax;
+            rt.offsetMin = Vector2.zero;
+            rt.offsetMax = Vector2.zero;
+            Text t = go.AddComponent<Text>();
+            t.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            t.text = content;
+            t.fontSize = size;
+            t.color = color;
+            t.alignment = align;
+            t.supportRichText = true;
+            t.fontStyle = FontStyle.Bold;
+            t.raycastTarget = false;
+            return t;
+        }
+
+        private static Button MakeAnchoredButton(Transform parent, string name, string caption,
+            Vector2 anchorMin, Vector2 anchorMax, Color bg, Action onClick, int radius = 16, int fontSize = 17)
+        {
+            GameObject go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            RectTransform rt = go.AddComponent<RectTransform>();
+            rt.anchorMin = anchorMin;
+            rt.anchorMax = anchorMax;
+            rt.offsetMin = Vector2.zero;
+            rt.offsetMax = Vector2.zero;
+            Image img = go.AddComponent<Image>();
+            UiRoundedStyle.ApplyRounded(img, bg, radius);
             Button btn = go.AddComponent<Button>();
             btn.onClick.AddListener(() => onClick?.Invoke());
 
-            if (isStopCard)
+            Text t = MakeStretchText(go.transform, "Text", caption, fontSize,
+                new Vector2(0.05f, 0.08f), new Vector2(0.95f, 0.92f), Color.white, TextAnchor.MiddleCenter);
+            t.resizeTextForBestFit = true;
+            t.resizeTextMinSize = 11;
+            t.resizeTextMaxSize = fontSize;
+            return btn;
+        }
+
+        private static Button MakeLayoutButton(Transform parent, string name, string caption, Color bg, Action onClick, int radius = 14)
+        {
+            GameObject go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            go.AddComponent<RectTransform>();
+            Image img = go.AddComponent<Image>();
+            UiRoundedStyle.ApplyRounded(img, bg, radius);
+            UiRoundedStyle.AddBorder(go.transform, new Color(1f, 1f, 1f, 0.14f), radius, 2);
+            Button btn = go.AddComponent<Button>();
+            btn.onClick.AddListener(() => onClick?.Invoke());
+
+            Text t = MakeStretchText(go.transform, "Text", caption, 16,
+                new Vector2(0.05f, 0.08f), new Vector2(0.95f, 0.92f), Color.white, TextAnchor.MiddleCenter);
+            t.resizeTextForBestFit = true;
+            t.resizeTextMinSize = 10;
+            t.resizeTextMaxSize = 17;
+            return btn;
+        }
+
+        private static InputField MakeAnchoredInput(Transform parent, string name, string defaultText,
+            Vector2 anchorMin, Vector2 anchorMax, string placeholder = "")
+        {
+            GameObject go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            RectTransform rt = go.AddComponent<RectTransform>();
+            rt.anchorMin = anchorMin;
+            rt.anchorMax = anchorMax;
+            rt.offsetMin = Vector2.zero;
+            rt.offsetMax = Vector2.zero;
+            Image img = go.AddComponent<Image>();
+            UiRoundedStyle.ApplyRounded(img, new Color(0.14f, 0.17f, 0.26f, 0.96f), 14);
+            UiRoundedStyle.AddBorder(go.transform, new Color(0.65f, 0.80f, 1f, 0.28f), 14, 2);
+            InputField field = go.AddComponent<InputField>();
+            if (!string.IsNullOrEmpty(placeholder))
             {
-                MakePanel(go.transform, "StopTopBar", Color.white, new Vector2(0.08f, 0.91f), new Vector2(0.92f, 0.96f), Vector2.zero, Vector2.zero);
-                MakePanel(go.transform, "StopBotBar", Color.white, new Vector2(0.08f, 0.04f), new Vector2(0.92f, 0.09f), Vector2.zero, Vector2.zero);
+                Text ph = MakeStretchText(go.transform, "Placeholder", placeholder, 15,
+                    new Vector2(0.04f, 0.08f), new Vector2(0.96f, 0.92f), new Color(0.60f, 0.68f, 0.78f), TextAnchor.MiddleLeft);
+                ph.fontStyle = FontStyle.Normal;
+                field.placeholder = ph;
+            }
+            Text text = MakeStretchText(go.transform, "Text", defaultText, 17,
+                new Vector2(0.04f, 0.08f), new Vector2(0.96f, 0.92f), Color.white, TextAnchor.MiddleLeft);
+            field.textComponent = text;
+            field.text = defaultText;
+            return field;
+        }
+
+        private static ScrollRect CreateScrollView(Transform parent, string name,
+            Vector2 anchorMin, Vector2 anchorMax, Vector2 offsetMin, Vector2 offsetMax,
+            bool horizontal, bool vertical, out RectTransform content)
+        {
+            GameObject go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            RectTransform rt = go.AddComponent<RectTransform>();
+            rt.anchorMin = anchorMin; rt.anchorMax = anchorMax;
+            rt.offsetMin = offsetMin; rt.offsetMax = offsetMax;
+
+            ScrollRect sr = go.AddComponent<ScrollRect>();
+            sr.horizontal = horizontal;
+            sr.vertical = vertical;
+            sr.movementType = ScrollRect.MovementType.Elastic;
+            sr.elasticity = 0.12f;
+            sr.inertia = true;
+            sr.decelerationRate = 0.18f;
+            sr.scrollSensitivity = 36f;
+
+            GameObject viewport = new GameObject("Viewport");
+            viewport.transform.SetParent(go.transform, false);
+            RectTransform vrt = viewport.AddComponent<RectTransform>();
+            vrt.anchorMin = Vector2.zero; vrt.anchorMax = Vector2.one;
+            vrt.offsetMin = Vector2.zero; vrt.offsetMax = Vector2.zero;
+            Image vImg = viewport.AddComponent<Image>();
+            vImg.color = new Color(1f, 1f, 1f, 0.005f); // invisible raycast catcher for touch drag!
+            viewport.AddComponent<RectMask2D>();
+            sr.viewport = vrt;
+
+            GameObject contentGo = new GameObject("Content");
+            contentGo.transform.SetParent(viewport.transform, false);
+            content = contentGo.AddComponent<RectTransform>();
+            if (horizontal && !vertical)
+            {
+                content.anchorMin = new Vector2(0.5f, 0f);
+                content.anchorMax = new Vector2(0.5f, 1f);
+                content.pivot = new Vector2(0.5f, 0.5f);
+                content.offsetMin = Vector2.zero;
+                content.offsetMax = Vector2.zero;
+            }
+            else
+            {
+                content.anchorMin = new Vector2(0f, 1f);
+                content.anchorMax = new Vector2(1f, 1f);
+                content.pivot = new Vector2(0.5f, 1f);
+                content.offsetMin = Vector2.zero;
+                content.offsetMax = Vector2.zero;
+            }
+            sr.content = content;
+            return sr;
+        }
+
+        private static Button MakeCardButton(Transform parent, string name, string title, string functionDesc,
+            Vector2 pos, Vector2 dim, Color bg, bool isStopCard, Action onClick, bool canPlay = true, bool isSelected = false)
+        {
+            GameObject slot = new GameObject(name + "_Slot");
+            slot.transform.SetParent(parent, false);
+            RectTransform srt = slot.AddComponent<RectTransform>();
+            srt.sizeDelta = dim;
+            LayoutElement le = slot.AddComponent<LayoutElement>();
+            le.preferredWidth = dim.x;
+            le.preferredHeight = dim.y;
+
+            GameObject go = new GameObject(name);
+            go.transform.SetParent(slot.transform, false);
+            RectTransform rt = go.AddComponent<RectTransform>();
+            rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
+            rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
+            // Selected card lifts up clearly (+18px); playable cards lift slightly (+6px); unplayable cards settle dimmed!
+            rt.anchoredPosition = new Vector2(0f, isSelected ? 18f : (canPlay ? 5f : -4f));
+            if (isSelected) rt.localScale = Vector3.one * 1.05f;
+
+            Color cardCol = canPlay ? bg : Color.Lerp(bg, new Color(0.10f, 0.11f, 0.15f), 0.55f);
+            cardCol.a = canPlay ? 0.98f : 0.72f;
+            Image cardImg = go.AddComponent<Image>();
+            UiRoundedStyle.ApplyRounded(cardImg, cardCol, 18);
+
+            // Crisp luminous border: bright gold when selected, soft gold when playable, subtle grey when locked
+            Color borderCol = isSelected
+                ? new Color(1f, 0.92f, 0.30f, 1f)
+                : (canPlay ? new Color(1f, 0.90f, 0.55f, 0.72f) : new Color(1f, 1f, 1f, 0.14f));
+            UiRoundedStyle.AddBorder(go.transform, borderCol, 18, isSelected ? 5 : (canPlay ? 3 : 2));
+
+            Button btn = go.AddComponent<Button>();
+            btn.onClick.AddListener(() => onClick?.Invoke());
+
+            // Top confirmation badge when selected for mobile two-tap play!
+            if (isSelected)
+            {
+                GameObject tag = MakeRoundedPanel(go.transform, "TapAgainTag", new Color(1f, 0.84f, 0.22f, 1f),
+                    new Vector2(0.06f, 0.86f), new Vector2(0.94f, 1.03f), Vector2.zero, Vector2.zero, 10);
+                tag.GetComponent<Image>().raycastTarget = false;
+                Text tagTxt = MakeStretchText(tag.transform, "TagTxt", "▲ CHẠM ĐỂ ĐÁNH!", 11,
+                    Vector2.zero, Vector2.one, new Color(0.10f, 0.08f, 0.06f), TextAnchor.MiddleCenter);
+                tagTxt.resizeTextForBestFit = true; tagTxt.resizeTextMinSize = 9; tagTxt.resizeTextMaxSize = 12;
+            }
+            else if (isStopCard)
+            {
+                GameObject tb = MakeRoundedPanel(go.transform, "StopTopBar", Color.white,
+                    new Vector2(0.10f, 0.90f), new Vector2(0.90f, 0.95f), Vector2.zero, Vector2.zero, 4);
+                tb.GetComponent<Image>().raycastTarget = false;
             }
 
-            // Top zone: Bold Card Title
-            Text titleTxt = MakeText(go.transform, "CardTitle", title, isStopCard ? 20 : 16,
-                new Vector2(0f, dim.y * 0.22f), new Vector2(dim.x - 12f, dim.y * 0.38f), Color.white, TextAnchor.MiddleCenter);
+            // Bold Card Title zone
+            Text titleTxt = MakeStretchText(go.transform, "CardTitle", title, isStopCard ? 20 : 16,
+                new Vector2(0.06f, 0.50f), new Vector2(0.94f, 0.87f), Color.white, TextAnchor.MiddleCenter);
             titleTxt.resizeTextForBestFit = true;
-            titleTxt.resizeTextMinSize = 11;
+            titleTxt.resizeTextMinSize = 12;
             titleTxt.resizeTextMaxSize = isStopCard ? 21 : 17;
 
-            // Subtle dark translucent function panel directly underneath the title!
-            GameObject descBox = MakePanel(go.transform, "FuncBox", new Color(0f, 0f, 0f, 0.28f),
-                new Vector2(0.05f, isStopCard ? 0.11f : 0.06f), new Vector2(0.95f, 0.52f), Vector2.zero, Vector2.zero);
-            Text descTxt = MakeText(descBox.transform, "CardFunc", functionDesc, 13,
-                Vector2.zero, new Vector2(dim.x - 18f, dim.y * 0.40f), new Color(1f, 0.96f, 0.84f), TextAnchor.MiddleCenter);
+            // Rounded Dark Translucent Function Box underneath!
+            GameObject descBox = MakeRoundedPanel(go.transform, "FuncBox", new Color(0f, 0f, 0f, 0.34f),
+                new Vector2(0.06f, 0.06f), new Vector2(0.94f, 0.48f), Vector2.zero, Vector2.zero, 12);
+            descBox.GetComponent<Image>().raycastTarget = false;
+            Text descTxt = MakeStretchText(descBox.transform, "CardFunc", functionDesc, 13,
+                new Vector2(0.05f, 0.06f), new Vector2(0.95f, 0.94f), new Color(1f, 0.96f, 0.86f), TextAnchor.MiddleCenter);
             descTxt.fontStyle = FontStyle.Normal;
             descTxt.resizeTextForBestFit = true;
-            descTxt.resizeTextMinSize = 9;
+            descTxt.resizeTextMinSize = 10;
             descTxt.resizeTextMaxSize = 13;
 
             return btn;
@@ -1910,13 +2391,16 @@ namespace TikTokBattleChaos.Presentation
             RectTransform rt = go.AddComponent<RectTransform>();
             rt.sizeDelta = dim;
             rt.anchoredPosition = pos;
-            go.AddComponent<Image>().color = bg;
+            Image img = go.AddComponent<Image>();
+            UiRoundedStyle.ApplyRounded(img, bg, 16);
+            UiRoundedStyle.AddBorder(go.transform, new Color(1f, 1f, 1f, 0.16f), 16, 2);
             Button btn = go.AddComponent<Button>();
             btn.onClick.AddListener(() => onClick?.Invoke());
 
-            Text t = MakeText(go.transform, "Text", caption, 16, Vector2.zero, dim - new Vector2(10f, 8f), Color.white, TextAnchor.MiddleCenter);
+            Text t = MakeStretchText(go.transform, "Text", caption, 16,
+                new Vector2(0.05f, 0.08f), new Vector2(0.95f, 0.92f), Color.white, TextAnchor.MiddleCenter);
             t.resizeTextForBestFit = true;
-            t.resizeTextMinSize = 10;
+            t.resizeTextMinSize = 11;
             t.resizeTextMaxSize = 18;
             return btn;
         }
@@ -1928,14 +2412,18 @@ namespace TikTokBattleChaos.Presentation
             RectTransform rt = go.AddComponent<RectTransform>();
             rt.sizeDelta = dim;
             rt.anchoredPosition = pos;
-            go.AddComponent<Image>().color = new Color(0.18f, 0.20f, 0.28f, 0.96f);
+            Image img = go.AddComponent<Image>();
+            UiRoundedStyle.ApplyRounded(img, new Color(0.14f, 0.17f, 0.26f, 0.96f), 14);
+            UiRoundedStyle.AddBorder(go.transform, new Color(0.65f, 0.80f, 1f, 0.28f), 14, 2);
             InputField field = go.AddComponent<InputField>();
             if (!string.IsNullOrEmpty(placeholder))
             {
-                Text ph = MakeText(go.transform, "Placeholder", placeholder, 16, Vector2.zero, dim - new Vector2(22f, 8f), new Color(0.60f, 0.66f, 0.76f), TextAnchor.MiddleCenter);
+                Text ph = MakeStretchText(go.transform, "Placeholder", placeholder, 15,
+                    new Vector2(0.04f, 0.08f), new Vector2(0.96f, 0.92f), new Color(0.60f, 0.68f, 0.78f), TextAnchor.MiddleCenter);
                 field.placeholder = ph;
             }
-            Text text = MakeText(go.transform, "Text", defaultText, 18, Vector2.zero, dim - new Vector2(22f, 8f), Color.white, TextAnchor.MiddleCenter);
+            Text text = MakeStretchText(go.transform, "Text", defaultText, 17,
+                new Vector2(0.04f, 0.08f), new Vector2(0.96f, 0.92f), Color.white, TextAnchor.MiddleCenter);
             field.textComponent = text;
             field.text = defaultText;
             return field;
