@@ -30,6 +30,7 @@ namespace TikTokBattleChaos.Presentation
         private static readonly Vector3 DiscardPos = new Vector3(1.35f, 0.90f, -0.1f);
 
         private RocketOnlineSession _session;
+        private RocketAutoUpdater _updater;
         private ZodiacCharacter3DBuilder _charBuilder;
         private RocketCardVfx3D _cardVfx;
         private RocketLaunchCinematic _cinematic;
@@ -104,6 +105,20 @@ namespace TikTokBattleChaos.Presentation
         private Text _nameModalCountText;
         private Text _nameModalErrorText;
         private GameObject _nameModalCloseBtn;
+        private Button _homeUpdateBtn;
+        private Text _homeUpdateBtnText;
+        private Image _homeUpdateBtnBorder;
+        private GameObject _updateModalPanel;
+        private Text _updateVersionText;
+        private Text _updateNotesText;
+        private Text _updateStatusText;
+        private GameObject _updateProgressRoot;
+        private RectTransform _updateProgressFill;
+        private Text _updateProgressText;
+        private Button _updateDownloadBtn;
+        private Text _updateDownloadBtnText;
+        private Button _updateLaterBtn;
+        private Text _updateLaterBtnText;
         private readonly List<Button> _zodiacButtons = new List<Button>();
         private readonly List<Image> _zodiacBorders = new List<Image>();
         private readonly List<(int count, Button btn, Image border)> _presetCountBtns = new List<(int, Button, Image)>();
@@ -195,10 +210,13 @@ namespace TikTokBattleChaos.Presentation
             ShowHome();
 
             // Prompt first-time players to choose a fun name (skip in headless/smoke test runs!)
-            if (UnityEngine.Application.isPlaying && !UnityEngine.Application.isBatchMode &&
-                string.IsNullOrWhiteSpace(PlayerPrefs.GetString(PrefPlayerName, string.Empty)))
+            if (UnityEngine.Application.isPlaying && !UnityEngine.Application.isBatchMode)
             {
-                OpenNameModal(allowCancel: false);
+                if (string.IsNullOrWhiteSpace(PlayerPrefs.GetString(PrefPlayerName, string.Empty)))
+                    OpenNameModal(allowCancel: false);
+                // Silently check GitHub Releases for a newer version on startup!
+                if (_updater != null)
+                    _updater.CheckForUpdates(isManual: false);
             }
         }
 
@@ -231,6 +249,13 @@ namespace TikTokBattleChaos.Presentation
             _session.StatusChanged += OnSessionStatus;
             _session.ChatReceived += OnChatReceived;
             _session.VoiceChanged += OnVoiceChanged;
+
+            _updater = gameObject.GetComponent<RocketAutoUpdater>() ?? gameObject.AddComponent<RocketAutoUpdater>();
+            _updater.CheckCompleted += OnUpdateCheckCompleted;
+            _updater.CheckFailed += OnUpdateCheckFailed;
+            _updater.DownloadProgress += OnUpdateDownloadProgress;
+            _updater.StatusMessage += OnUpdateStatusMessage;
+            _updater.BusyChanged += OnUpdateBusyChanged;
 
             EnsureEventSystem();
             BuildUI();
@@ -353,6 +378,7 @@ namespace TikTokBattleChaos.Presentation
         {
             StopAllCoroutines();
             if (_nameModalPanel != null) _nameModalPanel.SetActive(false);
+            if (_updateModalPanel != null) _updateModalPanel.SetActive(false);
             _animQueue.Clear();
             _lastQueuedEventSeq = 0;
             _isBusyAnimating = false;
@@ -1011,6 +1037,7 @@ namespace TikTokBattleChaos.Presentation
             BuildPopupsUI();
             BuildWinnerUI();
             BuildNameModalUI();
+            BuildUpdateModalUI();
         }
 
         private void BuildHomeUI()
@@ -1026,15 +1053,22 @@ namespace TikTokBattleChaos.Presentation
             srt.offsetMin = Vector2.zero; srt.offsetMax = Vector2.zero;
             safe.AddComponent<SafeAreaFitter>().Apply();
 
-            // Clean Top Title Header
+            // Clean Top Title Header + Top-Right Auto-Update Version Pill
             GameObject header = MakePanel(safe.transform, "HomeHeader", new Color(0f, 0f, 0f, 0f),
                 new Vector2(0.03f, 0.85f), new Vector2(0.97f, 0.98f), Vector2.zero, Vector2.zero);
             Text titleTxt = MakeStretchText(header.transform, "Title", "GHẾ TÊN LỬA — 12 CON GIÁP", 44,
-                new Vector2(0f, 0.36f), new Vector2(1f, 1f), new Color(1f, 0.82f, 0.30f), TextAnchor.MiddleCenter);
-            titleTxt.resizeTextForBestFit = true; titleTxt.resizeTextMinSize = 26; titleTxt.resizeTextMaxSize = 48;
+                new Vector2(0.16f, 0.36f), new Vector2(0.84f, 1f), new Color(1f, 0.82f, 0.30f), TextAnchor.MiddleCenter);
+            titleTxt.resizeTextForBestFit = true; titleTxt.resizeTextMinSize = 24; titleTxt.resizeTextMaxSize = 46;
             Text subTxt = MakeStretchText(header.transform, "Sub", "22 Lá Bài · 2–10 Người Chơi · Chơi PC & Điện Thoại · Offline AI · Online & LAN", 18,
-                new Vector2(0f, 0f), new Vector2(1f, 0.38f), new Color(0.76f, 0.94f, 0.90f), TextAnchor.MiddleCenter);
-            subTxt.resizeTextForBestFit = true; subTxt.resizeTextMinSize = 12; subTxt.resizeTextMaxSize = 19;
+                new Vector2(0.10f, 0f), new Vector2(0.90f, 0.38f), new Color(0.76f, 0.94f, 0.90f), TextAnchor.MiddleCenter);
+            subTxt.resizeTextForBestFit = true; subTxt.resizeTextMinSize = 11; subTxt.resizeTextMaxSize = 18;
+
+            _homeUpdateBtn = MakeAnchoredButton(header.transform, "UpdateBtn",
+                $"v{RocketUpdateLogic.CurrentAppVersion} · CẬP NHẬT",
+                new Vector2(0.845f, 0.42f), new Vector2(1f, 0.90f),
+                new Color(0.14f, 0.22f, 0.36f, 0.95f), OnHomeUpdateButtonClicked, radius: 14, fontSize: 13);
+            _homeUpdateBtnText = _homeUpdateBtn.GetComponentInChildren<Text>();
+            _homeUpdateBtnBorder = UiRoundedStyle.AddBorder(_homeUpdateBtn.transform, new Color(0.45f, 0.78f, 1f, 0.48f), 14, 2);
 
             // LEFT CARD (52%): Clean 4 x 3 Rounded Grid of ALL 12 Con Giáp!
             GameObject leftCard = MakeRoundedPanel(safe.transform, "ZodiacCard", new Color(0.07f, 0.09f, 0.16f, 0.90f),
@@ -1951,6 +1985,193 @@ namespace TikTokBattleChaos.Presentation
         }
 
         // ============================================================
+        // AUTO-UPDATER UI MODAL (PC Auto-Replace & Android APK Installer)
+        // ============================================================
+        private void BuildUpdateModalUI()
+        {
+            _updateModalPanel = MakePanel(_canvas.transform, "UpdateModalOverlay", new Color(0.02f, 0.03f, 0.07f, 0.86f),
+                Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+
+            GameObject card = MakeRoundedPanel(_updateModalPanel.transform, "UpdateModalCard", new Color(0.07f, 0.10f, 0.19f, 0.98f),
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-410f, -245f), new Vector2(410f, 245f), 26,
+                new Color(0.38f, 0.94f, 0.72f, 0.82f));
+
+            Text title = MakeStretchText(card.transform, "UpdTitle", "CÓ BẢN CẬP NHẬT MỚI!", 28,
+                new Vector2(0.05f, 0.84f), new Vector2(0.95f, 0.96f), new Color(0.45f, 0.98f, 0.74f), TextAnchor.MiddleCenter);
+            title.resizeTextForBestFit = true; title.resizeTextMinSize = 18; title.resizeTextMaxSize = 30;
+
+            GameObject verPill = MakeRoundedPanel(card.transform, "VerPill", new Color(0.05f, 0.07f, 0.13f, 0.92f),
+                new Vector2(0.06f, 0.73f), new Vector2(0.94f, 0.83f), Vector2.zero, Vector2.zero, 12,
+                new Color(1f, 0.84f, 0.34f, 0.38f));
+            _updateVersionText = MakeStretchText(verPill.transform, "VerTxt",
+                $"Hiện tại: v{RocketUpdateLogic.CurrentAppVersion}  →  Bản mới: v2.2.0", 16,
+                new Vector2(0.04f, 0.06f), new Vector2(0.96f, 0.94f), new Color(1f, 0.88f, 0.42f), TextAnchor.MiddleCenter);
+            _updateVersionText.resizeTextForBestFit = true; _updateVersionText.resizeTextMinSize = 12; _updateVersionText.resizeTextMaxSize = 17;
+
+            GameObject notesBox = MakeRoundedPanel(card.transform, "NotesBox", new Color(0.05f, 0.07f, 0.13f, 0.88f),
+                new Vector2(0.06f, 0.36f), new Vector2(0.94f, 0.70f), Vector2.zero, Vector2.zero, 14,
+                new Color(1f, 1f, 1f, 0.12f));
+            _updateNotesText = MakeStretchText(notesBox.transform, "NotesTxt", "", 15,
+                new Vector2(0.04f, 0.06f), new Vector2(0.96f, 0.94f), new Color(0.90f, 0.94f, 0.98f), TextAnchor.UpperLeft);
+            _updateNotesText.fontStyle = FontStyle.Normal;
+            _updateNotesText.resizeTextForBestFit = true; _updateNotesText.resizeTextMinSize = 11; _updateNotesText.resizeTextMaxSize = 15;
+
+            // Live Download Progress Bar
+            _updateProgressRoot = MakeRoundedPanel(card.transform, "ProgressBg", new Color(0.04f, 0.06f, 0.11f, 0.95f),
+                new Vector2(0.06f, 0.25f), new Vector2(0.94f, 0.335f), Vector2.zero, Vector2.zero, 10,
+                new Color(0.38f, 0.82f, 1f, 0.40f));
+            GameObject fillGo = MakeRoundedPanel(_updateProgressRoot.transform, "ProgressFill", new Color(0.20f, 0.72f, 0.50f, 1f),
+                new Vector2(0f, 0f), new Vector2(0.01f, 1f), Vector2.zero, Vector2.zero, 10);
+            _updateProgressFill = fillGo.GetComponent<RectTransform>();
+            _updateProgressText = MakeStretchText(_updateProgressRoot.transform, "ProgressTxt", "0%", 14,
+                new Vector2(0.03f, 0f), new Vector2(0.97f, 1f), Color.white, TextAnchor.MiddleCenter);
+            _updateProgressRoot.SetActive(false);
+
+            _updateStatusText = MakeStretchText(card.transform, "StatusTxt", "", 13,
+                new Vector2(0.06f, 0.185f), new Vector2(0.94f, 0.245f), new Color(0.76f, 0.92f, 1f), TextAnchor.MiddleCenter);
+            _updateStatusText.resizeTextForBestFit = true; _updateStatusText.resizeTextMinSize = 10; _updateStatusText.resizeTextMaxSize = 14;
+
+            _updateDownloadBtn = MakeAnchoredButton(card.transform, "UpdDownloadBtn", "TẢI & CẬP NHẬT NGAY",
+                new Vector2(0.06f, 0.045f), new Vector2(0.50f, 0.17f), new Color(0.16f, 0.64f, 0.44f), () =>
+                {
+                    PlayClick();
+                    if (_updater != null) _updater.StartDownloadAndInstall();
+                }, radius: 14, fontSize: 16);
+            UiRoundedStyle.AddBorder(_updateDownloadBtn.transform, new Color(0.60f, 1f, 0.80f, 0.80f), 14, 2);
+            _updateDownloadBtnText = _updateDownloadBtn.GetComponentInChildren<Text>();
+
+            MakeAnchoredButton(card.transform, "UpdBrowserBtn", "MỞ TRANG TẢI",
+                new Vector2(0.52f, 0.045f), new Vector2(0.75f, 0.17f), new Color(0.18f, 0.44f, 0.74f), () =>
+                {
+                    PlayClick();
+                    if (_updater != null) _updater.OpenReleasePageFallback();
+                }, radius: 14, fontSize: 14);
+
+            _updateLaterBtn = MakeAnchoredButton(card.transform, "UpdLaterBtn", "ĐỂ SAU",
+                new Vector2(0.77f, 0.045f), new Vector2(0.94f, 0.17f), new Color(0.32f, 0.24f, 0.34f), () =>
+                {
+                    PlayClick();
+                    if (_updater != null && _updater.IsDownloading)
+                        _updater.CancelDownload();
+                    else if (_updateModalPanel != null)
+                        _updateModalPanel.SetActive(false);
+                }, radius: 14, fontSize: 14);
+            _updateLaterBtnText = _updateLaterBtn.GetComponentInChildren<Text>();
+
+            _updateModalPanel.SetActive(false);
+        }
+
+        private void OnHomeUpdateButtonClicked()
+        {
+            PlayClick();
+            if (_updater == null) return;
+            if (_updater.HasAvailableUpdate)
+            {
+                OpenUpdateModal(_updater.LatestInfo);
+                return;
+            }
+            _updater.CheckForUpdates(isManual: true);
+        }
+
+        private void OnUpdateCheckCompleted(RocketReleaseInfo info, bool isManual)
+        {
+            if (info == null) return;
+            if (info.IsNewer)
+            {
+                if (_homeUpdateBtn != null)
+                    _homeUpdateBtn.GetComponent<Image>().color = new Color(0.16f, 0.62f, 0.42f, 0.98f);
+                if (_homeUpdateBtnBorder != null)
+                    _homeUpdateBtnBorder.color = new Color(1f, 0.90f, 0.36f, 1f);
+                if (_homeUpdateBtnText != null)
+                    _homeUpdateBtnText.text = $"▲ BẢN MỚI v{info.NormalizedVersion}!";
+
+                // Open modal automatically when on Home screen (and Name Modal isn't blocking first-time setup!)
+                bool canPopup = isManual || (_homePanel != null && _homePanel.activeSelf &&
+                    (_nameModalPanel == null || !_nameModalPanel.activeSelf));
+                if (canPopup) OpenUpdateModal(info);
+            }
+            else if (isManual)
+            {
+                if (_homeStatusText != null)
+                    _homeStatusText.text = $"Bạn đang dùng bản mới nhất <b>v{RocketUpdateLogic.CurrentAppVersion}</b>!";
+            }
+        }
+
+        private void OnUpdateCheckFailed(string err, bool isManual)
+        {
+            if (isManual && _homeStatusText != null)
+                _homeStatusText.text = $"Không kiểm tra được cập nhật ({err}).";
+        }
+
+        private void OnUpdateDownloadProgress(float pct, long gotBytes, long totalBytes)
+        {
+            if (_updateProgressRoot != null && !_updateProgressRoot.activeSelf)
+                _updateProgressRoot.SetActive(true);
+            if (_updateProgressFill != null)
+                _updateProgressFill.anchorMax = new Vector2(Mathf.Clamp(pct, 0.02f, 1f), 1f);
+            if (_updateProgressText != null)
+            {
+                int percent = Mathf.RoundToInt(pct * 100f);
+                string sizeStr = totalBytes > 0
+                    ? $" ({RocketUpdateLogic.FormatBytes(gotBytes)} / {RocketUpdateLogic.FormatBytes(totalBytes)})"
+                    : "";
+                _updateProgressText.text = $"Đang tải: {percent}%{sizeStr}";
+            }
+        }
+
+        private void OnUpdateStatusMessage(string msg)
+        {
+            if (_updateStatusText != null) _updateStatusText.text = msg;
+            if (_homeStatusText != null && _homePanel != null && _homePanel.activeSelf)
+                _homeStatusText.text = msg;
+        }
+
+        private void OnUpdateBusyChanged(bool busy)
+        {
+            bool downloading = _updater != null && _updater.IsDownloading;
+            if (_updateDownloadBtn != null) _updateDownloadBtn.interactable = !downloading;
+            if (_updateDownloadBtnText != null) _updateDownloadBtnText.text = downloading ? "ĐANG TẢI..." : "TẢI & CẬP NHẬT NGAY";
+            if (_updateLaterBtnText != null) _updateLaterBtnText.text = downloading ? "HỦY TẢI" : "ĐỂ SAU";
+            if (!downloading && _updateProgressRoot != null && (_updater == null || !_updater.IsDownloading))
+            {
+                if (_homeUpdateBtn != null) _homeUpdateBtn.interactable = !busy;
+            }
+        }
+
+        public void OpenUpdateModal(RocketReleaseInfo info)
+        {
+            if (_updateModalPanel == null || info == null) return;
+            string sizePart = info.AssetSizeBytes > 0 ? $"  ({RocketUpdateLogic.FormatBytes(info.AssetSizeBytes)})" : "";
+            _updateVersionText.text = $"Hiện tại: v{RocketUpdateLogic.CurrentAppVersion}   →   Mới nhất: v{info.NormalizedVersion}{sizePart}";
+            _updateNotesText.text = info.ReleaseNotes;
+            if (_updateStatusText != null)
+                _updateStatusText.text = UnityEngine.Application.platform == RuntimePlatform.Android
+                    ? "Bấm tải để cài bản APK mới trực tiếp trên điện thoại!"
+                    : "Bấm tải để game tự cập nhật & khởi động lại tự động!";
+            if (_updateProgressRoot != null) _updateProgressRoot.SetActive(false);
+            if (_updateDownloadBtn != null) _updateDownloadBtn.interactable = true;
+            if (_updateDownloadBtnText != null) _updateDownloadBtnText.text = "TẢI & CẬP NHẬT NGAY";
+            if (_updateLaterBtnText != null) _updateLaterBtnText.text = "ĐỂ SAU";
+            _updateModalPanel.SetActive(true);
+            _updateModalPanel.transform.SetAsLastSibling();
+        }
+
+        public void ShowUpdateModalForPreview()
+        {
+            OpenUpdateModal(new RocketReleaseInfo
+            {
+                TagName = "v2.2.0",
+                NormalizedVersion = "2.2.0",
+                Title = "Ghế Tên Lửa — 12 Con Giáp v2.2.0",
+                ReleaseNotes = "• Cơ chế tự cập nhật 1 chạm trên cả PC (tự tải, giải nén & khởi động lại) và Android (tự mở trình cài APK).\n• Hỗ trợ Chặn Phản Đòn (5 giây) và chuỗi Khôi phục Phản Đòn.\n• Bộ 24 hình ảnh lá bài minh họa sắc nét & bảng tên 3D cho 2–10 người chơi.",
+                AssetName = "GheTenLua_Mobile.apk",
+                AssetSizeBytes = 64560000,
+                IsNewer = true
+            });
+            OnUpdateDownloadProgress(0.64f, 41318400, 64560000);
+        }
+
+        // ============================================================
         // REFRESH LOBBY & GAMEPLAY UI
         // ============================================================
         private void RefreshLobbyUI()
@@ -2691,6 +2912,7 @@ namespace TikTokBattleChaos.Presentation
             if (_choicePopupPanel != null) _choicePopupPanel.SetActive(false);
             if (_ingameChatPanel != null) _ingameChatPanel.SetActive(false);
             if (_nameModalPanel != null) _nameModalPanel.SetActive(false);
+            if (_updateModalPanel != null) _updateModalPanel.SetActive(false);
         }
 
         // ============================================================
@@ -3256,6 +3478,14 @@ namespace TikTokBattleChaos.Presentation
                 _session.StatusChanged -= OnSessionStatus;
                 _session.ChatReceived -= OnChatReceived;
                 _session.VoiceChanged -= OnVoiceChanged;
+            }
+            if (_updater != null)
+            {
+                _updater.CheckCompleted -= OnUpdateCheckCompleted;
+                _updater.CheckFailed -= OnUpdateCheckFailed;
+                _updater.DownloadProgress -= OnUpdateDownloadProgress;
+                _updater.StatusMessage -= OnUpdateStatusMessage;
+                _updater.BusyChanged -= OnUpdateBusyChanged;
             }
             ClearChairs();
             if (_charBuilder != null) { _charBuilder.Dispose(); _charBuilder = null; }

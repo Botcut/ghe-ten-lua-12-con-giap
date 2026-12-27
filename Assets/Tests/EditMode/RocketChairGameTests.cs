@@ -543,5 +543,42 @@ namespace TikTokBattleChaos.Tests.EditMode
             Assert.AreEqual(RocketInteractionKind.None, engine.ActiveInteraction);
             Assert.AreEqual(1, engine.ShockTargetId, "Cancelled shock-reflect means P1 stays shocked!");
         }
+
+        [Test]
+        public void AutoUpdater_SemVerComparison_And_GitHubReleaseJsonParsing_WorkAccurately()
+        {
+            Assert.Greater(RocketUpdateLogic.CompareSemVer("v2.2.0", "2.1.0"), 0);
+            Assert.Greater(RocketUpdateLogic.CompareSemVer("v2.10.0", "v2.9.5"), 0);
+            Assert.AreEqual(0, RocketUpdateLogic.CompareSemVer("v2.1.0", "2.1.0"));
+            Assert.Less(RocketUpdateLogic.CompareSemVer("2.0.9", "2.1.0"), 0);
+
+            const string sampleJson = @"{
+                ""tag_name"": ""v2.3.0"",
+                ""name"": ""Ghế Tên Lửa v2.3.0"",
+                ""body"": ""## Cập nhật mới\n- Tự cập nhật siêu mượt"",
+                ""html_url"": ""https://github.com/Botcut/ghe-ten-lua-12-con-giap/releases/tag/v2.3.0"",
+                ""draft"": false,
+                ""assets"": [
+                    { ""name"": ""GheTenLua_Share_Online.zip"", ""browser_download_url"": ""https://example.com/win.zip"", ""size"": 77400000 },
+                    { ""name"": ""GheTenLua_Mobile.apk"", ""browser_download_url"": ""https://example.com/app.apk"", ""size"": 64500000 }
+                ]
+            }";
+
+            RocketReleaseInfo winInfo = RocketUpdateLogic.ParseGitHubReleaseJson(sampleJson, "2.1.0", isAndroid: false);
+            Assert.IsNotNull(winInfo);
+            Assert.IsTrue(winInfo.IsNewer);
+            Assert.AreEqual("2.3.0", winInfo.NormalizedVersion);
+            Assert.AreEqual("GheTenLua_Share_Online.zip", winInfo.AssetName);
+            Assert.AreEqual("https://example.com/win.zip", winInfo.DownloadUrl);
+
+            RocketReleaseInfo androidInfo = RocketUpdateLogic.ParseGitHubReleaseJson(sampleJson, "2.1.0", isAndroid: true);
+            Assert.IsNotNull(androidInfo);
+            Assert.IsTrue(androidInfo.IsNewer);
+            Assert.AreEqual("GheTenLua_Mobile.apk", androidInfo.AssetName);
+            Assert.AreEqual("https://example.com/app.apk", androidInfo.DownloadUrl);
+
+            RocketReleaseInfo upToDate = RocketUpdateLogic.ParseGitHubReleaseJson(sampleJson, "2.3.0", isAndroid: false);
+            Assert.IsFalse(upToDate.IsNewer, "Same version must NOT prompt for update.");
+        }
     }
 }

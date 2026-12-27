@@ -37,6 +37,7 @@ namespace TikTokBattleChaos.Editor
 
             // 3. Configure convenient windowed test player settings
             PlayerSettings.productName = "Ghe Ten Lua - 12 Con Giap v2";
+            PlayerSettings.bundleVersion = RocketUpdateLogic.CurrentAppVersion;
             PlayerSettings.fullScreenMode = FullScreenMode.Windowed;
             PlayerSettings.defaultScreenWidth = 1600;
             PlayerSettings.defaultScreenHeight = 900;
@@ -86,8 +87,8 @@ namespace TikTokBattleChaos.Editor
             PlayerSettings.companyName = "GheTenLuaStudio";
             PlayerSettings.productName = "Ghe Ten Lua - 12 Con Giap";
             PlayerSettings.SetApplicationIdentifier(UnityEditor.Build.NamedBuildTarget.Android, "com.ghetenlua.zodiacrocket");
-            PlayerSettings.bundleVersion = "2.0.0";
-            PlayerSettings.Android.bundleVersionCode = 200;
+            PlayerSettings.bundleVersion = RocketUpdateLogic.CurrentAppVersion;
+            PlayerSettings.Android.bundleVersionCode = RocketUpdateLogic.CurrentAndroidVersionCode;
 
             // Mobile landscape ergonomic orientation + modern Android ARM64 support + Internet for Online/LAN!
             PlayerSettings.defaultInterfaceOrientation = UIOrientation.AutoRotation;
@@ -166,9 +167,11 @@ namespace TikTokBattleChaos.Editor
             CaptureAt("ui_home_desktop.jpg", 1280, 720);
             CaptureAt("ui_home_phone.jpg", 1600, 720);
 
-            // 1b. Player Naming Modal on 20:9 Phone!
+            // 1b. Player Naming Modal + Auto-Update Modal on 20:9 Phone!
             view.OpenNameModal(allowCancel: true);
             CaptureAt("ui_name_modal_phone.jpg", 1600, 720);
+            view.ShowUpdateModalForPreview();
+            CaptureAt("ui_update_modal_phone.jpg", 1600, 720);
 
             // 2. Active 4-Player Gameplay Match (showing custom player name & 3D nameplates!)
             view.StartOfflineMatch("Mèo Tên Lửa", 3, 3, seed: 42);
