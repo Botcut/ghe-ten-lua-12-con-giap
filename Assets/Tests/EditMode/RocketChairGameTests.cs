@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
 using TikTokBattleChaos.Core;
@@ -379,6 +380,59 @@ namespace TikTokBattleChaos.Tests.EditMode
             Assert.IsTrue(engine.IsFinished, "Full 4-bot v2.0 match must conclude cleanly.");
             Assert.AreEqual(1, engine.AliveCount);
             Assert.IsNotNull(engine.Winner);
+        }
+
+        [Test]
+        public void Supports_Up_To_10_Players_DeckScaling_TurnCycle_And_FullBotMatch()
+        {
+            var engine = new RocketChairGameEngine();
+            engine.StartNewOfflineMatch("Host", 3, botCount: 9, deterministicSeed: 999);
+
+            Assert.AreEqual(10, engine.Players.Count, "Should start a full 10-player match.");
+            Assert.AreEqual(10, engine.Players.Select(p => p.ZodiacId).Distinct().Count(), "All 10 players should get distinct Zodiac characters.");
+            foreach (var p in engine.Players)
+            {
+                Assert.AreEqual(6, p.Hand.Count, $"Player {p.Name} should start with 6 cards.");
+                Assert.IsTrue(p.Hand.Any(c => c.Type == RocketCardType.DapLua), $"Player {p.Name} must start with 1 DapLua.");
+            }
+            Assert.Greater(engine.DrawPile.Count, 180, "10-player match must scale deck so draw pile stays rich.");
+
+            // Verify clockwise turn cycle wraps cleanly across ALL 10 seats (0 -> 1 -> ... -> 9 -> 0)
+            var visited = new HashSet<int> { engine.CurrentPlayerId };
+            for (int step = 0; step < 10; step++)
+            {
+                // Ensure top card is safe so we test pure turn advance
+                engine.DrawPile.Insert(0, new RocketCard(9000 + step, RocketCardType.AiBietGiDau));
+                Assert.IsTrue(engine.DrawCard(engine.CurrentPlayerId, out _));
+                visited.Add(engine.CurrentPlayerId);
+            }
+            Assert.AreEqual(10, visited.Count, "Turn cycle must visit all 10 seats without stopping at 4!");
+
+            // Simulate full 10-bot match to completion
+            foreach (var p in engine.Players) p.IsBot = true;
+            int safety = 4000;
+            while (!engine.IsFinished && safety-- > 0)
+                engine.ExecuteBotStep();
+
+            Assert.IsTrue(engine.IsFinished, "Full 10-bot match must conclude cleanly to 1 winner.");
+            Assert.AreEqual(1, engine.AliveCount);
+            Assert.IsNotNull(engine.Winner);
+        }
+
+        [Test]
+        public void Lobby_Respects_Custom_MaxRoomPlayers_From_2_To_10()
+        {
+            var engine = new RocketChairGameEngine { MaxRoomPlayers = 6 };
+            for (int i = 0; i < 6; i++)
+                Assert.IsNotNull(engine.AddLobbyPlayer($"p{i}", $"Player {i}", i, false));
+            Assert.IsNull(engine.AddLobbyPlayer("p6", "Overflow", 6, false), "7th player must be rejected when MaxRoomPlayers is 6.");
+
+            engine.MaxRoomPlayers = 10;
+            for (int i = 6; i < 10; i++)
+                Assert.IsNotNull(engine.AddLobbyPlayer($"p{i}", $"Player {i}", i, false));
+            Assert.AreEqual(10, engine.Players.Count);
+            Assert.IsNull(engine.AddLobbyPlayer("p10", "Overflow11", 10, false), "11th player must be rejected at hard cap 10.");
+            Assert.AreEqual(10, engine.CreatePublicSnapshot("ROOM10").MaxRoomPlayers);
         }
     }
 }

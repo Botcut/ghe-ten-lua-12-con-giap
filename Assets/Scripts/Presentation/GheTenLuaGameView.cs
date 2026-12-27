@@ -44,6 +44,10 @@ namespace TikTokBattleChaos.Presentation
         // 3D Stage references
         private Transform _stageRoot;
         private Transform _chairsRoot;
+        private Transform _tableRim;
+        private Transform _tableFelt;
+        private Transform _tableGoldTrim;
+        private Transform _tableCenterInner;
         private readonly Dictionary<int, RocketChair3D> _chairsByPlayerId = new Dictionary<int, RocketChair3D>();
         private readonly List<GameObject> _floorRings = new List<GameObject>();
         private readonly List<Material> _stageMaterials = new List<Material>();
@@ -79,10 +83,17 @@ namespace TikTokBattleChaos.Presentation
         private Text _homeStatusText;
         private readonly List<Button> _zodiacButtons = new List<Button>();
         private readonly List<Image> _zodiacBorders = new List<Image>();
+        private readonly List<(int count, Button btn, Image border)> _presetCountBtns = new List<(int, Button, Image)>();
+        private Text _playerCountText;
+        private Text _playMainBtnText;
+        private Text _createOnlineBtnText;
+        private Text _createLanBtnText;
         private int _selectedZodiacId = 3; // Default Mão (Mèo)
+        private int _selectedPlayerCount = 4; // Freely selectable 2..10 players!
         private int _lastOfflineBotCount = 3;
 
         // Online Lobby UI
+        private Text _lobbyTitleText;
         private Text _lobbyCodeText;
         private Text _lobbyStatusText;
         private Text _lobbyVoiceText;
@@ -107,6 +118,8 @@ namespace TikTokBattleChaos.Presentation
         private Image _drawButtonBorder;
         private readonly Text[] _opponentPills = new Text[3];
         private readonly Image[] _opponentBorders = new Image[3];
+        private GameObject _multiOppStripObj;
+        private RectTransform _multiOppStripContent;
         private GameObject _ingameChatPanel;
         private Text _ingameChatLog;
         private InputField _ingameChatInput;
@@ -296,7 +309,8 @@ namespace TikTokBattleChaos.Presentation
             if (_cardVfx != null) _cardVfx.ClearVfx();
 
             _selectedZodiacId = ZodiacCharacterCatalog.Normalize(zodiacId);
-            _lastOfflineBotCount = Mathf.Clamp(botCount, 1, 3);
+            _lastOfflineBotCount = Mathf.Clamp(botCount, 1, RocketChairGameEngine.MaxSupportedPlayers - 1);
+            _selectedPlayerCount = _lastOfflineBotCount + 1;
             _session.StartOfflineWithAI(playerName, _selectedZodiacId, _lastOfflineBotCount, seed);
             ResetGameplayCamera();
         }
@@ -474,11 +488,13 @@ namespace TikTokBattleChaos.Presentation
             // Guarantee victim chair mesh exists at its rotated visual seat before liftoff!
             if (!_chairsByPlayerId.TryGetValue(ev.ActorId, out RocketChair3D victim) || victim == null)
             {
+                int seatTotal = ActiveSeatCount();
                 int vSlot = VisualSeatForSeatSlot(ev.VictimSeatSlot >= 0 ? ev.VictimSeatSlot : 0);
+                GetSeatPose(vSlot, seatTotal, out Vector3 vPos, out float vYaw);
                 GameObject go = new GameObject("VictimCinematicChair");
                 go.transform.SetParent(_chairsRoot, false);
-                go.transform.position = SeatPositions[vSlot];
-                go.transform.rotation = Quaternion.Euler(0f, SeatYaws[vSlot], 0f);
+                go.transform.position = vPos;
+                go.transform.rotation = Quaternion.Euler(0f, vYaw, 0f);
                 victim = go.AddComponent<RocketChair3D>();
                 victim.Build(ev.VictimZodiacId >= 0 ? ev.VictimZodiacId : 0, RocketChairState.BurningFuse1, _charBuilder);
                 _chairsByPlayerId[ev.ActorId] = victim;
@@ -527,17 +543,69 @@ namespace TikTokBattleChaos.Presentation
         }
 
         // ============================================================
-        // 3D ARENA & PER-PLAYER ROTATED SEAT PERSPECTIVE
+        // 3D ARENA & DYNAMIC 2..10-PLAYER CIRCULAR SEAT PERSPECTIVE
         // ============================================================
+        private int ActiveSeatCount()
+        {
+            if (_inShowcaseMode) return 4;
+            if (_pub != null && _pub.Players != null && _pub.Players.Length >= 2)
+                return Mathf.Clamp(_pub.Players.Length, 2, RocketChairGameEngine.MaxSupportedPlayers);
+            return Mathf.Clamp(_selectedPlayerCount, 2, RocketChairGameEngine.MaxSupportedPlayers);
+        }
+
+        private static void GetSeatPose(int visualSlot, int totalSeats, out Vector3 pos, out float yaw)
+        {
+            int n = Mathf.Clamp(totalSeats, 2, RocketChairGameEngine.MaxSupportedPlayers);
+            int s = ((visualSlot % n) + n) % n;
+
+            // Cozy hand-tuned 2..4 seat layout matching our verified camera framing
+            if (n == 2)
+            {
+                pos = s == 0 ? SeatPositions[0] : SeatPositions[2];
+                yaw = s == 0 ? SeatYaws[0] : SeatYaws[2];
+                return;
+            }
+            if (n <= 4)
+            {
+                pos = SeatPositions[s];
+                yaw = SeatYaws[s];
+                return;
+            }
+
+            // Dynamic spacious ellipse for 5..10 players so chairs & rockets never collide!
+            float t = (n - 4) / 6f; // 0 at 4p -> 1 at 10p
+            float rx = Mathf.Lerp(4.55f, 7.10f, t);
+            float rz = Mathf.Lerp(4.40f, 6.35f, t);
+            Vector3 center = new Vector3(0f, 0f, -0.10f);
+
+            // Visual Slot 0 sits at bottom-front (-90°), others arrange clockwise around the table
+            float angleDeg = -90f - (360f * s / n);
+            float rad = angleDeg * Mathf.Deg2Rad;
+            pos = new Vector3(Mathf.Cos(rad) * rx, 0f, center.z + Mathf.Sin(rad) * rz);
+            Vector3 toCenter = (center - pos);
+            toCenter.y = 0f;
+            yaw = toCenter.sqrMagnitude > 0.001f ? Quaternion.LookRotation(toCenter.normalized).eulerAngles.y : 0f;
+        }
+
+        private void UpdateTableScaleForSeatCount(int totalSeats)
+        {
+            float scale = totalSeats <= 4 ? 1f : Mathf.Lerp(1.06f, 1.52f, (Mathf.Clamp(totalSeats, 4, 10) - 4) / 6f);
+            if (_tableRim != null) _tableRim.localScale = new Vector3(5.8f * scale, 0.38f, 4.4f * scale);
+            if (_tableFelt != null) _tableFelt.localScale = new Vector3(5.3f * scale, 0.06f, 3.9f * scale);
+            if (_tableGoldTrim != null) _tableGoldTrim.localScale = new Vector3(2.4f * Mathf.Lerp(1f, scale, 0.55f), 0.025f, 2.4f * Mathf.Lerp(1f, scale, 0.55f));
+            if (_tableCenterInner != null) _tableCenterInner.localScale = new Vector3(2.2f * Mathf.Lerp(1f, scale, 0.55f), 0.02f, 2.2f * Mathf.Lerp(1f, scale, 0.55f));
+        }
+
         private int VisualSeatForSeatSlot(int seatSlot)
         {
+            int n = ActiveSeatCount();
             int localSeat = 0;
             if (_pub != null && _pub.Players != null)
             {
                 var lp = _pub.Players.FirstOrDefault(p => p.Id == LocalPlayerId);
                 if (lp != null) localSeat = lp.SeatSlot;
             }
-            return ((seatSlot - localSeat) % 4 + 4) % 4;
+            return ((seatSlot - localSeat) % n + n) % n;
         }
 
         private void SetupCamera()
@@ -570,13 +638,14 @@ namespace TikTokBattleChaos.Presentation
         private void ApplyChestPovCamera(int seatIdx)
         {
             if (_camera == null) return;
-            int s = ((seatIdx % 4) + 4) % 4;
-            Vector3 seatPos = SeatPositions[s];
-            Vector3 seatFwd = Quaternion.Euler(0f, SeatYaws[s], 0f) * Vector3.forward;
-            Vector3 camPos = seatPos + seatFwd * 0.56f + Vector3.up * 1.92f;
-            Vector3 lookTarget = new Vector3(0f, 1.04f, -0.10f) + seatFwd * 0.55f;
+            int totalSeats = ActiveSeatCount();
+            GetSeatPose(seatIdx, totalSeats, out Vector3 seatPos, out float seatYaw);
+            Vector3 seatFwd = Quaternion.Euler(0f, seatYaw, 0f) * Vector3.forward;
+            float wideT = totalSeats <= 4 ? 0f : Mathf.Clamp01((totalSeats - 4) / 6f);
+            Vector3 camPos = seatPos + seatFwd * Mathf.Lerp(0.56f, 0.42f, wideT) + Vector3.up * Mathf.Lerp(1.92f, 2.45f, wideT);
+            Vector3 lookTarget = new Vector3(0f, Mathf.Lerp(1.04f, 1.15f, wideT), -0.10f) + seatFwd * 0.55f;
 
-            _camera.fieldOfView = 64f;
+            _camera.fieldOfView = Mathf.Lerp(64f, 70f, wideT);
             _camera.backgroundColor = new Color(0.055f, 0.075f, 0.135f);
             _camera.transform.position = camPos;
             _camera.transform.LookAt(lookTarget);
@@ -619,11 +688,11 @@ namespace TikTokBattleChaos.Presentation
             _stageRoot = new GameObject("GheTenLuaStage").transform;
             _stageRoot.SetParent(transform, false);
 
-            AddCyl("ArenaFloor", _stageRoot, new Vector3(0f, -0.22f, 0f), new Vector3(26f, 0.22f, 26f), new Color(0.08f, 0.10f, 0.15f), 0.18f);
-            AddCyl("TableRim", _stageRoot, new Vector3(0f, 0.34f, -0.1f), new Vector3(5.8f, 0.38f, 4.4f), new Color(0.30f, 0.15f, 0.08f), 0.25f);
-            AddCyl("TableFelt", _stageRoot, new Vector3(0f, 0.72f, -0.1f), new Vector3(5.3f, 0.06f, 3.9f), new Color(0.06f, 0.30f, 0.21f), 0.10f);
-            AddCyl("TableGoldTrim", _stageRoot, new Vector3(0f, 0.74f, -0.1f), new Vector3(2.4f, 0.025f, 2.4f), new Color(0.84f, 0.66f, 0.26f), 0.58f);
-            AddCyl("TableCenterInner", _stageRoot, new Vector3(0f, 0.76f, -0.1f), new Vector3(2.2f, 0.02f, 2.2f), new Color(0.07f, 0.33f, 0.23f), 0.12f);
+            AddCyl("ArenaFloor", _stageRoot, new Vector3(0f, -0.22f, 0f), new Vector3(32f, 0.22f, 32f), new Color(0.08f, 0.10f, 0.15f), 0.18f);
+            _tableRim = AddCyl("TableRim", _stageRoot, new Vector3(0f, 0.34f, -0.1f), new Vector3(5.8f, 0.38f, 4.4f), new Color(0.30f, 0.15f, 0.08f), 0.25f).transform;
+            _tableFelt = AddCyl("TableFelt", _stageRoot, new Vector3(0f, 0.72f, -0.1f), new Vector3(5.3f, 0.06f, 3.9f), new Color(0.06f, 0.30f, 0.21f), 0.10f).transform;
+            _tableGoldTrim = AddCyl("TableGoldTrim", _stageRoot, new Vector3(0f, 0.74f, -0.1f), new Vector3(2.4f, 0.025f, 2.4f), new Color(0.84f, 0.66f, 0.26f), 0.58f).transform;
+            _tableCenterInner = AddCyl("TableCenterInner", _stageRoot, new Vector3(0f, 0.76f, -0.1f), new Vector3(2.2f, 0.02f, 2.2f), new Color(0.07f, 0.33f, 0.23f), 0.12f).transform;
 
             // Tall 96-card Draw Deck stack
             for (int i = 0; i < 6; i++)
@@ -643,22 +712,30 @@ namespace TikTokBattleChaos.Presentation
         {
             ClearChairs();
             if (_deckLabel != null) _deckLabel.gameObject.SetActive(false);
-            int[] previewIds = { _selectedZodiacId, 2, 4, 11 };
-            for (int i = 0; i < 4; i++)
+            int total = Mathf.Clamp(_selectedPlayerCount, 2, RocketChairGameEngine.MaxSupportedPlayers);
+            UpdateTableScaleForSeatCount(total);
+            var ids = new List<int> { _selectedZodiacId };
+            for (int z = 0; z < 12 && ids.Count < total; z++)
+                if (z != _selectedZodiacId) ids.Add(z);
+
+            for (int i = 0; i < total; i++)
             {
+                GetSeatPose(i, total, out Vector3 sPos, out float sYaw);
                 GameObject go = new GameObject("HomeChair_" + i);
                 go.transform.SetParent(_chairsRoot, false);
-                go.transform.position = SeatPositions[i];
-                go.transform.rotation = Quaternion.Euler(0f, SeatYaws[i], 0f);
+                go.transform.position = sPos;
+                go.transform.rotation = Quaternion.Euler(0f, sYaw, 0f);
                 RocketChair3D c = go.AddComponent<RocketChair3D>();
-                c.Build(previewIds[i], RocketChairState.Safe, _charBuilder);
+                c.Build(ids[i], RocketChairState.Safe, _charBuilder);
                 c.FaceBadgeToward(_camera);
                 _chairsByPlayerId[i] = c;
             }
             if (_camera != null)
             {
-                _camera.transform.position = new Vector3(0f, 5.2f, -10.8f);
-                _camera.transform.LookAt(new Vector3(0f, 1.5f, 1.5f));
+                float backZ = total <= 4 ? -10.8f : Mathf.Lerp(-11.2f, -15.4f, (total - 4) / 6f);
+                float camY = total <= 4 ? 5.2f : Mathf.Lerp(5.4f, 7.2f, (total - 4) / 6f);
+                _camera.transform.position = new Vector3(0f, camY, backZ);
+                _camera.transform.LookAt(new Vector3(0f, 1.4f, 0.8f));
             }
         }
 
@@ -667,14 +744,18 @@ namespace TikTokBattleChaos.Presentation
             ClearChairs();
             if (_pub == null || _pub.Players == null) return;
 
+            int seatTotal = ActiveSeatCount();
+            UpdateTableScaleForSeatCount(seatTotal);
+
             foreach (RocketPlayerPublicSnapshot p in _pub.Players)
             {
                 if (p.IsEliminated) continue; // Eliminated players leave an EMPTY seat!
                 int vSlot = VisualSeatForSeatSlot(p.SeatSlot);
+                GetSeatPose(vSlot, seatTotal, out Vector3 sPos, out float sYaw);
                 GameObject go = new GameObject($"Chair_P{p.Id}_VSlot{vSlot}");
                 go.transform.SetParent(_chairsRoot, false);
-                go.transform.position = SeatPositions[vSlot];
-                go.transform.rotation = Quaternion.Euler(0f, SeatYaws[vSlot], 0f);
+                go.transform.position = sPos;
+                go.transform.rotation = Quaternion.Euler(0f, sYaw, 0f);
 
                 RocketChair3D chair = go.AddComponent<RocketChair3D>();
                 chair.Build(p.ZodiacId, RocketChairState.Safe, _charBuilder);
@@ -686,13 +767,13 @@ namespace TikTokBattleChaos.Presentation
                 if (p.IsShocked)
                 {
                     _floorRings.Add(AddCyl("ShockRing_" + p.Id, _chairsRoot,
-                        SeatPositions[vSlot] + new Vector3(0f, 0.05f, 0f),
+                        sPos + new Vector3(0f, 0.05f, 0f),
                         new Vector3(2.15f, 0.045f, 2.15f), new Color(0.24f, 0.88f, 1f), 0.7f));
                 }
                 else if (p.IsCurrentTurn)
                 {
                     _floorRings.Add(AddCyl("TurnRing_" + p.Id, _chairsRoot,
-                        SeatPositions[vSlot] + new Vector3(0f, 0.04f, 0f),
+                        sPos + new Vector3(0f, 0.04f, 0f),
                         new Vector3(1.98f, 0.035f, 1.98f), new Color(1f, 0.78f, 0.24f), 0.5f));
                 }
             }
@@ -812,7 +893,7 @@ namespace TikTokBattleChaos.Presentation
             Text titleTxt = MakeStretchText(header.transform, "Title", "GHẾ TÊN LỬA — 12 CON GIÁP", 44,
                 new Vector2(0f, 0.36f), new Vector2(1f, 1f), new Color(1f, 0.82f, 0.30f), TextAnchor.MiddleCenter);
             titleTxt.resizeTextForBestFit = true; titleTxt.resizeTextMinSize = 26; titleTxt.resizeTextMaxSize = 48;
-            Text subTxt = MakeStretchText(header.transform, "Sub", "22 Lá Bài · Bộ 96 Lá · Chơi PC & Điện Thoại · Offline AI · Online & LAN", 18,
+            Text subTxt = MakeStretchText(header.transform, "Sub", "22 Lá Bài · 2–10 Người Chơi · Chơi PC & Điện Thoại · Offline AI · Online & LAN", 18,
                 new Vector2(0f, 0f), new Vector2(1f, 0.38f), new Color(0.76f, 0.94f, 0.90f), TextAnchor.MiddleCenter);
             subTxt.resizeTextForBestFit = true; subTxt.resizeTextMinSize = 12; subTxt.resizeTextMaxSize = 19;
 
@@ -866,60 +947,98 @@ namespace TikTokBattleChaos.Presentation
                 new Vector2(0.03f, 0.05f), new Vector2(0.97f, 0.95f), new Color(1f, 0.93f, 0.78f), TextAnchor.MiddleCenter);
             _selectedZodiacDesc.resizeTextForBestFit = true; _selectedZodiacDesc.resizeTextMinSize = 11; _selectedZodiacDesc.resizeTextMaxSize = 17;
 
-            // RIGHT CARD (41%): Player Name + Big Primary Play CTA + Clean Online/LAN Box!
+            // RIGHT CARD (41%): Player Name + Freely Selectable Player Count (2..10) + Big Primary Play CTA + Online/LAN!
             GameObject rightCard = MakeRoundedPanel(safe.transform, "PlayCard", new Color(0.07f, 0.09f, 0.16f, 0.90f),
                 new Vector2(0.56f, 0.11f), new Vector2(0.97f, 0.83f), Vector2.zero, Vector2.zero, 24,
                 new Color(1f, 0.84f, 0.42f, 0.22f));
 
-            MakeStretchText(rightCard.transform, "NameLbl", "TÊN NGƯỜI CHƠI", 15,
-                new Vector2(0.05f, 0.89f), new Vector2(0.95f, 0.96f), new Color(0.76f, 0.84f, 0.94f), TextAnchor.MiddleLeft);
+            MakeStretchText(rightCard.transform, "NameLbl", "TÊN NGƯỜI CHƠI", 14,
+                new Vector2(0.05f, 0.91f), new Vector2(0.95f, 0.97f), new Color(0.76f, 0.84f, 0.94f), TextAnchor.MiddleLeft);
             _nameInput = MakeAnchoredInput(rightCard.transform, "NameInput", "Người chơi",
-                new Vector2(0.05f, 0.77f), new Vector2(0.95f, 0.88f), "Nhập tên của bạn...");
+                new Vector2(0.05f, 0.81f), new Vector2(0.95f, 0.905f), "Nhập tên của bạn...");
 
-            // GIANT Primary CTA button (thumb-friendly & unmistakable!)
-            Button playMainBtn = MakeAnchoredButton(rightCard.transform, "Start3AI",
-                "▶  CHƠI NGAY (1 vs 3 AI)",
-                new Vector2(0.05f, 0.59f), new Vector2(0.95f, 0.73f),
+            // PLAYER COUNT SELECTOR (2 .. 10 players — [-] N [+] + quick chips 2, 4, 6, 8, 10!)
+            GameObject cntBox = MakeRoundedPanel(rightCard.transform, "PlayerCountBox", new Color(0.05f, 0.07f, 0.13f, 0.90f),
+                new Vector2(0.05f, 0.675f), new Vector2(0.95f, 0.79f), Vector2.zero, Vector2.zero, 16,
+                new Color(1f, 0.82f, 0.34f, 0.34f));
+            MakeStretchText(cntBox.transform, "CntLbl", "SỐ NGƯỜI CHƠI (2–10)", 13,
+                new Vector2(0.03f, 0.56f), new Vector2(0.54f, 0.96f), new Color(1f, 0.86f, 0.44f), TextAnchor.MiddleLeft);
+
+            // [-]  4  [+] stepper on left half
+            MakeAnchoredButton(cntBox.transform, "CntMinus", "−",
+                new Vector2(0.03f, 0.10f), new Vector2(0.145f, 0.54f), new Color(0.24f, 0.28f, 0.40f),
+                () => SelectPlayerCount(_selectedPlayerCount - 1), radius: 10, fontSize: 20);
+            _playerCountText = MakeStretchText(cntBox.transform, "CntValue", $"{_selectedPlayerCount} NGƯỜI", 17,
+                new Vector2(0.155f, 0.08f), new Vector2(0.395f, 0.56f), Color.white, TextAnchor.MiddleCenter);
+            MakeAnchoredButton(cntBox.transform, "CntPlus", "+",
+                new Vector2(0.405f, 0.10f), new Vector2(0.52f, 0.54f), new Color(0.24f, 0.28f, 0.40f),
+                () => SelectPlayerCount(_selectedPlayerCount + 1), radius: 10, fontSize: 20);
+
+            // Quick 1-tap preset chips (2, 4, 6, 8, 10) on right half
+            _presetCountBtns.Clear();
+            int[] presets = { 2, 4, 6, 8, 10 };
+            for (int pi = 0; pi < presets.Length; pi++)
+            {
+                int val = presets[pi];
+                float px0 = 0.545f + pi * 0.088f;
+                float px1 = px0 + 0.080f;
+                bool active = val == _selectedPlayerCount;
+                Button pb = MakeAnchoredButton(cntBox.transform, "Preset_" + val, val.ToString(),
+                    new Vector2(px0, 0.14f), new Vector2(px1, 0.86f),
+                    active ? new Color(0.88f, 0.56f, 0.14f) : new Color(0.16f, 0.19f, 0.28f),
+                    () => SelectPlayerCount(val), radius: 10, fontSize: 15);
+                Image pbdr = UiRoundedStyle.AddBorder(pb.transform,
+                    active ? new Color(1f, 0.90f, 0.38f, 1f) : new Color(1f, 1f, 1f, 0.14f), 10, active ? 3 : 2);
+                _presetCountBtns.Add((val, pb, pbdr));
+            }
+
+            // GIANT Primary CTA button (reflects chosen player count!)
+            Button playMainBtn = MakeAnchoredButton(rightCard.transform, "StartOffline",
+                $"▶  CHƠI NGAY (1 vs {_selectedPlayerCount - 1} AI)",
+                new Vector2(0.05f, 0.525f), new Vector2(0.95f, 0.655f),
                 new Color(0.90f, 0.32f, 0.18f),
-                () => { PlayClick(); StartOfflineMatch(_nameInput.text, _selectedZodiacId, 3); }, radius: 18, fontSize: 23);
+                () => { PlayClick(); StartOfflineMatch(_nameInput.text, _selectedZodiacId, _selectedPlayerCount - 1); }, radius: 18, fontSize: 22);
             UiRoundedStyle.AddBorder(playMainBtn.transform, new Color(1f, 0.86f, 0.42f, 0.85f), 18, 3);
+            _playMainBtnText = playMainBtn.GetComponentInChildren<Text>();
 
-            // Secondary row: Quick 1v1 + 28 Animation Studio
-            MakeAnchoredButton(rightCard.transform, "Start1AI",
-                "ĐẤU NHANH (1v1)",
-                new Vector2(0.05f, 0.45f), new Vector2(0.485f, 0.56f),
+            // Secondary row: Quick 10-player Party Mode + 28 Animation Studio
+            MakeAnchoredButton(rightCard.transform, "Start10Party",
+                "ĐẠI CHIẾN 10 NGƯỜI",
+                new Vector2(0.05f, 0.405f), new Vector2(0.485f, 0.505f),
                 new Color(0.18f, 0.58f, 0.44f),
-                () => { PlayClick(); StartOfflineMatch(_nameInput.text, _selectedZodiacId, 1); }, radius: 14, fontSize: 17);
+                () => { PlayClick(); SelectPlayerCount(10); StartOfflineMatch(_nameInput.text, _selectedZodiacId, 9); }, radius: 14, fontSize: 16);
 
             MakeAnchoredButton(rightCard.transform, "OpenShowcaseBtn",
                 "XEM 28 ANIMATION",
-                new Vector2(0.515f, 0.45f), new Vector2(0.95f, 0.56f),
+                new Vector2(0.515f, 0.405f), new Vector2(0.95f, 0.505f),
                 new Color(0.84f, 0.56f, 0.14f),
-                () => { PlayClick(); ShowAnimationShowcase(); }, radius: 14, fontSize: 17);
+                () => { PlayClick(); ShowAnimationShowcase(); }, radius: 14, fontSize: 16);
 
             // Clean Online / LAN Group Card
             GameObject netBox = MakeRoundedPanel(rightCard.transform, "OnlineBox", new Color(0.05f, 0.07f, 0.13f, 0.88f),
-                new Vector2(0.05f, 0.04f), new Vector2(0.95f, 0.41f), Vector2.zero, Vector2.zero, 18,
+                new Vector2(0.05f, 0.035f), new Vector2(0.95f, 0.385f), Vector2.zero, Vector2.zero, 18,
                 new Color(0.36f, 0.74f, 1f, 0.24f));
-            MakeStretchText(netBox.transform, "NetHdr", "CHƠI ONLINE / LAN CÙNG BẠN BÈ", 15,
+            MakeStretchText(netBox.transform, "NetHdr", "CHƠI ONLINE / LAN CÙNG BẠN BÈ (TỐI ĐA 10 NGƯỜI)", 14,
                 new Vector2(0.04f, 0.80f), new Vector2(0.96f, 0.96f), new Color(0.55f, 0.88f, 1f), TextAnchor.MiddleLeft);
 
-            MakeAnchoredButton(netBox.transform, "CreateOnline",
-                "TẠO PHÒNG ONLINE\n<size=11>(Mã Unity Relay)</size>",
-                new Vector2(0.04f, 0.43f), new Vector2(0.485f, 0.76f),
+            Button createOnlineBtn = MakeAnchoredButton(netBox.transform, "CreateOnline",
+                $"TẠO PHÒNG ONLINE\n<size=11>({_selectedPlayerCount} người · Unity Relay)</size>",
+                new Vector2(0.04f, 0.43f), new Vector2(0.485f, 0.77f),
                 new Color(0.16f, 0.46f, 0.82f),
-                () => { PlayClick(); _session.CreateOnlineRoom(_nameInput.text, _selectedZodiacId); }, radius: 14, fontSize: 16);
+                () => { PlayClick(); _session.CreateOnlineRoom(_nameInput.text, _selectedZodiacId, _selectedPlayerCount); }, radius: 14, fontSize: 15);
+            _createOnlineBtnText = createOnlineBtn.GetComponentInChildren<Text>();
 
-            MakeAnchoredButton(netBox.transform, "CreateLan",
-                "TẠO PHÒNG LAN\n<size=11>(Cùng Wi-Fi)</size>",
-                new Vector2(0.515f, 0.43f), new Vector2(0.96f, 0.76f),
+            Button createLanBtn = MakeAnchoredButton(netBox.transform, "CreateLan",
+                $"TẠO PHÒNG LAN\n<size=11>({_selectedPlayerCount} người · Cùng Wi-Fi)</size>",
+                new Vector2(0.515f, 0.43f), new Vector2(0.96f, 0.77f),
                 new Color(0.40f, 0.30f, 0.74f),
-                () => { PlayClick(); _session.CreateLanRoom(_nameInput.text, _selectedZodiacId); }, radius: 14, fontSize: 16);
+                () => { PlayClick(); _session.CreateLanRoom(_nameInput.text, _selectedZodiacId, _selectedPlayerCount); }, radius: 14, fontSize: 15);
+            _createLanBtnText = createLanBtn.GetComponentInChildren<Text>();
 
             _roomCodeInput = MakeAnchoredInput(netBox.transform, "RoomCodeInput", "",
-                new Vector2(0.04f, 0.08f), new Vector2(0.64f, 0.37f), "Nhập Mã Phòng hoặc IP Wi-Fi...");
+                new Vector2(0.04f, 0.07f), new Vector2(0.64f, 0.37f), "Nhập Mã Phòng hoặc IP Wi-Fi...");
             MakeAnchoredButton(netBox.transform, "JoinRoomBtn", "VÀO PHÒNG",
-                new Vector2(0.66f, 0.08f), new Vector2(0.96f, 0.37f),
+                new Vector2(0.66f, 0.07f), new Vector2(0.96f, 0.37f),
                 new Color(0.20f, 0.62f, 0.54f),
                 () => { PlayClick(); _session.JoinOnlineRoom(_nameInput.text, _roomCodeInput.text, _selectedZodiacId); }, radius: 14, fontSize: 16);
 
@@ -1092,6 +1211,7 @@ namespace TikTokBattleChaos.Presentation
         private void SetupShowcaseStage()
         {
             ClearChairs();
+            UpdateTableScaleForSeatCount(4);
             int[] ids = { _selectedZodiacId, 11, 6, 0 }; // Local zodiac, Hợi (fuse 2), Ngọ (fuse 1), Tý (oiled)
             for (int i = 0; i < 4; i++)
             {
@@ -1166,12 +1286,12 @@ namespace TikTokBattleChaos.Presentation
             srt.offsetMin = Vector2.zero; srt.offsetMax = Vector2.zero;
             safe.AddComponent<SafeAreaFitter>().Apply();
 
-            MakeStretchText(safe.transform, "LobbyTitle", "PHÒNG CHỜ ONLINE — GHẾ TÊN LỬA", 34,
-                new Vector2(0.05f, 0.88f), new Vector2(0.95f, 0.97f), new Color(1f, 0.82f, 0.30f), TextAnchor.MiddleCenter);
+            _lobbyTitleText = MakeStretchText(safe.transform, "LobbyTitle", "PHÒNG CHỜ ONLINE — GHẾ TÊN LỬA", 32,
+                new Vector2(0.05f, 0.89f), new Vector2(0.95f, 0.97f), new Color(1f, 0.82f, 0.30f), TextAnchor.MiddleCenter);
 
             // Room Code Banner + Big Copy Button
             GameObject codeBar = MakeRoundedPanel(safe.transform, "RoomCodeBar", new Color(0.08f, 0.11f, 0.20f, 0.94f),
-                new Vector2(0.20f, 0.78f), new Vector2(0.80f, 0.87f), Vector2.zero, Vector2.zero, 18,
+                new Vector2(0.20f, 0.79f), new Vector2(0.80f, 0.88f), Vector2.zero, Vector2.zero, 18,
                 new Color(0.38f, 0.92f, 0.82f, 0.45f));
             _lobbyCodeText = MakeStretchText(codeBar.transform, "RoomCodeLbl", "MÃ PHÒNG: ---", 26,
                 new Vector2(0.04f, 0.08f), new Vector2(0.70f, 0.92f), new Color(0.45f, 0.96f, 0.86f), TextAnchor.MiddleCenter);
@@ -1187,16 +1307,17 @@ namespace TikTokBattleChaos.Presentation
                     }
                 }, radius: 14, fontSize: 16);
 
-            // 4 Player Slots Container (responsive horizontal row)
+            // Dynamic 2..10 Player Slots Container (clean 1-row or 2-row GridLayout!)
             GameObject slotsGo = new GameObject("LobbySlots");
             slotsGo.transform.SetParent(safe.transform, false);
             _lobbySlotsRoot = slotsGo.AddComponent<RectTransform>();
-            _lobbySlotsRoot.anchorMin = new Vector2(0.05f, 0.56f);
-            _lobbySlotsRoot.anchorMax = new Vector2(0.95f, 0.75f);
+            _lobbySlotsRoot.anchorMin = new Vector2(0.04f, 0.53f);
+            _lobbySlotsRoot.anchorMax = new Vector2(0.96f, 0.77f);
             _lobbySlotsRoot.offsetMin = Vector2.zero; _lobbySlotsRoot.offsetMax = Vector2.zero;
-            HorizontalLayoutGroup slotHlg = slotsGo.AddComponent<HorizontalLayoutGroup>();
-            slotHlg.spacing = 14f; slotHlg.childControlWidth = true; slotHlg.childControlHeight = true;
-            slotHlg.childForceExpandWidth = true; slotHlg.childForceExpandHeight = true;
+            GridLayoutGroup slotGrid = slotsGo.AddComponent<GridLayoutGroup>();
+            slotGrid.cellSize = new Vector2(268f, 92f);
+            slotGrid.spacing = new Vector2(10f, 10f);
+            slotGrid.childAlignment = TextAnchor.MiddleCenter;
 
             // Host / Player Actions Row
             GameObject actRow = new GameObject("LobbyActions");
@@ -1315,6 +1436,24 @@ namespace TikTokBattleChaos.Presentation
                 pill.SetActive(false);
             }
 
+            // 3b. Compact Touch-Scrollable Opponent Strip for 5..10 Player Matches (zero clutter over 3D plush circle!)
+            _multiOppStripObj = MakeRoundedPanel(_gamePanel.transform, "MultiOppStrip", new Color(0.04f, 0.06f, 0.11f, 0.72f),
+                new Vector2(0.015f, 1f), new Vector2(0.985f, 1f), new Vector2(0f, -168f), new Vector2(0f, -114f), 16,
+                new Color(1f, 1f, 1f, 0.10f));
+            CreateScrollView(_multiOppStripObj.transform, "OppStripScroll",
+                Vector2.zero, Vector2.one, new Vector2(8f, 4f), new Vector2(-8f, -4f),
+                horizontal: true, vertical: false, out _multiOppStripContent);
+            HorizontalLayoutGroup ohlg = _multiOppStripContent.gameObject.AddComponent<HorizontalLayoutGroup>();
+            ohlg.spacing = 6f;
+            ohlg.padding = new RectOffset(6, 6, 2, 2);
+            ohlg.childAlignment = TextAnchor.MiddleCenter;
+            ohlg.childControlWidth = false; ohlg.childControlHeight = false;
+            ohlg.childForceExpandWidth = false; ohlg.childForceExpandHeight = false;
+            ContentSizeFitter ocsf = _multiOppStripContent.gameObject.AddComponent<ContentSizeFitter>();
+            ocsf.horizontalFit = ContentSizeFitter.FitMode.PreferredSize;
+            ocsf.verticalFit = ContentSizeFitter.FitMode.Unconstrained;
+            _multiOppStripObj.SetActive(false);
+
             // 4. Compact Rounded In-Game Chat Drawer
             _ingameChatPanel = MakeRoundedPanel(_gamePanel.transform, "IngameChat", new Color(0.05f, 0.07f, 0.14f, 0.94f),
                 new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-416f, -396f), new Vector2(-14f, -76f), 18,
@@ -1419,24 +1558,24 @@ namespace TikTokBattleChaos.Presentation
                 }, radius: 16, fontSize: 18);
             _fireTakeFuseBtnText = takeFuseBtn.GetComponentInChildren<Text>();
 
-            // 3. TARGET PICKER PANEL
+            // 3. TARGET PICKER PANEL (Vertical ScrollView -> comfortably lists up to 9 opponents on phone & PC!)
             _targetPickerPanel = MakeRoundedPanel(_safeRoot, "TargetPicker", new Color(0.07f, 0.09f, 0.17f, 0.97f),
-                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-360f, -195f), new Vector2(360f, 195f), 24,
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-370f, -230f), new Vector2(370f, 230f), 24,
                 new Color(1f, 0.82f, 0.32f, 0.72f));
-            _targetPickerTitle = MakeStretchText(_targetPickerPanel.transform, "TargetTitle", "CHỌN MỤC TIÊU", 23,
-                new Vector2(0.04f, 0.80f), new Vector2(0.96f, 0.96f), new Color(1f, 0.84f, 0.32f), TextAnchor.MiddleCenter);
-            _targetPickerTitle.resizeTextForBestFit = true; _targetPickerTitle.resizeTextMinSize = 15; _targetPickerTitle.resizeTextMaxSize = 24;
-            GameObject listGo = new GameObject("TargetButtons");
-            listGo.transform.SetParent(_targetPickerPanel.transform, false);
-            _targetButtonList = listGo.AddComponent<RectTransform>();
-            _targetButtonList.anchorMin = new Vector2(0.06f, 0.24f);
-            _targetButtonList.anchorMax = new Vector2(0.94f, 0.78f);
-            _targetButtonList.offsetMin = Vector2.zero; _targetButtonList.offsetMax = Vector2.zero;
-            VerticalLayoutGroup tvlg = listGo.AddComponent<VerticalLayoutGroup>();
-            tvlg.spacing = 10f; tvlg.childControlWidth = true; tvlg.childControlHeight = true;
-            tvlg.childForceExpandWidth = true; tvlg.childForceExpandHeight = true;
+            _targetPickerTitle = MakeStretchText(_targetPickerPanel.transform, "TargetTitle", "CHỌN MỤC TIÊU", 22,
+                new Vector2(0.04f, 0.84f), new Vector2(0.96f, 0.96f), new Color(1f, 0.84f, 0.32f), TextAnchor.MiddleCenter);
+            _targetPickerTitle.resizeTextForBestFit = true; _targetPickerTitle.resizeTextMinSize = 14; _targetPickerTitle.resizeTextMaxSize = 23;
+            CreateScrollView(_targetPickerPanel.transform, "TargetScroll",
+                new Vector2(0.05f, 0.21f), new Vector2(0.95f, 0.82f), Vector2.zero, Vector2.zero,
+                horizontal: false, vertical: true, out _targetButtonList);
+            VerticalLayoutGroup tvlg = _targetButtonList.gameObject.AddComponent<VerticalLayoutGroup>();
+            tvlg.spacing = 8f; tvlg.padding = new RectOffset(4, 4, 4, 4);
+            tvlg.childControlWidth = true; tvlg.childControlHeight = false;
+            tvlg.childForceExpandWidth = true; tvlg.childForceExpandHeight = false;
+            ContentSizeFitter tcsf = _targetButtonList.gameObject.AddComponent<ContentSizeFitter>();
+            tcsf.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
             MakeAnchoredButton(_targetPickerPanel.transform, "CancelTarget", "HỦY",
-                new Vector2(0.32f, 0.05f), new Vector2(0.68f, 0.19f), new Color(0.34f, 0.22f, 0.26f),
+                new Vector2(0.32f, 0.04f), new Vector2(0.68f, 0.17f), new Color(0.34f, 0.22f, 0.26f),
                 () => { PlayClick(); _targetPickerPanel.SetActive(false); }, radius: 14, fontSize: 17);
 
             // 4. UNIVERSAL INTERACTIVE CARD CHOICE POPUP (Scrollable Horizontal Row -> thumb-friendly for 10+ cards!)
@@ -1512,7 +1651,21 @@ namespace TikTokBattleChaos.Presentation
                 SafeDestroy(_lobbySlotsRoot.GetChild(i).gameObject);
 
             var players = _pub.Players ?? Array.Empty<RocketPlayerPublicSnapshot>();
-            for (int i = 0; i < 4; i++)
+            int maxSlots = Mathf.Clamp(_pub.MaxRoomPlayers > 0 ? _pub.MaxRoomPlayers : (_session != null ? _session.RoomMaxPlayers : _selectedPlayerCount),
+                RocketChairGameEngine.MinSupportedPlayers, RocketChairGameEngine.MaxSupportedPlayers);
+            if (_lobbyTitleText != null)
+                _lobbyTitleText.text = $"PHÒNG CHỜ ONLINE ({players.Length}/{maxSlots} NGƯỜI)";
+
+            GridLayoutGroup slotGrid = _lobbySlotsRoot.GetComponent<GridLayoutGroup>();
+            if (slotGrid != null)
+            {
+                bool twoRows = maxSlots > 5;
+                int cols = twoRows ? Mathf.CeilToInt(maxSlots / 2f) : maxSlots;
+                float cw = Mathf.Clamp((1380f - (cols - 1) * 10f) / Mathf.Max(1, cols), 220f, 310f);
+                slotGrid.cellSize = new Vector2(cw, twoRows ? 88f : 138f);
+            }
+
+            for (int i = 0; i < maxSlots; i++)
             {
                 RocketPlayerPublicSnapshot p = i < players.Length ? players[i] : null;
                 Color bg = p != null ? Color.Lerp(ZodiacCharacterCatalog.PedestalAccent(p.ZodiacId), Color.black, 0.44f) : new Color(0.10f, 0.12f, 0.19f, 0.88f);
@@ -1520,13 +1673,13 @@ namespace TikTokBattleChaos.Presentation
                 card.transform.SetParent(_lobbySlotsRoot, false);
                 card.AddComponent<RectTransform>();
                 Image img = card.AddComponent<Image>();
-                UiRoundedStyle.ApplyRounded(img, bg, 18);
-                UiRoundedStyle.AddBorder(card.transform, p != null ? new Color(1f, 0.86f, 0.42f, 0.55f) : new Color(1f, 1f, 1f, 0.14f), 18, 3);
+                UiRoundedStyle.ApplyRounded(img, bg, 16);
+                UiRoundedStyle.AddBorder(card.transform, p != null ? new Color(1f, 0.86f, 0.42f, 0.55f) : new Color(1f, 1f, 1f, 0.14f), 16, 3);
                 string txt = p != null
-                    ? $"<b>{p.Name}</b>\n{ZodiacCharacterCatalog.AnimalLabel(p.ZodiacId)}\n<size=13>{(p.IsBot ? "AI Bot" : (p.Id == 0 ? "Chủ phòng" : "Người chơi"))}</size>"
-                    : "<color=#8899AA>Ghế trống\n(Đang chờ...)</color>";
-                Text t = MakeStretchText(card.transform, "Txt", txt, 18, new Vector2(0.05f, 0.06f), new Vector2(0.95f, 0.94f), Color.white, TextAnchor.MiddleCenter);
-                t.resizeTextForBestFit = true; t.resizeTextMinSize = 12; t.resizeTextMaxSize = 19;
+                    ? $"<b>{p.Name}</b>\n{ZodiacCharacterCatalog.AnimalLabel(p.ZodiacId)}\n<size=12>{(p.IsBot ? "AI Bot" : (p.Id == 0 ? "Chủ phòng" : "Người chơi"))}</size>"
+                    : $"<color=#8899AA>Ghế #{i + 1}\n(Đang chờ...)</color>";
+                Text t = MakeStretchText(card.transform, "Txt", txt, 16, new Vector2(0.05f, 0.06f), new Vector2(0.95f, 0.94f), Color.white, TextAnchor.MiddleCenter);
+                t.resizeTextForBestFit = true; t.resizeTextMinSize = 11; t.resizeTextMaxSize = 17;
             }
 
             if (_lobbyAddBotBtn != null) _lobbyAddBotBtn.gameObject.SetActive(_session != null && _session.CanAddBot);
@@ -1577,37 +1730,93 @@ namespace TikTokBattleChaos.Presentation
 
             if (!_isBusyAnimating) _statusBanner.text = _pub.LastMessage;
 
-            // Update 3 opponent HUD pills mapped to visual seats 1, 2, 3!
+            // Update opponent HUD:
+            //   - 2..4 players: sleek spatial Left / Top / Right edge cards
+            //   - 5..10 players: compact touch-scrollable top strip showing ALL up to 9 opponents cleanly!
             for (int i = 0; i < 3; i++)
                 if (_opponentPills[i] != null) _opponentPills[i].transform.parent.gameObject.SetActive(false);
 
-            foreach (RocketPlayerPublicSnapshot p in _pub.Players)
+            bool useMultiStrip = _pub.Players.Length > 4;
+            if (_multiOppStripObj != null) _multiOppStripObj.SetActive(useMultiStrip);
+
+            if (useMultiStrip && _multiOppStripContent != null)
             {
-                if (p.Id == myId) continue;
-                int vSlot = VisualSeatForSeatSlot(p.SeatSlot);
-                if (vSlot < 1 || vSlot > 3) continue;
-                Text pillTxt = _opponentPills[vSlot - 1];
-                if (pillTxt == null) continue;
-                pillTxt.transform.parent.gameObject.SetActive(true);
-                Image bdr = _opponentBorders[vSlot - 1];
-                if (bdr != null)
+                for (int i = _multiOppStripContent.childCount - 1; i >= 0; i--)
+                    SafeDestroy(_multiOppStripContent.GetChild(i).gameObject);
+
+                var orderedOpps = _pub.Players
+                    .Where(p => p.Id != myId)
+                    .OrderBy(p => VisualSeatForSeatSlot(p.SeatSlot))
+                    .ToList();
+
+                float chipWidth = orderedOpps.Count >= 8 ? 156f : 176f;
+                foreach (RocketPlayerPublicSnapshot p in orderedOpps)
                 {
-                    bdr.color = p.IsEliminated ? new Color(0.4f, 0.4f, 0.45f, 0.25f)
-                        : (p.IsCurrentTurn ? new Color(1f, 0.84f, 0.28f, 0.95f)
-                        : (p.FuseTurns > 0 ? new Color(1f, 0.36f, 0.20f, 0.80f) : new Color(1f, 1f, 1f, 0.18f)));
+                    GameObject chip = new GameObject("OppChip_" + p.Id);
+                    chip.transform.SetParent(_multiOppStripContent, false);
+                    RectTransform crt = chip.AddComponent<RectTransform>();
+                    crt.sizeDelta = new Vector2(chipWidth, 44f);
+                    LayoutElement le = chip.AddComponent<LayoutElement>();
+                    le.preferredWidth = chipWidth; le.preferredHeight = 44f;
+
+                    Color bg = p.IsEliminated
+                        ? new Color(0.10f, 0.11f, 0.15f, 0.65f)
+                        : (p.IsCurrentTurn ? new Color(0.16f, 0.18f, 0.10f, 0.94f) : new Color(0.08f, 0.10f, 0.18f, 0.90f));
+                    Image img = chip.AddComponent<Image>();
+                    UiRoundedStyle.ApplyRounded(img, bg, 12);
+                    Color bCol = p.IsEliminated ? new Color(0.4f, 0.4f, 0.45f, 0.25f)
+                        : (p.IsCurrentTurn ? new Color(1f, 0.84f, 0.28f, 0.96f)
+                        : (p.FuseTurns > 0 ? new Color(1f, 0.36f, 0.20f, 0.86f) : new Color(1f, 1f, 1f, 0.18f)));
+                    UiRoundedStyle.AddBorder(chip.transform, bCol, 12, p.IsCurrentTurn ? 3 : 2);
+
+                    string txt;
+                    if (p.IsEliminated)
+                        txt = $"<color=#8890A0>{p.Name} (PHÓNG)</color>";
+                    else
+                    {
+                        string st = "";
+                        if (p.FuseTurns > 0) st += $" <color=#FF6B4A>N{p.FuseTurns}</color>";
+                        if (p.IsOiled) st += " <color=#FFB84A>DẦU</color>";
+                        if (p.IsShocked) st += " <color=#4CE8FF>ĐIỆN</color>";
+                        string star = p.IsCurrentTurn ? "▶ " : "";
+                        txt = $"{star}<b>{p.Name}</b>\n<size=11>{p.HandCount} lá{st}</size>";
+                    }
+                    Text ct = MakeStretchText(chip.transform, "Txt", txt, 13, new Vector2(0.05f, 0.05f), new Vector2(0.95f, 0.95f), Color.white, TextAnchor.MiddleCenter);
+                    ct.resizeTextForBestFit = true; ct.resizeTextMinSize = 10; ct.resizeTextMaxSize = 13;
                 }
-                if (p.IsEliminated)
+            }
+            else
+            {
+                foreach (RocketPlayerPublicSnapshot p in _pub.Players)
                 {
-                    pillTxt.text = $"<color=#8890A0>{p.Name}\n(ĐÃ PHÓNG!)</color>";
-                }
-                else
-                {
-                    string st = "";
-                    if (p.FuseTurns > 0) st += $" <color=#FF6B4A>NGÒI:{p.FuseTurns}</color>";
-                    if (p.IsOiled) st += " <color=#FFB84A>DẦU!</color>";
-                    if (p.IsShocked) st += " <color=#4CE8FF>ĐIỆN!</color>";
-                    string turnStar = p.IsCurrentTurn ? "▶ " : "";
-                    pillTxt.text = $"{turnStar}<b>{p.Name}</b> ({ZodiacCharacterCatalog.AnimalLabel(p.ZodiacId)})\n{p.HandCount} lá{st}";
+                    if (p.Id == myId) continue;
+                    int vSlot = VisualSeatForSeatSlot(p.SeatSlot);
+                    // For 2-player duel, map opponent cleanly to Top pill (slot 2 -> index 1)
+                    int pillIdx = _pub.Players.Length == 2 ? 1 : (vSlot - 1);
+                    if (pillIdx < 0 || pillIdx > 2) continue;
+                    Text pillTxt = _opponentPills[pillIdx];
+                    if (pillTxt == null) continue;
+                    pillTxt.transform.parent.gameObject.SetActive(true);
+                    Image bdr = _opponentBorders[pillIdx];
+                    if (bdr != null)
+                    {
+                        bdr.color = p.IsEliminated ? new Color(0.4f, 0.4f, 0.45f, 0.25f)
+                            : (p.IsCurrentTurn ? new Color(1f, 0.84f, 0.28f, 0.95f)
+                            : (p.FuseTurns > 0 ? new Color(1f, 0.36f, 0.20f, 0.80f) : new Color(1f, 1f, 1f, 0.18f)));
+                    }
+                    if (p.IsEliminated)
+                    {
+                        pillTxt.text = $"<color=#8890A0>{p.Name}\n(ĐÃ PHÓNG!)</color>";
+                    }
+                    else
+                    {
+                        string st = "";
+                        if (p.FuseTurns > 0) st += $" <color=#FF6B4A>NGÒI:{p.FuseTurns}</color>";
+                        if (p.IsOiled) st += " <color=#FFB84A>DẦU!</color>";
+                        if (p.IsShocked) st += " <color=#4CE8FF>ĐIỆN!</color>";
+                        string turnStar = p.IsCurrentTurn ? "▶ " : "";
+                        pillTxt.text = $"{turnStar}<b>{p.Name}</b> ({ZodiacCharacterCatalog.AnimalLabel(p.ZodiacId)})\n{p.HandCount} lá{st}";
+                    }
                 }
             }
 
@@ -1933,6 +2142,30 @@ namespace TikTokBattleChaos.Presentation
         // ============================================================
         // USER INPUT ACTIONS
         // ============================================================
+        public void SelectPlayerCount(int count)
+        {
+            PlayClick();
+            _selectedPlayerCount = Mathf.Clamp(count, RocketChairGameEngine.MinSupportedPlayers, RocketChairGameEngine.MaxSupportedPlayers);
+            if (_playerCountText != null) _playerCountText.text = $"{_selectedPlayerCount} NGƯỜI";
+            if (_playMainBtnText != null) _playMainBtnText.text = $"▶  CHƠI NGAY (1 vs {_selectedPlayerCount - 1} AI)";
+            if (_createOnlineBtnText != null) _createOnlineBtnText.text = $"TẠO PHÒNG ONLINE\n<size=11>({_selectedPlayerCount} người · Unity Relay)</size>";
+            if (_createLanBtnText != null) _createLanBtnText.text = $"TẠO PHÒNG LAN\n<size=11>({_selectedPlayerCount} người · Cùng Wi-Fi)</size>";
+            for (int i = 0; i < _presetCountBtns.Count; i++)
+            {
+                var item = _presetCountBtns[i];
+                bool active = item.count == _selectedPlayerCount;
+                if (item.btn != null)
+                    item.btn.GetComponent<Image>().color = active ? new Color(0.88f, 0.56f, 0.14f) : new Color(0.16f, 0.19f, 0.28f);
+                if (item.border != null)
+                {
+                    item.border.color = active ? new Color(1f, 0.90f, 0.38f, 1f) : new Color(1f, 1f, 1f, 0.14f);
+                    item.border.sprite = UiRoundedStyle.GetOutlineSprite(10, active ? 3 : 2);
+                }
+            }
+            if (_homePanel != null && _homePanel.activeSelf)
+                BuildHomePreviewChairs();
+        }
+
         private void SelectZodiac(int id)
         {
             PlayClick();
@@ -2006,7 +2239,7 @@ namespace TikTokBattleChaos.Presentation
                     string tags = $" · {t.HandCount} lá";
                     if (t.FuseTurns > 0) tags += $" · NGÒI {t.FuseTurns}";
                     if (t.IsOiled) tags += " · DÍNH DẦU";
-                    MakeLayoutButton(_targetButtonList, "T_" + tid, $"<b>{t.Name}</b> ({ZodiacCharacterCatalog.AnimalLabel(t.ZodiacId)}){tags}",
+                    Button tb = MakeLayoutButton(_targetButtonList, "T_" + tid, $"<b>{t.Name}</b> ({ZodiacCharacterCatalog.AnimalLabel(t.ZodiacId)}){tags}",
                         t.FuseTurns > 0 || t.IsOiled ? new Color(0.86f, 0.28f, 0.18f) : new Color(0.20f, 0.40f, 0.62f),
                         () =>
                         {
@@ -2014,6 +2247,9 @@ namespace TikTokBattleChaos.Presentation
                             _targetPickerPanel.SetActive(false);
                             _session.RequestPlayCard(_pendingTargetCardId, tid);
                         }, radius: 14);
+                    LayoutElement tle = tb.gameObject.AddComponent<LayoutElement>();
+                    tle.preferredHeight = 54f;
+                    tle.minHeight = 52f;
                 }
                 _targetPickerPanel.SetActive(true);
                 return;

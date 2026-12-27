@@ -345,6 +345,7 @@ namespace TikTokBattleChaos.Core
     {
         public int Phase;
         public string RoomCode;
+        public int MaxRoomPlayers;
         public int CurrentPlayerId;
         public int PlayDirection;
         public int DrawPileCount;
@@ -408,8 +409,17 @@ namespace TikTokBattleChaos.Core
     /// </summary>
     public sealed class RocketChairGameEngine
     {
+        public const int MinSupportedPlayers = 2;
+        public const int MaxSupportedPlayers = 10;
         public const int DefaultFuseTurns = 2;
         public const float DefaultReactionWindowSeconds = 4.2f;
+
+        private int _maxRoomPlayers = MaxSupportedPlayers;
+        public int MaxRoomPlayers
+        {
+            get => _maxRoomPlayers;
+            set => _maxRoomPlayers = Mathf.Clamp(value, MinSupportedPlayers, MaxSupportedPlayers);
+        }
 
         public readonly List<RocketPlayerState> Players = new List<RocketPlayerState>();
         public readonly List<RocketCard> DrawPile = new List<RocketCard>();
@@ -496,7 +506,7 @@ namespace TikTokBattleChaos.Core
                 existing.ZodiacId = NormalizeZodiac(zodiacId);
                 return existing;
             }
-            if (Phase != RocketGamePhase.Lobby || Players.Count >= 4) return null;
+            if (Phase != RocketGamePhase.Lobby || Players.Count >= _maxRoomPlayers) return null;
 
             int newId = Players.Count;
             var p = new RocketPlayerState
@@ -540,16 +550,17 @@ namespace TikTokBattleChaos.Core
         public void StartNewOfflineMatch(string humanName, int humanZodiacId, int botCount = 3, int? deterministicSeed = null)
         {
             ResetToLobby();
+            int bots = Mathf.Clamp(botCount, 1, MaxSupportedPlayers - 1);
+            MaxRoomPlayers = bots + 1;
             _rng = new RocketRng(deterministicSeed);
             int normZ = NormalizeZodiac(humanZodiacId);
             AddLobbyPlayer("local_human", string.IsNullOrWhiteSpace(humanName) ? "Bạn" : humanName, normZ, false);
 
             List<int> pool = Enumerable.Range(0, 12).Where(z => z != normZ).ToList();
             _rng.Shuffle(pool);
-            int bots = Mathf.Clamp(botCount, 1, 3);
             for (int i = 0; i < bots; i++)
             {
-                int z = pool[i];
+                int z = pool[i % pool.Count];
                 AddLobbyPlayer($"bot_{i + 1}", $"{ZodiacShortName(z)} (AI)", z, true);
             }
             StartMatchFromLobby(deterministicSeed);
@@ -620,49 +631,61 @@ namespace TikTokBattleChaos.Core
         }
 
         /// <summary>
-        /// Builds the large, balanced ~96-card deck (84 action cards + 12 hazards for 4 players).
+        /// Builds the large, balanced deck that scales smoothly from 2 up to 10 players:
+        ///   - 2–4 players: classic ~96-card deck (84 action cards + hazards)
+        ///   - 5–7 players: 2x scaled action deck (~175 cards) so draw pile stays rich after dealing
+        ///   - 8–10 players: 3x scaled action deck (~255 cards) with guaranteed 1 DapLua per player!
         /// On refill, pushes a fresh CSPRNG-shuffled deck up from under the table trapdoor!
         /// </summary>
         private void BuildBalancedActionDeck(bool forRefill)
         {
-            // Survival & Counters
-            AddCards(RocketCardType.DapLua, forRefill ? 4 : 8); // 4 dealt + 4 in pile initially
-            AddCards(RocketCardType.TamXaPhong, 6);
-            AddCards(RocketCardType.DuCuuSinh, 3);
+            int activeCount = forRefill ? Mathf.Max(2, AliveCount) : Mathf.Max(2, Players.Count);
+            int mult = activeCount <= 4 ? 1 : (activeCount <= 7 ? 2 : 3);
 
-            // 5 meme Cancel variants + 1 extra STOP = 6 cards
-            for (int v = 0; v < 5; v++) DrawPile.Add(NewCard(RocketCardType.ChanDon, v));
-            DrawPile.Add(NewCard(RocketCardType.ChanDon, 3)); // extra STOP!
+            // Survival & Counters (guarantee every player gets 1 starting DapLua + extra in draw pile!)
+            int dapCount = forRefill
+                ? Mathf.Max(4, activeCount)
+                : (activeCount <= 4 ? 8 : activeCount + Mathf.Max(4, activeCount / 2 + 2));
+            AddCards(RocketCardType.DapLua, dapCount);
+            AddCards(RocketCardType.TamXaPhong, 6 * mult);
+            AddCards(RocketCardType.DuCuuSinh, 3 * mult);
 
-            // 3 Counter variants = 5 cards
-            DrawPile.Add(NewCard(RocketCardType.PhanDon, 0));
-            DrawPile.Add(NewCard(RocketCardType.PhanDon, 0));
-            DrawPile.Add(NewCard(RocketCardType.PhanDon, 1));
-            DrawPile.Add(NewCard(RocketCardType.PhanDon, 1));
-            DrawPile.Add(NewCard(RocketCardType.PhanDon, 2));
+            for (int m = 0; m < mult; m++)
+            {
+                // 5 meme Cancel variants + 1 extra STOP = 6 cards per set
+                for (int v = 0; v < 5; v++) DrawPile.Add(NewCard(RocketCardType.ChanDon, v));
+                DrawPile.Add(NewCard(RocketCardType.ChanDon, 3)); // extra STOP!
+
+                // 3 Counter variants = 5 cards per set
+                DrawPile.Add(NewCard(RocketCardType.PhanDon, 0));
+                DrawPile.Add(NewCard(RocketCardType.PhanDon, 0));
+                DrawPile.Add(NewCard(RocketCardType.PhanDon, 1));
+                DrawPile.Add(NewCard(RocketCardType.PhanDon, 1));
+                DrawPile.Add(NewCard(RocketCardType.PhanDon, 2));
+            }
 
             // Attacks & Disaster
-            AddCards(RocketCardType.NiemVuiNhanDoi, 5);
-            AddCards(RocketCardType.PhatSungBatNgo, 4);
-            AddCards(RocketCardType.ChichDien, 3);
-            AddCards(RocketCardType.HoiChieuTroiMua, 3);
+            AddCards(RocketCardType.NiemVuiNhanDoi, 5 * mult);
+            AddCards(RocketCardType.PhatSungBatNgo, 4 * mult);
+            AddCards(RocketCardType.ChichDien, 3 * mult);
+            AddCards(RocketCardType.HoiChieuTroiMua, 3 * mult);
 
             // Pressure, Skip & Control
-            AddCards(RocketCardType.QuatGio, 4);
-            AddCards(RocketCardType.AiBietGiDau, 6);
-            AddCards(RocketCardType.DaoChieu, 4);
-            AddCards(RocketCardType.XaoTronTuongLai, 5);
-            AddCards(RocketCardType.MoKimDayBe, 4);
+            AddCards(RocketCardType.QuatGio, 4 * mult);
+            AddCards(RocketCardType.AiBietGiDau, 6 * mult);
+            AddCards(RocketCardType.DaoChieu, 4 * mult);
+            AddCards(RocketCardType.XaoTronTuongLai, 5 * mult);
+            AddCards(RocketCardType.MoKimDayBe, 4 * mult);
 
             // 3 Steal tiers
-            AddCards(RocketCardType.AnMay, 4);
-            AddCards(RocketCardType.NhamMatChonBua, 3);
-            AddCards(RocketCardType.MuonTho, 2);
+            AddCards(RocketCardType.AnMay, 4 * mult);
+            AddCards(RocketCardType.NhamMatChonBua, 3 * mult);
+            AddCards(RocketCardType.MuonTho, 2 * mult);
 
             // 3 Peek tiers
-            AddCards(RocketCardType.ThienNhan, 3);
-            AddCards(RocketCardType.TietLoCoDuyen, 3);
-            AddCards(RocketCardType.ChonVuiKhoBau, 3);
+            AddCards(RocketCardType.ThienNhan, 3 * mult);
+            AddCards(RocketCardType.TietLoCoDuyen, 3 * mult);
+            AddCards(RocketCardType.ChonVuiKhoBau, 3 * mult);
 
             if (forRefill)
             {
@@ -1731,7 +1754,8 @@ namespace TikTokBattleChaos.Core
         private void AdvanceToNextAliveFrom(int seatSlot)
         {
             int currentSeat = seatSlot;
-            for (int guard = 0; guard < 4; guard++)
+            int maxSteps = Mathf.Max(Players.Count, 1);
+            for (int guard = 0; guard < maxSteps; guard++)
             {
                 CheckWinner();
                 if (IsFinished) return;
@@ -1770,9 +1794,10 @@ namespace TikTokBattleChaos.Core
 
         private RocketPlayerState FindNextAliveFrom(int fromSeat)
         {
-            for (int step = 1; step <= 4; step++)
+            int seatCount = Mathf.Max(Players.Count, 1);
+            for (int step = 1; step <= seatCount; step++)
             {
-                int slot = ((fromSeat + PlayDirection * step) % 4 + 4) % 4;
+                int slot = ((fromSeat + PlayDirection * step) % seatCount + seatCount) % seatCount;
                 RocketPlayerState c = GetPlayerAtSeat(slot);
                 if (c != null) return c;
             }
@@ -1959,6 +1984,7 @@ namespace TikTokBattleChaos.Core
             {
                 Phase = (int)Phase,
                 RoomCode = roomCode ?? string.Empty,
+                MaxRoomPlayers = _maxRoomPlayers,
                 CurrentPlayerId = CurrentPlayerId,
                 PlayDirection = PlayDirection,
                 DrawPileCount = DrawPile.Count,

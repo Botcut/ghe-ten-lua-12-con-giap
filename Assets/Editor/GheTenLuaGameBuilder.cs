@@ -160,15 +160,21 @@ namespace TikTokBattleChaos.Editor
                 Object.DestroyImmediate(tex);
             }
 
-            // 1. Home screen (Desktop 16:9 + Android Phone 20:9!)
+            // 1. Home screen (Desktop 16:9 + Android Phone 20:9 + 10-Player selected!)
             view.ShowHome();
+            view.SelectPlayerCount(10);
             CaptureAt("ui_home_desktop.jpg", 1280, 720);
             CaptureAt("ui_home_phone.jpg", 1600, 720);
 
-            // 2. Active Gameplay Match with full hand + opponent pills + turn pill + giant Draw button!
+            // 2. Active 4-Player Gameplay Match
             view.StartOfflineMatch("Bạn", 3, 3, seed: 42);
             CaptureAt("ui_game_desktop.jpg", 1280, 720);
             CaptureAt("ui_game_phone.jpg", 1600, 720);
+
+            // 2b. Active FULL 10-PLAYER Gameplay Match (9 plush opponents around expanded table + top opponent strip!)
+            view.StartOfflineMatch("Bạn", 3, 9, seed: 99);
+            CaptureAt("ui_game_10p_desktop.jpg", 1280, 720);
+            CaptureAt("ui_game_10p_phone.jpg", 1600, 720);
 
             // 3. 28-Animation Showcase on 20:9 Phone!
             view.ShowAnimationShowcase();

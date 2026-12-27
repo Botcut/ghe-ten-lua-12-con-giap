@@ -41,8 +41,10 @@ namespace TikTokBattleChaos.Presentation
         private const string MsgPrivate = "gtl_priv_v2";
         private const string MsgError = "gtl_err_v2";
         private const string MsgChat = "gtl_chat_v2";
-        private const int MaxPlayers = 4;
+        public const int MaxPlayers = RocketChairGameEngine.MaxSupportedPlayers;
         private const ushort DefaultLanPort = 7779;
+        private int _roomMaxPlayers = 4;
+        public int RoomMaxPlayers => _engine != null ? _engine.MaxRoomPlayers : _roomMaxPlayers;
 
         private enum CmdKind
         {
@@ -112,7 +114,7 @@ namespace TikTokBattleChaos.Presentation
         public int LocalPlayerId { get; private set; } = 0;
 
         public bool CanAddBot => _host && !_offline && _engine != null &&
-            _engine.Phase == RocketGamePhase.Lobby && _engine.Players.Count < MaxPlayers;
+            _engine.Phase == RocketGamePhase.Lobby && _engine.Players.Count < _engine.MaxRoomPlayers;
 
         private void Awake()
         {
@@ -288,7 +290,7 @@ namespace TikTokBattleChaos.Presentation
             BroadcastAll();
         }
 
-        public async void CreateOnlineRoom(string playerName, int zodiacId)
+        public async void CreateOnlineRoom(string playerName, int zodiacId, int maxPlayers = 4)
         {
             EnsureInitialized();
             if (_busy) return;
@@ -296,22 +298,23 @@ namespace TikTokBattleChaos.Presentation
             await WaitForNetworkShutdownAsync();
             _localName = CleanName(playerName);
             _localZodiacId = ((zodiacId % 12) + 12) % 12;
+            _roomMaxPlayers = Mathf.Clamp(maxPlayers, RocketChairGameEngine.MinSupportedPlayers, MaxPlayers);
             _busy = true;
-            StatusChanged?.Invoke("Đang tạo phòng Online qua Unity Relay...");
+            StatusChanged?.Invoke($"Đang tạo phòng Online ({_roomMaxPlayers} người) qua Unity Relay...");
             try
             {
                 await EnsureUnityServicesAsync();
-                Allocation alloc = await RelayService.Instance.CreateAllocationAsync(MaxPlayers - 1);
+                Allocation alloc = await RelayService.Instance.CreateAllocationAsync(_roomMaxPlayers - 1);
                 _roomCode = await RelayService.Instance.GetJoinCodeAsync(alloc.AllocationId);
                 _transport.SetRelayServerData(AllocationUtils.ToRelayServerData(alloc, "dtls"));
                 _host = true;
                 _offline = false;
                 if (!_nm.StartHost()) throw new InvalidOperationException("Không khởi động được Host.");
                 RegisterMessages();
-                _engine = new RocketChairGameEngine();
+                _engine = new RocketChairGameEngine { MaxRoomPlayers = _roomMaxPlayers };
                 RocketPlayerState p = _engine.AddLobbyPlayer(_nm.LocalClientId.ToString(), _localName, _localZodiacId, false);
                 LocalPlayerId = p != null ? p.Id : 0;
-                StatusChanged?.Invoke($"Đã tạo phòng Online! Gửi mã phòng [{_roomCode}] cho bạn bè vào chơi cùng!");
+                StatusChanged?.Invoke($"Đã tạo phòng Online ({_roomMaxPlayers} chỗ)! Gửi mã [{_roomCode}] cho bạn bè vào chơi cùng!");
                 BroadcastAll();
                 _ = JoinVoiceAsync(_localName);
             }
@@ -371,7 +374,7 @@ namespace TikTokBattleChaos.Presentation
             finally { _busy = false; }
         }
 
-        public async void CreateLanRoom(string playerName, int zodiacId)
+        public async void CreateLanRoom(string playerName, int zodiacId, int maxPlayers = 4)
         {
             EnsureInitialized();
             if (_busy) return;
@@ -379,6 +382,7 @@ namespace TikTokBattleChaos.Presentation
             await WaitForNetworkShutdownAsync();
             _localName = CleanName(playerName);
             _localZodiacId = ((zodiacId % 12) + 12) % 12;
+            _roomMaxPlayers = Mathf.Clamp(maxPlayers, RocketChairGameEngine.MinSupportedPlayers, MaxPlayers);
             _transport.SetConnectionData("127.0.0.1", DefaultLanPort, "0.0.0.0");
             _host = true;
             _offline = false;
@@ -391,10 +395,10 @@ namespace TikTokBattleChaos.Presentation
             RegisterMessages();
             string lanIp = DetectLocalLanIpv4();
             _roomCode = $"{lanIp}:{DefaultLanPort}";
-            _engine = new RocketChairGameEngine();
+            _engine = new RocketChairGameEngine { MaxRoomPlayers = _roomMaxPlayers };
             RocketPlayerState p = _engine.AddLobbyPlayer(_nm.LocalClientId.ToString(), _localName, _localZodiacId, false);
             LocalPlayerId = p != null ? p.Id : 0;
-            StatusChanged?.Invoke($"Đã mở phòng LAN! Bạn cùng Wi-Fi nhập [{lanIp}] (cùng máy nhập 127.0.0.1) để vào!");
+            StatusChanged?.Invoke($"Đã mở phòng LAN ({_roomMaxPlayers} chỗ)! Bạn cùng Wi-Fi nhập [{lanIp}] (cùng máy nhập 127.0.0.1) để vào!");
             BroadcastAll();
         }
 
@@ -589,12 +593,14 @@ namespace TikTokBattleChaos.Presentation
             if (_host)
             {
                 if (clientId == _nm.LocalClientId) return;
-                if (_engine.Phase != RocketGamePhase.Lobby || _engine.Players.Count >= MaxPlayers)
+                if (_engine.Phase != RocketGamePhase.Lobby || _engine.Players.Count >= _engine.MaxRoomPlayers)
                 {
                     _nm.DisconnectClient(clientId);
                     return;
                 }
-                _engine.AddLobbyPlayer(clientId.ToString(), $"Người chơi {_engine.Players.Count + 1}", _engine.Players.Count % 12, false);
+                var usedZ = _engine.Players.Select(x => x.ZodiacId).ToHashSet();
+                int freeZ = Enumerable.Range(0, 12).FirstOrDefault(id => !usedZ.Contains(id));
+                _engine.AddLobbyPlayer(clientId.ToString(), $"Người chơi {_engine.Players.Count + 1}", freeZ, false);
                 BroadcastAll();
             }
             else if (clientId == _nm.LocalClientId)
@@ -785,7 +791,7 @@ namespace TikTokBattleChaos.Presentation
         private void SendToServer(string msgName, string json)
         {
             if (_nm == null || !_nm.IsListening) return;
-            using (var w = new FastBufferWriter(4096, Allocator.Temp, 65536))
+            using (var w = new FastBufferWriter(4096, Allocator.Temp, 131072))
             {
                 w.WriteValueSafe(json);
                 _nm.CustomMessagingManager.SendNamedMessage(msgName, NetworkManager.ServerClientId, w, NetworkDelivery.ReliableFragmentedSequenced);
@@ -795,7 +801,7 @@ namespace TikTokBattleChaos.Presentation
         private void SendToClient(ulong clientId, string msgName, string json)
         {
             if (_nm == null || !_nm.IsListening || !_nm.ConnectedClientsIds.Contains(clientId)) return;
-            using (var w = new FastBufferWriter(4096, Allocator.Temp, 65536))
+            using (var w = new FastBufferWriter(4096, Allocator.Temp, 131072))
             {
                 w.WriteValueSafe(json);
                 _nm.CustomMessagingManager.SendNamedMessage(msgName, clientId, w, NetworkDelivery.ReliableFragmentedSequenced);

@@ -2778,9 +2778,10 @@ namespace TikTokBattleChaos.Presentation
         private IEnumerator AnimRainLightningStrike(Transform r, RocketChair3D[] aliveChairs, RocketChair3D struckChair, RocketAudioManager audio)
         {
             SaveCamera();
-            Vector3 widePos = new Vector3(0f, 5.4f, -11.4f);
+            bool largeTable = aliveChairs != null && aliveChairs.Length > 4;
+            Vector3 widePos = largeTable ? new Vector3(0f, 7.0f, -14.8f) : new Vector3(0f, 5.4f, -11.4f);
             Quaternion wideRot = Quaternion.LookRotation((new Vector3(0f, 1.85f, 0.15f) - widePos).normalized);
-            yield return GlideCameraTo(widePos, wideRot, 48f, 0.26f);
+            yield return GlideCameraTo(widePos, wideRot, largeTable ? 54f : 48f, 0.26f);
 
             Color stormBg = new Color(0.025f, 0.038f, 0.075f);
             if (_cam != null) _cam.backgroundColor = stormBg;

@@ -373,8 +373,9 @@ namespace TikTokBattleChaos.Presentation
                         camShake = new Vector3(Mathf.Sin(elapsed * 75f) * 0.16f, Mathf.Cos(elapsed * 88f) * 0.22f, 0f) * sh;
                     }
                     _cam.backgroundColor = new Color(0.055f, 0.075f, 0.135f);
-                    _cam.fieldOfView = 48f;
-                    _cam.transform.position = tableCenter + new Vector3(0f, 4.35f, -13.2f) + camShake;
+                    bool largeTable = watchingSurvivors.Count >= 4;
+                    _cam.fieldOfView = largeTable ? 54f : 48f;
+                    _cam.transform.position = tableCenter + (largeTable ? new Vector3(0f, 5.4f, -16.4f) : new Vector3(0f, 4.35f, -13.2f)) + camShake;
                     _cam.transform.LookAt(tableCenter + new Vector3(0f, lookY, 0.35f));
 
                     // Make all 3 other players naturally crane their HEADS up tracking the parachutist across the sky!
