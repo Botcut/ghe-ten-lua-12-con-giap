@@ -5,6 +5,7 @@ using System.Linq;
 using TikTokBattleChaos.Core;
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.UI;
 using UnityEngine.UI;
 
@@ -62,6 +63,8 @@ namespace TikTokBattleChaos.Presentation
         private readonly Queue<RocketAnimEvent> _animQueue = new Queue<RocketAnimEvent>();
         private int _lastQueuedEventSeq;
         private bool _isBusyAnimating;
+        private bool _isPlayingDrawnReveal;
+        private Coroutine _drawnRevealCoroutine;
         private float _busyTimer;
         private float _localReactionCountdown;
         private float _pendingCmdGuardTimer;
@@ -70,6 +73,13 @@ namespace TikTokBattleChaos.Presentation
         // UI Panels
         private Canvas _canvas;
         private RectTransform _safeRoot;
+        private GameObject _launchSplashPanel;
+        private CanvasGroup _launchSplashGroup;
+        private RectTransform _launchSplashArtRect;
+        private RectTransform _launchSplashBarFill;
+        private Text _launchSplashStatusText;
+        private Text _launchSplashHintText;
+        private bool _launchSplashSkipRequested;
         private GameObject _homePanel;
         private GameObject _lobbyPanel;
         private GameObject _showcasePanel;
@@ -85,6 +95,36 @@ namespace TikTokBattleChaos.Presentation
 
         private const string PrefPlayerName = "GheTenLua_PlayerName";
         private const string PrefZodiacId = "GheTenLua_ZodiacId";
+        private const string PrefCameraViewMode = "GheTenLua_CameraView";
+
+        private enum CameraViewMode
+        {
+            ChestPov = 0,
+            BehindChair = 1,
+            TableOverview = 2,
+            TopDown = 3
+        }
+
+        private CameraViewMode _cameraViewMode = CameraViewMode.ChestPov;
+        private Text _cameraViewBtnText;
+        private Coroutine _cameraTransitionRoutine;
+
+        // Interactive camera rotation (mobile touch swipe / pinch + PC mouse drag / wheel / arrow keys)
+        private float _camOrbitYaw;
+        private float _camOrbitPitch;
+        private float _camZoomOffset;
+        private float _camYawVel;
+        private float _camPitchVel;
+        private bool _camMouseDragging;
+        private int _camMouseDragButton = -1;
+        private Vector2 _camDragStartPos;
+        private bool _camDragMoved;
+        private int _camTouchId = -1;
+        private bool _camPinching;
+        private float _camLastPinchDist;
+        private float _camLastEmptyTapTime = -10f;
+        private Vector2 _camLastEmptyTapPos;
+        private readonly List<RaycastResult> _uiHitCache = new List<RaycastResult>(16);
         private static readonly string[] FunRandomNames =
         {
             "Mèo Tên Lửa", "Rồng Hỏa Tiễn", "Hổ Hổ Báo", "Heo Mũm Mĩm",
@@ -138,9 +178,40 @@ namespace TikTokBattleChaos.Presentation
         private RectTransform _lobbySlotsRoot;
         private Button _lobbyAddBotBtn;
         private Button _lobbyStartBtn;
+        private GameObject _lobbyMaxPlayersControl;
+        private Text _lobbyMaxPlayersText;
+        private Button _lobbyMaxMinusBtn;
+        private Button _lobbyMaxPlusBtn;
         private Text _lobbyChatLog;
         private InputField _lobbyChatInput;
+
+        // Dedicated Online / LAN Room Setup Modal (choose 2..10 players right when creating a room!)
+        private GameObject _createRoomModalPanel;
+        private Text _createRoomModalTitle;
+        private Text _createRoomModalCountText;
+        private Text _createRoomModalConfirmText;
+        private bool _createRoomModalIsLan;
+        private int _createRoomModalCount = 4;
+        private readonly List<(int count, Button btn, Image border)> _createRoomCountBtns = new List<(int, Button, Image)>();
         private readonly List<string> _chatLines = new List<string>();
+        private RectTransform _chatBubbleLayer;
+        private readonly Dictionary<int, PlayerChatBubble> _chatBubbles = new Dictionary<int, PlayerChatBubble>();
+
+        private sealed class PlayerChatBubble
+        {
+            public int Key;
+            public int PlayerId;
+            public string SenderName;
+            public int ZodiacId;
+            public GameObject Root;
+            public RectTransform Rect;
+            public CanvasGroup Group;
+            public Image Border;
+            public Text HeaderText;
+            public Text BodyText;
+            public float Elapsed;
+            public float Duration;
+        }
 
         // Gameplay HUD UI
         private Text _topInfoText;
@@ -174,6 +245,20 @@ namespace TikTokBattleChaos.Presentation
         private Button _reactCounterBtn;
         private Text _reactCounterBtnText;
 
+        private GameObject _attackStackBanner;
+        private Text _attackStackBannerText;
+        private Button _stackGiftBtn;
+        private Text _stackGiftBtnText;
+        private Button _stackSniperBtn;
+        private Text _stackSniperBtnText;
+
+        private GameObject _colorComboBanner;
+        private Text _colorComboBannerText;
+        private Button _colorComboPlayBtn;
+        private Text _colorComboPlayBtnText;
+        private readonly List<int> _selectedComboCardIds = new List<int>();
+        private int[] _pendingComboTargetCardIds;
+
         private GameObject _firePromptPanel;
         private Text _firePromptText;
         private Button _fireUseDefuseBtn;
@@ -192,12 +277,50 @@ namespace TikTokBattleChaos.Presentation
         private Button _choiceConfirmBtn;
         private Text _choiceConfirmBtnText;
 
+        // Golden Wager ("Ván cược hoàng kim") interactive Nặn Bát (Draggable Dice Bowl) UI!
+        private GameObject _goldenBowlPanel;
+        private Text _goldenBowlTitle;
+        private Text _goldenBowlSubtitle;
+        private GameObject _goldenGuessRow;
+        private GameObject _goldenPeekArea;
+        private RectTransform _goldenDiceRoot;
+        private DraggableDiceBowl _goldenBowlDraggable;
+        private Text _goldenBowlLabel;
+        private Button _goldenOpenNowBtn;
+        private Text _goldenPeekHintText;
+        private readonly List<int> _selectedWagerCardIds = new List<int>();
+        private int _lastWagerSelectSig = -1;
+        private int _lastOpenBowlSig = -1;
+        private bool _goldenBowlRevealSent;
+
+        // Sleep-blur ("Ngủ 8 tiếng trong 1 tiếng") full-screen hazy overlay + scrambled hand order
+        private GameObject _sleepBlurOverlay;
+        private readonly List<int> _blurDisplayOrderIds = new List<int>();
+        private bool _wasBlurredLastFrame;
+
         private GameObject _winnerPlayAgainBtnObj;
         private Text _winnerTitleText;
 
-        // Local working order for Ông Bụt (Tiết lộ cơ duyên)
+        // Drawn-card reveal overlay (always shows hazard DotLua/DoDau before launch, plus private safe-draw toast)
+        private GameObject _drawnRevealPanel;
+        private Image _drawnRevealBackdrop;
+        private RectTransform _drawnRevealCardRect;
+        private Image _drawnRevealCardBg;
+        private Image _drawnRevealCardBorder;
+        private Image _drawnRevealHeaderBg;
+        private Text _drawnRevealHeaderText;
+        private Text _drawnRevealTitleText;
+        private Image _drawnRevealArtImage;
+        private Text _drawnRevealDescText;
+
+        // Local working order for Ông Bụt (Tiết lộ cơ duyên) & Drag-and-Drop Hand Reorder
         private int[] _butOrderIds = Array.Empty<int>();
         private int _lastButSignature = -1;
+        private readonly List<int> _handOrderIds = new List<int>();
+        private RectTransform _dragLayer;
+        private bool _isDraggingCard;
+        private bool _deferredRefreshAfterDrag;
+        private CardDragReorderItem _activeDragItem;
         private bool _initialized;
 
         public RocketOnlineSession Session => _session;
@@ -212,15 +335,21 @@ namespace TikTokBattleChaos.Presentation
             InitializeAll();
             ShowHome();
 
-            // Prompt first-time players to choose a fun name (skip in headless/smoke test runs!)
+            // Play our custom animated Rocket Cat launch screen on startup (skip in headless/batch tests!)
             if (UnityEngine.Application.isPlaying && !UnityEngine.Application.isBatchMode)
             {
-                if (string.IsNullOrWhiteSpace(PlayerPrefs.GetString(PrefPlayerName, string.Empty)))
-                    OpenNameModal(allowCancel: false);
-                // Silently check GitHub Releases for a newer version on startup!
-                if (_updater != null)
-                    _updater.CheckForUpdates(isManual: false);
+                StartCoroutine(PlayLaunchSplashRoutine());
             }
+        }
+
+        private void OnLaunchSplashComplete()
+        {
+            // Prompt first-time players to choose a fun name right after the launch screen fades!
+            if (string.IsNullOrWhiteSpace(PlayerPrefs.GetString(PrefPlayerName, string.Empty)))
+                OpenNameModal(allowCancel: false);
+            // Silently check GitHub Releases for a newer version on startup!
+            if (_updater != null)
+                _updater.CheckForUpdates(isManual: false);
         }
 
         public void InitializeAll()
@@ -284,6 +413,12 @@ namespace TikTokBattleChaos.Presentation
                 UpdateTopInfoText();
             }
 
+            // Interactive camera rotation & zoom (Mobile swipe/pinch + PC mouse drag/wheel/V/R/Arrows)
+            UpdateCameraInteractiveControls();
+
+            // Live world-projected chat speech bubbles beside speaking players!
+            UpdateChatBubbles(Time.unscaledDeltaTime);
+
             // Smooth local ReactionWindow timer display for BOTH reactors and waiting players!
             if (_pub != null && (RocketInteractionKind)_pub.InteractionKind == RocketInteractionKind.ReactionWindow && _localReactionCountdown > 0f)
             {
@@ -295,7 +430,7 @@ namespace TikTokBattleChaos.Presentation
             if (_isBusyAnimating)
             {
                 _busyTimer += Time.deltaTime;
-                bool active = (_cardVfx != null && _cardVfx.IsPlaying) || (_cinematic != null && _cinematic.IsPlaying);
+                bool active = (_cardVfx != null && _cardVfx.IsPlaying) || (_cinematic != null && _cinematic.IsPlaying) || _isPlayingDrawnReveal;
                 if (!active || _busyTimer > 16.0f)
                 {
                     if (_busyTimer > 16.0f)
@@ -303,8 +438,10 @@ namespace TikTokBattleChaos.Presentation
                         Debug.LogWarning("[GheTenLua] Animation watchdog recovered stuck VFX/cinematic.");
                         if (_cardVfx != null) _cardVfx.ClearVfx();
                         if (_cinematic != null) _cinematic.Stop();
+                        HideDrawnRevealOverlay(forceStop: true);
                     }
                     _isBusyAnimating = false;
+                    _isPlayingDrawnReveal = false;
                     _busyTimer = 0f;
                     SyncAfterAnimStep();
                 }
@@ -317,8 +454,8 @@ namespace TikTokBattleChaos.Presentation
 
             if (!_isBusyAnimating && _animQueue.Count > 0 && _pub != null && (RocketGamePhase)_pub.Phase != RocketGamePhase.Lobby)
             {
-                // Fast catch-up: if remote client fell 3+ events behind, skip minor old CardDraw arcs so it stays synced live!
-                while (_animQueue.Count > 2 && (RocketAnimEventKind)_animQueue.Peek().Kind == RocketAnimEventKind.CardDraw)
+                // Fast catch-up: skip old safe CardDraw arcs if falling behind, but NEVER skip hazard CardDraw reveals (CountValue == 1)!
+                while (_animQueue.Count > 2 && (RocketAnimEventKind)_animQueue.Peek().Kind == RocketAnimEventKind.CardDraw && _animQueue.Peek().CountValue == 0)
                     _animQueue.Dequeue();
 
                 RocketAnimEvent nextEv = _animQueue.Dequeue();
@@ -331,12 +468,20 @@ namespace TikTokBattleChaos.Presentation
         // ============================================================
         public void ShowHome()
         {
+            CancelActiveCardDrag();
             StopAllCoroutines();
             _showcaseAutoPlayRoutine = null;
+            _drawnRevealCoroutine = null;
+            _cameraTransitionRoutine = null;
+            ResetCameraManualOrbit(clearVelocitiesOnly: false);
             _inShowcaseMode = false;
             _animQueue.Clear();
+            _handOrderIds.Clear();
+            _selectedComboCardIds.Clear();
+            ClearChatBubbles();
             _lastQueuedEventSeq = 0;
             _isBusyAnimating = false;
+            _isPlayingDrawnReveal = false;
             _busyTimer = 0f;
             _pendingCmdGuardTimer = 0f;
             _lastDisplayedPing = -99;
@@ -355,10 +500,15 @@ namespace TikTokBattleChaos.Presentation
 
         public void ShowAnimationShowcase()
         {
+            CancelActiveCardDrag();
             StopAllCoroutines();
             _showcaseAutoPlayRoutine = null;
+            _drawnRevealCoroutine = null;
+            _cameraTransitionRoutine = null;
+            ResetCameraManualOrbit(clearVelocitiesOnly: false);
             _animQueue.Clear();
             _isBusyAnimating = false;
+            _isPlayingDrawnReveal = false;
             _busyTimer = 0f;
             if (_cinematic != null) _cinematic.Stop();
             if (_cardVfx != null) _cardVfx.ClearVfx();
@@ -380,12 +530,22 @@ namespace TikTokBattleChaos.Presentation
 
         public void StartOfflineMatch(string playerName, int zodiacId, int botCount = 3, int? seed = null)
         {
+            CancelActiveCardDrag();
             StopAllCoroutines();
+            _drawnRevealCoroutine = null;
+            _cameraTransitionRoutine = null;
+            ResetCameraManualOrbit(clearVelocitiesOnly: false);
             if (_nameModalPanel != null) _nameModalPanel.SetActive(false);
+            if (_createRoomModalPanel != null) _createRoomModalPanel.SetActive(false);
             if (_updateModalPanel != null) _updateModalPanel.SetActive(false);
+            if (_drawnRevealPanel != null) _drawnRevealPanel.SetActive(false);
             _animQueue.Clear();
+            _handOrderIds.Clear();
+            _selectedComboCardIds.Clear();
+            ClearChatBubbles();
             _lastQueuedEventSeq = 0;
             _isBusyAnimating = false;
+            _isPlayingDrawnReveal = false;
             _busyTimer = 0f;
             _pendingCmdGuardTimer = 0f;
             _lastDisplayedPing = -99;
@@ -426,6 +586,7 @@ namespace TikTokBattleChaos.Presentation
             if (pub == null) return;
             _pendingCmdGuardTimer = 0f; // Server replied -> unlock immediately!
             bool playerChanged = priv != null && (_priv == null || _priv.PlayerId != priv.PlayerId);
+            if (playerChanged) _handOrderIds.Clear();
             _pub = pub;
             if (priv != null) _priv = priv;
             _localReactionCountdown = pub.ReactionSecondsLeft;
@@ -434,6 +595,7 @@ namespace TikTokBattleChaos.Presentation
             if (pub.RecentEvents == null || pub.RecentEvents.Length == 0)
             {
                 _lastQueuedEventSeq = 0;
+                _handOrderIds.Clear();
                 ResetDiscardPileArt();
             }
             else
@@ -506,13 +668,14 @@ namespace TikTokBattleChaos.Presentation
 
             if (enteringGame || playerChanged) ResetGameplayCamera();
 
-            if (!_isBusyAnimating)
+            bool hasPendingAnims = _isBusyAnimating || _animQueue.Count > 0;
+            if (enteringGame || !hasPendingAnims)
             {
                 _gamePanel.SetActive(true);
                 _winnerPanel.SetActive(false);
                 RebuildChairsFromSnapshot();
+                RefreshGameplayUI();
             }
-            RefreshGameplayUI();
         }
 
         private void OnSessionStatus(string msg)
@@ -525,11 +688,16 @@ namespace TikTokBattleChaos.Presentation
         private void OnChatReceived(RocketChatMessage msg)
         {
             if (msg == null) return;
-            _chatLines.Add($"<b>[{ZodiacCharacterCatalog.AnimalLabel(msg.ZodiacId)}] {msg.SenderName}:</b> {msg.Text}");
+            string safeText = (msg.Text ?? string.Empty).Replace("<", "").Replace(">", "");
+            _chatLines.Add($"<b>[{ZodiacCharacterCatalog.AnimalLabel(msg.ZodiacId)}] {msg.SenderName}:</b> {safeText}");
             if (_chatLines.Count > 14) _chatLines.RemoveAt(0);
             string combined = string.Join("\n", _chatLines);
             if (_lobbyChatLog != null) _lobbyChatLog.text = combined;
             if (_ingameChatLog != null) _ingameChatLog.text = combined;
+
+            ShowPlayerChatBubble(msg.SenderPlayerId, msg.SenderName, msg.ZodiacId, safeText);
+            if (_audio != null && UnityEngine.Application.isPlaying)
+                _audio.Play("ui_click", 0.42f, 1.32f);
         }
 
         private void OnVoiceChanged(bool micOn, string status)
@@ -566,14 +734,25 @@ namespace TikTokBattleChaos.Presentation
         // ============================================================
         private void PlayQueuedEvent(RocketAnimEvent ev)
         {
+            CancelActiveCardDrag();
+            if (_cameraTransitionRoutine != null) { StopCoroutine(_cameraTransitionRoutine); _cameraTransitionRoutine = null; }
+            ResetCameraManualOrbit(clearVelocitiesOnly: true);
             RocketAnimEventKind kind = (RocketAnimEventKind)ev.Kind;
+            if (kind == RocketAnimEventKind.CardDraw && ev.CountValue == 1)
+            {
+                if (_drawnRevealCoroutine != null) StopCoroutine(_drawnRevealCoroutine);
+                _drawnRevealCoroutine = StartCoroutine(PlayDrawnHazardRevealRoutine(ev));
+                return;
+            }
             if (kind == RocketAnimEventKind.NormalLaunch || kind == RocketAnimEventKind.OilFireLaunch)
             {
+                HideDrawnRevealOverlay(forceStop: true);
                 StartCoroutine(PlayLaunchCinematicRoutine(ev, isParachute: false));
                 return;
             }
             if (kind == RocketAnimEventKind.ParachuteRescue)
             {
+                HideDrawnRevealOverlay(forceStop: true);
                 StartCoroutine(PlayLaunchCinematicRoutine(ev, isParachute: true));
                 return;
             }
@@ -583,6 +762,13 @@ namespace TikTokBattleChaos.Presentation
             HideAllPopups();
             if (_statusBanner != null && !string.IsNullOrEmpty(ev.Summary))
                 _statusBanner.text = ev.Summary;
+
+            // Private non-blocking mini-reveal when the local player draws a safe card!
+            if (kind == RocketAnimEventKind.CardDraw && ev.CountValue == 0 && ev.ActorId == LocalPlayerId)
+            {
+                if (_drawnRevealCoroutine != null) StopCoroutine(_drawnRevealCoroutine);
+                _drawnRevealCoroutine = StartCoroutine(PlaySafeDrawnToastRoutine(ev));
+            }
 
             RocketChair3D actor = GetChair(ev.ActorId);
             RocketChair3D target = GetChair(ev.TargetId);
@@ -595,6 +781,201 @@ namespace TikTokBattleChaos.Presentation
                 _busyTimer = 0f;
                 SyncAfterAnimStep();
             }, _stageRoot);
+        }
+
+        private IEnumerator PlayDrawnHazardRevealRoutine(RocketAnimEvent ev)
+        {
+            _isBusyAnimating = true;
+            _isPlayingDrawnReveal = true;
+            _busyTimer = 0f;
+            HideAllPopups();
+            if (_statusBanner != null && !string.IsNullOrEmpty(ev.Summary))
+                _statusBanner.text = ev.Summary;
+
+            RocketCardType cardType = (RocketCardType)ev.CardType;
+            bool isLocal = ev.ActorId == LocalPlayerId;
+            string actorName = GetPlayerNameById(ev.ActorId);
+            string header = isLocal ? "▲ BẠN VỪA BỐC TRÚNG!" : $"▲ {actorName.ToUpperInvariant()} BỐC TRÚNG!";
+
+            string followUpNote = string.Empty;
+            if (_animQueue.Count > 0)
+            {
+                RocketAnimEventKind nextKind = (RocketAnimEventKind)_animQueue.Peek().Kind;
+                if (nextKind == RocketAnimEventKind.OilFireLaunch || nextKind == RocketAnimEventKind.NormalLaunch)
+                    followUpNote = "\n<color=#FFE047><b>PHÓNG TÊN LỬA NGAY LẬP TỨC!</b></color>";
+                else if (nextKind == RocketAnimEventKind.ParachuteRescue)
+                    followUpNote = "\n<color=#6BF5C8><b>PHÓNG NGAY — TỰ ĐỘNG BUNG DÙ CỨU SINH!</b></color>";
+                else if (cardType == RocketCardType.ChayLan)
+                    followUpNote = "\n<color=#FFE047><b>LỬA SẮP CHÁY LAN SANG NGƯỜI KẾ TIẾP!</b></color>";
+                else if (nextKind == RocketAnimEventKind.DotLuaIgnite)
+                    followUpNote = "\n<color=#FFBC58><b>DÂY NGÒI SẮP BÙNG CHÁY!</b></color>";
+                else if (nextKind == RocketAnimEventKind.DoDauPour)
+                    followUpNote = "\n<color=#D8B4FF><b>GHẾ SẮP BỊ PHỦ DẦU ĐEN!</b></color>";
+            }
+
+            PopulateDrawnRevealCard(cardType, ev.CardVariant, header,
+                RocketCardCatalog.ShortDesc(cardType, ev.CardVariant) + followUpNote,
+                isHazard: true);
+
+            if (_audio != null && UnityEngine.Application.isPlaying)
+                _audio.PlayDraw();
+
+            // 1. Snappy pop-in with overshoot bounce (0.24s)
+            float popDur = 0.24f;
+            float t = 0f;
+            while (t < popDur)
+            {
+                t += Time.deltaTime;
+                float u = Mathf.Clamp01(t / popDur);
+                float ease = 1f - Mathf.Pow(1f - u, 3f);
+                float overshoot = Mathf.Sin(u * Mathf.PI) * 0.12f;
+                if (_drawnRevealCardRect != null)
+                {
+                    _drawnRevealCardRect.localScale = Vector3.one * (0.25f + 0.75f * ease + overshoot);
+                    _drawnRevealCardRect.anchoredPosition = new Vector2(0f, Mathf.Lerp(-90f, 18f, ease));
+                }
+                yield return null;
+            }
+
+            if (_audio != null && UnityEngine.Application.isPlaying)
+                _audio.PlayMicro(cardType == RocketCardType.DoDau ? "oil_pour" : "fuse_ignite", 0.58f);
+
+            // 2. Dramatic hold with subtle tension micro-shake so every player clearly sees the drawn card (1.05s)
+            float holdDur = 1.05f;
+            t = 0f;
+            while (t < holdDur)
+            {
+                t += Time.deltaTime;
+                if (_drawnRevealCardRect != null)
+                {
+                    float shakeAmt = cardType == RocketCardType.DotLua ? 4.2f : 2.6f;
+                    float sx = Mathf.Sin(t * 42f) * shakeAmt * (1f - t / holdDur * 0.45f);
+                    float sy = Mathf.Cos(t * 36f) * shakeAmt * 0.5f * (1f - t / holdDur * 0.45f);
+                    _drawnRevealCardRect.anchoredPosition = new Vector2(sx, 18f + sy);
+                    _drawnRevealCardRect.localScale = Vector3.one * (1f + Mathf.Sin(t * 9f) * 0.025f);
+                }
+                yield return null;
+            }
+
+            // 3. Crisp zoom-out transition directly into the rocket launch / fuse ignite / oil pour! (0.16s)
+            float outDur = 0.16f;
+            t = 0f;
+            while (t < outDur)
+            {
+                t += Time.deltaTime;
+                float u = Mathf.Clamp01(t / outDur);
+                if (_drawnRevealCardRect != null)
+                {
+                    _drawnRevealCardRect.localScale = Vector3.one * Mathf.Lerp(1f, 0.72f, u);
+                    _drawnRevealCardRect.anchoredPosition = new Vector2(0f, Mathf.Lerp(18f, 68f, u));
+                }
+                yield return null;
+            }
+
+            if (_drawnRevealPanel != null) _drawnRevealPanel.SetActive(false);
+            _drawnRevealCoroutine = null;
+            _isPlayingDrawnReveal = false;
+            _isBusyAnimating = false;
+            _busyTimer = 0f;
+            SyncAfterAnimStep();
+        }
+
+        private IEnumerator PlaySafeDrawnToastRoutine(RocketAnimEvent ev)
+        {
+            RocketCardType cardType = (RocketCardType)ev.CardType;
+            PopulateDrawnRevealCard(cardType, ev.CardVariant, "★ BẠN VỪA BỐC ĐƯỢC",
+                RocketCardCatalog.ShortDesc(cardType, ev.CardVariant), isHazard: false);
+
+            float popDur = 0.18f;
+            float t = 0f;
+            while (t < popDur)
+            {
+                t += Time.deltaTime;
+                float u = Mathf.Clamp01(t / popDur);
+                float ease = 1f - Mathf.Pow(1f - u, 3f);
+                if (_drawnRevealCardRect != null)
+                {
+                    _drawnRevealCardRect.localScale = Vector3.one * Mathf.Lerp(0.45f, 0.84f, ease);
+                    _drawnRevealCardRect.anchoredPosition = new Vector2(0f, Mathf.Lerp(-70f, 38f, ease));
+                }
+                yield return null;
+            }
+
+            yield return new WaitForSeconds(0.85f);
+
+            float outDur = 0.16f;
+            t = 0f;
+            while (t < outDur)
+            {
+                t += Time.deltaTime;
+                float u = Mathf.Clamp01(t / outDur);
+                if (_drawnRevealCardRect != null)
+                {
+                    _drawnRevealCardRect.localScale = Vector3.one * Mathf.Lerp(0.84f, 0.45f, u);
+                    _drawnRevealCardRect.anchoredPosition = new Vector2(0f, Mathf.Lerp(38f, -110f, u));
+                }
+                yield return null;
+            }
+
+            if (!_isPlayingDrawnReveal && _drawnRevealPanel != null)
+                _drawnRevealPanel.SetActive(false);
+            _drawnRevealCoroutine = null;
+        }
+
+        private void PopulateDrawnRevealCard(RocketCardType type, int variant, string header, string desc, bool isHazard)
+        {
+            if (_drawnRevealPanel == null) return;
+            Color cardCol = (type == RocketCardType.DotLua || type == RocketCardType.ChayLan)
+                ? (type == RocketCardType.ChayLan ? new Color(0.94f, 0.30f, 0.10f, 0.99f) : new Color(0.88f, 0.20f, 0.12f, 0.99f))
+                : (type == RocketCardType.DoDau
+                    ? new Color(0.24f, 0.17f, 0.28f, 0.99f)
+                    : RocketCardCatalog.GroupColor(type, variant));
+            Color borderCol = isHazard
+                ? ((type == RocketCardType.DotLua || type == RocketCardType.ChayLan) ? new Color(1f, 0.88f, 0.25f, 1f) : new Color(0.84f, 0.56f, 1f, 1f))
+                : new Color(0.50f, 0.96f, 0.78f, 0.95f);
+
+            if (_drawnRevealBackdrop != null)
+                _drawnRevealBackdrop.color = isHazard ? new Color(0.02f, 0.02f, 0.05f, 0.58f) : new Color(0f, 0f, 0f, 0f);
+            if (_drawnRevealCardBg != null) _drawnRevealCardBg.color = cardCol;
+            if (_drawnRevealCardBorder != null) _drawnRevealCardBorder.color = borderCol;
+            if (_drawnRevealHeaderBg != null)
+                _drawnRevealHeaderBg.color = isHazard ? new Color(0.10f, 0.03f, 0.03f, 0.88f) : new Color(0.05f, 0.16f, 0.14f, 0.88f);
+            if (_drawnRevealHeaderText != null)
+            {
+                _drawnRevealHeaderText.text = header;
+                _drawnRevealHeaderText.color = isHazard ? new Color(1f, 0.88f, 0.34f) : new Color(0.52f, 0.98f, 0.78f);
+            }
+            if (_drawnRevealTitleText != null)
+                _drawnRevealTitleText.text = RocketCardCatalog.DisplayName(type, variant).ToUpperInvariant();
+            if (_drawnRevealArtImage != null)
+                _drawnRevealArtImage.sprite = CardArtCatalog.GetSprite(type, variant);
+            if (_drawnRevealDescText != null)
+                _drawnRevealDescText.text = desc;
+
+            _drawnRevealPanel.SetActive(true);
+            _drawnRevealPanel.transform.SetAsLastSibling();
+        }
+
+        private void HideDrawnRevealOverlay(bool forceStop)
+        {
+            if (forceStop && _drawnRevealCoroutine != null)
+            {
+                StopCoroutine(_drawnRevealCoroutine);
+                _drawnRevealCoroutine = null;
+            }
+            if (forceStop) _isPlayingDrawnReveal = false;
+            if (_drawnRevealPanel != null && (forceStop || !_isPlayingDrawnReveal))
+                _drawnRevealPanel.SetActive(false);
+        }
+
+        private string GetPlayerNameById(int playerId)
+        {
+            if (_pub != null && _pub.Players != null)
+            {
+                for (int i = 0; i < _pub.Players.Length; i++)
+                    if (_pub.Players[i].Id == playerId) return _pub.Players[i].Name;
+            }
+            return $"Người chơi #{playerId + 1}";
         }
 
         private IEnumerator PlayLaunchCinematicRoutine(RocketAnimEvent ev, bool isParachute)
@@ -648,9 +1029,12 @@ namespace TikTokBattleChaos.Presentation
                 return;
             }
             if (_pub == null) return;
+            // Wait until all chained events (e.g., CardDraw hazard reveal -> RocketLaunch/DotLuaIgnite) finish before removing chairs or opening prompts!
+            if (_animQueue.Count > 0) return;
+
             ResetGameplayCamera();
             RebuildChairsFromSnapshot();
-            if ((RocketGamePhase)_pub.Phase == RocketGamePhase.Finished && _animQueue.Count == 0)
+            if ((RocketGamePhase)_pub.Phase == RocketGamePhase.Finished)
             {
                 ShowWinnerForPreview(_pub.WinnerName, _pub.WinnerZodiacId);
             }
@@ -747,28 +1131,513 @@ namespace TikTokBattleChaos.Presentation
 
         private void ResetGameplayCamera()
         {
-            ApplyChestPovCamera(0);
+            ApplyCameraViewPose(0, _cameraViewMode, smooth: false);
+        }
+
+        public void CycleCameraViewMode()
+        {
+            PlayClick();
+            _cameraViewMode = (CameraViewMode)(((int)_cameraViewMode + 1) % 4);
+            ResetCameraManualOrbit(clearVelocitiesOnly: false);
+            if (UnityEngine.Application.isPlaying)
+            {
+                PlayerPrefs.SetInt(PrefCameraViewMode, (int)_cameraViewMode);
+                PlayerPrefs.Save();
+            }
+            UpdateCameraViewButtonLabel();
+
+            if (!_isBusyAnimating)
+            {
+                int seatIdx = _inShowcaseMode ? _showcaseCamSeatIndex : 0;
+                ApplyCameraViewPose(seatIdx, _cameraViewMode, smooth: UnityEngine.Application.isPlaying);
+            }
+            if (_statusBanner != null && _gamePanel != null && _gamePanel.activeSelf && !_isBusyAnimating)
+                _statusBanner.text = GetCameraViewDescription(_cameraViewMode);
+        }
+
+        public void RecenterCameraOrbitSmooth()
+        {
+            ResetCameraManualOrbit(clearVelocitiesOnly: false);
+            if (!_isBusyAnimating)
+            {
+                int seatIdx = _inShowcaseMode ? _showcaseCamSeatIndex : 0;
+                ApplyCameraViewPose(seatIdx, _cameraViewMode, smooth: UnityEngine.Application.isPlaying);
+            }
+        }
+
+        private void ResetCameraManualOrbit(bool clearVelocitiesOnly)
+        {
+            _camYawVel = 0f;
+            _camPitchVel = 0f;
+            _camMouseDragging = false;
+            _camMouseDragButton = -1;
+            _camDragMoved = false;
+            _camTouchId = -1;
+            _camPinching = false;
+            if (!clearVelocitiesOnly)
+            {
+                _camOrbitYaw = 0f;
+                _camOrbitPitch = 0f;
+                _camZoomOffset = 0f;
+            }
+        }
+
+        private bool CanInteractiveCameraRotate()
+        {
+            if (_camera == null || _isBusyAnimating || _isDraggingCard) return false;
+            bool activeView = (_gamePanel != null && _gamePanel.activeSelf) ||
+                              (_showcasePanel != null && _showcasePanel.activeSelf);
+            if (!activeView) return false;
+            if ((_firePromptPanel != null && _firePromptPanel.activeSelf) ||
+                (_targetPickerPanel != null && _targetPickerPanel.activeSelf) ||
+                (_choicePopupPanel != null && _choicePopupPanel.activeSelf) ||
+                (_goldenBowlPanel != null && _goldenBowlPanel.activeSelf) ||
+                (_nameModalPanel != null && _nameModalPanel.activeSelf) ||
+                (_createRoomModalPanel != null && _createRoomModalPanel.activeSelf) ||
+                (_updateModalPanel != null && _updateModalPanel.activeSelf))
+                return false;
+            return true;
+        }
+
+        private bool IsScreenPositionOverBlockingUi(Vector2 screenPos)
+        {
+            if (EventSystem.current == null) return false;
+            _uiHitCache.Clear();
+            PointerEventData ped = new PointerEventData(EventSystem.current) { position = screenPos };
+            EventSystem.current.RaycastAll(ped, _uiHitCache);
+            return _uiHitCache.Count > 0;
+        }
+
+        private void UpdateCameraInteractiveControls()
+        {
+            bool canRotate = CanInteractiveCameraRotate();
+            if (!canRotate)
+            {
+                if (_camMouseDragging || _camTouchId >= 0 || _camPinching)
+                    ResetCameraManualOrbit(clearVelocitiesOnly: true);
+                return;
+            }
+
+            float dt = Time.unscaledDeltaTime;
+            bool orbitChanged = false;
+            bool isFirstPerson = _cameraViewMode == CameraViewMode.ChestPov;
+            float resNorm = 900f / Mathf.Max(320f, Screen.height);
+            float dragSens = (isFirstPerson ? 0.19f : 0.28f) * resNorm;
+
+            // 1. PC Keyboard Shortcuts: [V] switch mode, [R] recenter, Arrow keys rotate smoothly!
+            Keyboard kb = Keyboard.current;
+            if (kb != null)
+            {
+                GameObject selObj = EventSystem.current != null ? EventSystem.current.currentSelectedGameObject : null;
+                bool typingInField = selObj != null && selObj.GetComponent<InputField>() != null;
+                if (!typingInField)
+                {
+                    if (kb.vKey.wasPressedThisFrame)
+                    {
+                        CycleCameraViewMode();
+                        return;
+                    }
+                    if (kb.rKey.wasPressedThisFrame)
+                    {
+                        PlayClick();
+                        RecenterCameraOrbitSmooth();
+                        return;
+                    }
+
+                    float kYaw = 0f;
+                    if (kb.leftArrowKey.isPressed) kYaw -= 1f;
+                    if (kb.rightArrowKey.isPressed) kYaw += 1f;
+                    float kPitch = 0f;
+                    if (kb.upArrowKey.isPressed) kPitch += 1f;
+                    if (kb.downArrowKey.isPressed) kPitch -= 1f;
+                    if (Mathf.Abs(kYaw) > 0.01f || Mathf.Abs(kPitch) > 0.01f)
+                    {
+                        CancelCameraTransition();
+                        _camOrbitYaw += (isFirstPerson ? kYaw : -kYaw) * 85f * dt;
+                        _camOrbitPitch += (isFirstPerson ? -kPitch : kPitch) * 55f * dt;
+                        _camYawVel = 0f;
+                        _camPitchVel = 0f;
+                        orbitChanged = true;
+                    }
+                }
+            }
+
+            // 2. Mobile Touchscreen: Single-finger swipe rotates view, two-finger pinch zooms, double-tap recenters!
+            Touchscreen ts = Touchscreen.current;
+            bool touchHandled = false;
+            if (ts != null)
+            {
+                int pressedCount = 0;
+                Vector2 t0Pos = Vector2.zero, t1Pos = Vector2.zero;
+                UnityEngine.InputSystem.Controls.TouchControl singleTouch = null;
+
+                for (int i = 0; i < ts.touches.Count; i++)
+                {
+                    var tc = ts.touches[i];
+                    if (tc.press.isPressed)
+                    {
+                        if (pressedCount == 0) { t0Pos = tc.position.ReadValue(); singleTouch = tc; }
+                        else if (pressedCount == 1) t1Pos = tc.position.ReadValue();
+                        pressedCount++;
+                    }
+                }
+
+                if (pressedCount >= 2)
+                {
+                    touchHandled = true;
+                    _camTouchId = -1;
+                    float dist = Vector2.Distance(t0Pos, t1Pos);
+                    if (!_camPinching)
+                    {
+                        if (!IsScreenPositionOverBlockingUi(t0Pos) && !IsScreenPositionOverBlockingUi(t1Pos))
+                        {
+                            _camPinching = true;
+                            _camLastPinchDist = dist;
+                            CancelCameraTransition();
+                        }
+                    }
+                    else
+                    {
+                        float pinchDelta = (dist - _camLastPinchDist) * resNorm;
+                        _camLastPinchDist = dist;
+                        if (Mathf.Abs(pinchDelta) > 0.2f)
+                        {
+                            _camZoomOffset -= pinchDelta * 0.065f;
+                            orbitChanged = true;
+                        }
+                    }
+                }
+                else
+                {
+                    _camPinching = false;
+                    if (pressedCount == 1 && singleTouch != null)
+                    {
+                        touchHandled = true;
+                        int tid = singleTouch.touchId.ReadValue();
+                        Vector2 pos = singleTouch.position.ReadValue();
+                        UnityEngine.InputSystem.TouchPhase phase = singleTouch.phase.ReadValue();
+
+                        if (phase == UnityEngine.InputSystem.TouchPhase.Began)
+                        {
+                            if (!IsScreenPositionOverBlockingUi(pos))
+                            {
+                                _camTouchId = tid;
+                                _camDragStartPos = pos;
+                                _camDragMoved = false;
+                                _camYawVel = 0f;
+                                _camPitchVel = 0f;
+                            }
+                            else
+                            {
+                                _camTouchId = -1;
+                            }
+                        }
+                        else if (_camTouchId == tid)
+                        {
+                            Vector2 delta = singleTouch.delta.ReadValue();
+                            if (!_camDragMoved && Vector2.Distance(pos, _camDragStartPos) > 8f)
+                            {
+                                _camDragMoved = true;
+                                CancelCameraTransition();
+                            }
+                            if (_camDragMoved && delta.sqrMagnitude > 0.01f)
+                            {
+                                float dyaw = (isFirstPerson ? delta.x : -delta.x) * dragSens;
+                                float dpitch = (isFirstPerson ? -delta.y : -delta.y) * dragSens;
+                                _camOrbitYaw += dyaw;
+                                _camOrbitPitch += dpitch;
+                                if (dt > 0.0001f)
+                                {
+                                    _camYawVel = Mathf.Clamp(dyaw / dt, -260f, 260f);
+                                    _camPitchVel = Mathf.Clamp(dpitch / dt, -180f, 180f);
+                                }
+                                orbitChanged = true;
+                            }
+                        }
+                    }
+                    else if (_camTouchId >= 0)
+                    {
+                        // Touch released -> detect quick double-tap on open arena to recenter smoothly!
+                        if (!_camDragMoved)
+                        {
+                            float now = Time.unscaledTime;
+                            if (now - _camLastEmptyTapTime < 0.32f && Vector2.Distance(_camDragStartPos, _camLastEmptyTapPos) < 42f)
+                            {
+                                _camLastEmptyTapTime = -10f;
+                                RecenterCameraOrbitSmooth();
+                            }
+                            else
+                            {
+                                _camLastEmptyTapTime = now;
+                                _camLastEmptyTapPos = _camDragStartPos;
+                            }
+                        }
+                        _camTouchId = -1;
+                        _camDragMoved = false;
+                    }
+                }
+            }
+
+            // 3. PC Mouse: Left-drag on open 3D space OR Right-drag anywhere -> rotate; Scroll -> zoom; Middle/Double-click -> recenter!
+            Mouse mouse = Mouse.current;
+            if (!touchHandled && mouse != null)
+            {
+                Vector2 mPos = mouse.position.ReadValue();
+                if (mouse.middleButton.wasPressedThisFrame && !IsScreenPositionOverBlockingUi(mPos))
+                {
+                    PlayClick();
+                    RecenterCameraOrbitSmooth();
+                    return;
+                }
+
+                // Start mouse drag on Right-click (works cleanly anywhere outside blocking buttons/popups) or Left-click on 3D arena
+                if (!_camMouseDragging)
+                {
+                    if (mouse.rightButton.wasPressedThisFrame && !IsScreenPositionOverBlockingUi(mPos))
+                    {
+                        _camMouseDragging = true;
+                        _camMouseDragButton = 1;
+                        _camDragStartPos = mPos;
+                        _camDragMoved = false;
+                        _camYawVel = 0f;
+                        _camPitchVel = 0f;
+                    }
+                    else if (mouse.leftButton.wasPressedThisFrame && !IsScreenPositionOverBlockingUi(mPos))
+                    {
+                        _camMouseDragging = true;
+                        _camMouseDragButton = 0;
+                        _camDragStartPos = mPos;
+                        _camDragMoved = false;
+                        _camYawVel = 0f;
+                        _camPitchVel = 0f;
+                    }
+                }
+                else
+                {
+                    bool stillHeld = _camMouseDragButton == 1 ? mouse.rightButton.isPressed : mouse.leftButton.isPressed;
+                    if (!stillHeld)
+                    {
+                        if (_camMouseDragButton == 0 && !_camDragMoved)
+                        {
+                            float now = Time.unscaledTime;
+                            if (now - _camLastEmptyTapTime < 0.32f && Vector2.Distance(_camDragStartPos, _camLastEmptyTapPos) < 28f)
+                            {
+                                _camLastEmptyTapTime = -10f;
+                                RecenterCameraOrbitSmooth();
+                            }
+                            else
+                            {
+                                _camLastEmptyTapTime = now;
+                                _camLastEmptyTapPos = _camDragStartPos;
+                            }
+                        }
+                        _camMouseDragging = false;
+                        _camMouseDragButton = -1;
+                        _camDragMoved = false;
+                    }
+                    else
+                    {
+                        Vector2 delta = mouse.delta.ReadValue();
+                        if (!_camDragMoved && Vector2.Distance(mPos, _camDragStartPos) > 5f)
+                        {
+                            _camDragMoved = true;
+                            CancelCameraTransition();
+                        }
+                        if (_camDragMoved && delta.sqrMagnitude > 0.01f)
+                        {
+                            float dyaw = (isFirstPerson ? delta.x : -delta.x) * dragSens;
+                            float dpitch = -delta.y * dragSens;
+                            _camOrbitYaw += dyaw;
+                            _camOrbitPitch += dpitch;
+                            if (dt > 0.0001f)
+                            {
+                                _camYawVel = Mathf.Clamp(dyaw / dt, -280f, 280f);
+                                _camPitchVel = Mathf.Clamp(dpitch / dt, -180f, 180f);
+                            }
+                            orbitChanged = true;
+                        }
+                    }
+                }
+
+                // Scroll wheel zoom when cursor is over the open 3D arena (never hijacks Hand or Chat ScrollRects!)
+                float scrollY = mouse.scroll.ReadValue().y;
+                if (Mathf.Abs(scrollY) > 0.01f && !IsScreenPositionOverBlockingUi(mPos))
+                {
+                    CancelCameraTransition();
+                    float step = Mathf.Sign(scrollY) * Mathf.Min(2.4f, Mathf.Abs(scrollY) * 0.02f + 1.2f);
+                    _camZoomOffset -= step;
+                    orbitChanged = true;
+                }
+            }
+
+            // 4. Gentle inertial glide right after releasing a swipe/drag!
+            if (!_camMouseDragging && _camTouchId < 0 && !_camPinching && _cameraTransitionRoutine == null &&
+                (Mathf.Abs(_camYawVel) > 0.35f || Mathf.Abs(_camPitchVel) > 0.35f))
+            {
+                _camOrbitYaw += _camYawVel * dt;
+                _camOrbitPitch += _camPitchVel * dt;
+                float decay = Mathf.Exp(-10.5f * dt);
+                _camYawVel *= decay;
+                _camPitchVel *= decay;
+                if (Mathf.Abs(_camYawVel) < 0.35f) _camYawVel = 0f;
+                if (Mathf.Abs(_camPitchVel) < 0.35f) _camPitchVel = 0f;
+                orbitChanged = true;
+            }
+
+            if (orbitChanged)
+            {
+                int seatIdx = _inShowcaseMode ? _showcaseCamSeatIndex : 0;
+                ApplyCameraViewPose(seatIdx, _cameraViewMode, smooth: false);
+            }
+        }
+
+        private void CancelCameraTransition()
+        {
+            if (_cameraTransitionRoutine != null)
+            {
+                StopCoroutine(_cameraTransitionRoutine);
+                _cameraTransitionRoutine = null;
+            }
+        }
+
+        private void UpdateCameraViewButtonLabel()
+        {
+            if (_cameraViewBtnText != null)
+                _cameraViewBtnText.text = GetCameraViewButtonLabel(_cameraViewMode);
+        }
+
+        private static string GetCameraViewButtonLabel(CameraViewMode mode)
+        {
+            switch (mode)
+            {
+                case CameraViewMode.BehindChair: return "GÓC: SAU GHẾ";
+                case CameraViewMode.TableOverview: return "GÓC: TOÀN BÀN";
+                case CameraViewMode.TopDown: return "GÓC: TRÊN CAO";
+                default: return "GÓC: NGỰC";
+            }
+        }
+
+        private static string GetCameraViewDescription(CameraViewMode mode)
+        {
+            switch (mode)
+            {
+                case CameraViewMode.BehindChair: return "Góc nhìn: Sau ghế · Vuốt/kéo màn hình xoay 360°, chạm đúp để căn giữa (PC: kéo chuột / cuộn / V / R)";
+                case CameraViewMode.TableOverview: return "Góc nhìn: Toàn bàn · Vuốt/kéo màn hình xoay 360°, chụm/cuộn để thu phóng";
+                case CameraViewMode.TopDown: return "Góc nhìn: Từ trên cao · Vuốt/kéo màn hình xoay quanh bàn, chạm đúp căn giữa";
+                default: return "Góc nhìn: Trước ngực · Vuốt/kéo màn hình liếc trái phải quanh bàn, chạm đúp căn giữa";
+            }
         }
 
         /// <summary>
-        /// Chest-mounted first-person POV camera right in front of the seated player's chest,
-        /// looking naturally across the card table at the Draw/Discard decks and all 3 opponents!
+        /// Chest-mounted first-person POV camera (used directly by Showcase Studio or ChestPov mode).
         /// </summary>
         private void ApplyChestPovCamera(int seatIdx)
         {
+            ApplyCameraViewPose(seatIdx, _cameraViewMode, smooth: false);
+        }
+
+        private void ApplyCameraViewPose(int seatIdx, CameraViewMode mode, bool smooth)
+        {
             if (_camera == null) return;
+            ComputeCameraPose(seatIdx, mode, out Vector3 targetPos, out Quaternion targetRot, out float targetFov);
+            _camera.backgroundColor = new Color(0.055f, 0.075f, 0.135f);
+
+            if (_cameraTransitionRoutine != null)
+            {
+                StopCoroutine(_cameraTransitionRoutine);
+                _cameraTransitionRoutine = null;
+            }
+
+            if (smooth && UnityEngine.Application.isPlaying)
+            {
+                _cameraTransitionRoutine = StartCoroutine(SmoothCameraTransitionRoutine(targetPos, targetRot, targetFov, 0.36f));
+                return;
+            }
+
+            _camera.fieldOfView = targetFov;
+            _camera.transform.position = targetPos;
+            _camera.transform.rotation = targetRot;
+            RefreshWorldBillboardsToCamera();
+        }
+
+        private void ComputeCameraPose(int seatIdx, CameraViewMode mode, out Vector3 camPos, out Quaternion camRot, out float fov)
+        {
             int totalSeats = ActiveSeatCount();
             GetSeatPose(seatIdx, totalSeats, out Vector3 seatPos, out float seatYaw);
             Vector3 seatFwd = Quaternion.Euler(0f, seatYaw, 0f) * Vector3.forward;
             float wideT = totalSeats <= 4 ? 0f : Mathf.Clamp01((totalSeats - 4) / 6f);
-            Vector3 camPos = seatPos + seatFwd * Mathf.Lerp(0.56f, 0.42f, wideT) + Vector3.up * Mathf.Lerp(1.92f, 2.45f, wideT);
-            Vector3 lookTarget = new Vector3(0f, Mathf.Lerp(1.04f, 1.15f, wideT), -0.10f) + seatFwd * 0.55f;
+            Vector3 basePos;
+            Vector3 lookTarget;
+            float baseFov;
 
-            _camera.fieldOfView = Mathf.Lerp(64f, 70f, wideT);
-            _camera.backgroundColor = new Color(0.055f, 0.075f, 0.135f);
-            _camera.transform.position = camPos;
-            _camera.transform.LookAt(lookTarget);
+            switch (mode)
+            {
+                case CameraViewMode.BehindChair:
+                    basePos = seatPos - seatFwd * Mathf.Lerp(3.25f, 3.85f, wideT) + Vector3.up * Mathf.Lerp(3.55f, 4.45f, wideT);
+                    lookTarget = new Vector3(0f, Mathf.Lerp(1.12f, 1.24f, wideT), -0.10f);
+                    baseFov = Mathf.Lerp(56f, 62f, wideT);
+                    break;
 
+                case CameraViewMode.TableOverview:
+                    basePos = seatPos - seatFwd * Mathf.Lerp(4.45f, 6.25f, wideT) + Vector3.up * Mathf.Lerp(6.75f, 9.65f, wideT);
+                    lookTarget = new Vector3(0f, 0.65f, -0.10f);
+                    baseFov = Mathf.Lerp(52f, 58f, wideT);
+                    break;
+
+                case CameraViewMode.TopDown:
+                    basePos = new Vector3(0f, Mathf.Lerp(11.4f, 16.6f, wideT), -0.10f) - seatFwd * Mathf.Lerp(2.35f, 3.45f, wideT);
+                    lookTarget = new Vector3(0f, 0.45f, -0.10f);
+                    baseFov = Mathf.Lerp(50f, 56f, wideT);
+                    break;
+
+                default: // ChestPov
+                    basePos = seatPos + seatFwd * Mathf.Lerp(0.56f, 0.42f, wideT) + Vector3.up * Mathf.Lerp(1.92f, 2.45f, wideT);
+                    lookTarget = new Vector3(0f, Mathf.Lerp(1.04f, 1.15f, wideT), -0.10f) + seatFwd * 0.55f;
+                    baseFov = Mathf.Lerp(64f, 70f, wideT);
+                    break;
+            }
+
+            RocketCameraOrbitMath.ApplyManualOrbit(
+                basePos, lookTarget, baseFov,
+                isFirstPerson: mode == CameraViewMode.ChestPov,
+                ref _camOrbitYaw, ref _camOrbitPitch, ref _camZoomOffset,
+                out camPos, out camRot, out fov);
+        }
+
+        private IEnumerator SmoothCameraTransitionRoutine(Vector3 targetPos, Quaternion targetRot, float targetFov, float duration)
+        {
+            Vector3 startPos = _camera.transform.position;
+            Quaternion startRot = _camera.transform.rotation;
+            float startFov = _camera.fieldOfView;
+            float elapsed = 0f;
+
+            while (elapsed < duration)
+            {
+                if (_isBusyAnimating)
+                {
+                    _cameraTransitionRoutine = null;
+                    yield break;
+                }
+                elapsed += Time.deltaTime;
+                float u = Mathf.Clamp01(elapsed / duration);
+                float ease = 1f - Mathf.Pow(1f - u, 3f);
+                _camera.transform.position = Vector3.Lerp(startPos, targetPos, ease);
+                _camera.transform.rotation = Quaternion.Slerp(startRot, targetRot, ease);
+                _camera.fieldOfView = Mathf.Lerp(startFov, targetFov, ease);
+                RefreshWorldBillboardsToCamera();
+                yield return null;
+            }
+
+            _camera.transform.position = targetPos;
+            _camera.transform.rotation = targetRot;
+            _camera.fieldOfView = targetFov;
+            RefreshWorldBillboardsToCamera();
+            _cameraTransitionRoutine = null;
+        }
+
+        private void RefreshWorldBillboardsToCamera()
+        {
+            if (_camera == null) return;
             foreach (var c in _chairsByPlayerId.Values)
                 if (c != null) c.FaceBadgeToward(_camera);
             if (_deckLabel != null)
@@ -1061,10 +1930,14 @@ namespace TikTokBattleChaos.Presentation
             BuildLobbyUI();
             BuildShowcaseUI();
             BuildGameUI();
+            BuildChatBubbleLayerUI();
             BuildPopupsUI();
             BuildWinnerUI();
             BuildNameModalUI();
             BuildUpdateModalUI();
+            BuildDrawnRevealUI();
+            BuildDragLayerUI();
+            BuildLaunchSplashUI();
         }
 
         private void BuildHomeUI()
@@ -1083,10 +1956,10 @@ namespace TikTokBattleChaos.Presentation
             // Clean Top Title Header + Top-Right Auto-Update Version Pill
             GameObject header = MakePanel(safe.transform, "HomeHeader", new Color(0f, 0f, 0f, 0f),
                 new Vector2(0.03f, 0.85f), new Vector2(0.97f, 0.98f), Vector2.zero, Vector2.zero);
-            Text titleTxt = MakeStretchText(header.transform, "Title", "GHẾ TÊN LỬA — 12 CON GIÁP", 44,
+            Text titleTxt = MakeStretchText(header.transform, "Title", "BÀI NHÂN PHẨM", 46,
                 new Vector2(0.16f, 0.36f), new Vector2(0.84f, 1f), new Color(1f, 0.82f, 0.30f), TextAnchor.MiddleCenter);
-            titleTxt.resizeTextForBestFit = true; titleTxt.resizeTextMinSize = 24; titleTxt.resizeTextMaxSize = 46;
-            Text subTxt = MakeStretchText(header.transform, "Sub", "22 Lá Bài · 2–10 Người Chơi · Chơi PC & Điện Thoại · Offline AI · Online & LAN", 18,
+            titleTxt.resizeTextForBestFit = true; titleTxt.resizeTextMinSize = 24; titleTxt.resizeTextMaxSize = 48;
+            Text subTxt = MakeStretchText(header.transform, "Sub", "31 Loại Lá Bài · 2–10 Người Chơi · Chơi PC & Điện Thoại · Offline AI · Online & LAN", 18,
                 new Vector2(0.10f, 0f), new Vector2(0.90f, 0.38f), new Color(0.76f, 0.94f, 0.90f), TextAnchor.MiddleCenter);
             subTxt.resizeTextForBestFit = true; subTxt.resizeTextMinSize = 11; subTxt.resizeTextMaxSize = 18;
 
@@ -1217,7 +2090,7 @@ namespace TikTokBattleChaos.Presentation
                 () => { PlayClick(); SelectPlayerCount(10); StartOfflineMatch(GetCurrentPlayerName(), _selectedZodiacId, 9); }, radius: 14, fontSize: 16);
 
             MakeAnchoredButton(rightCard.transform, "OpenShowcaseBtn",
-                "XEM 28 ANIMATION",
+                "XEM 37 ANIMATION",
                 new Vector2(0.515f, 0.405f), new Vector2(0.95f, 0.505f),
                 new Color(0.84f, 0.56f, 0.14f),
                 () => { PlayClick(); ShowAnimationShowcase(); }, radius: 14, fontSize: 16);
@@ -1226,21 +2099,21 @@ namespace TikTokBattleChaos.Presentation
             GameObject netBox = MakeRoundedPanel(rightCard.transform, "OnlineBox", new Color(0.05f, 0.07f, 0.13f, 0.88f),
                 new Vector2(0.05f, 0.035f), new Vector2(0.95f, 0.385f), Vector2.zero, Vector2.zero, 18,
                 new Color(0.36f, 0.74f, 1f, 0.24f));
-            MakeStretchText(netBox.transform, "NetHdr", "CHƠI ONLINE / LAN CÙNG BẠN BÈ (TỐI ĐA 10 NGƯỜI)", 14,
+            MakeStretchText(netBox.transform, "NetHdr", "CHƠI ONLINE / LAN CÙNG BẠN BÈ (CHỌN 2–10 NGƯỜI)", 14,
                 new Vector2(0.04f, 0.80f), new Vector2(0.96f, 0.96f), new Color(0.55f, 0.88f, 1f), TextAnchor.MiddleLeft);
 
             Button createOnlineBtn = MakeAnchoredButton(netBox.transform, "CreateOnline",
-                $"TẠO PHÒNG ONLINE\n<size=11>({_selectedPlayerCount} người · Unity Relay)</size>",
+                $"TẠO PHÒNG ONLINE\n<size=11>({_selectedPlayerCount} người · Chọn chỗ 2–10)</size>",
                 new Vector2(0.04f, 0.43f), new Vector2(0.485f, 0.77f),
                 new Color(0.16f, 0.46f, 0.82f),
-                () => { PlayClick(); _session.CreateOnlineRoom(GetCurrentPlayerName(), _selectedZodiacId, _selectedPlayerCount); }, radius: 14, fontSize: 15);
+                () => { PlayClick(); OpenCreateRoomModal(isLan: false); }, radius: 14, fontSize: 15);
             _createOnlineBtnText = createOnlineBtn.GetComponentInChildren<Text>();
 
             Button createLanBtn = MakeAnchoredButton(netBox.transform, "CreateLan",
-                $"TẠO PHÒNG LAN\n<size=11>({_selectedPlayerCount} người · Cùng Wi-Fi)</size>",
+                $"TẠO PHÒNG LAN\n<size=11>({_selectedPlayerCount} người · Chọn chỗ 2–10)</size>",
                 new Vector2(0.515f, 0.43f), new Vector2(0.96f, 0.77f),
                 new Color(0.40f, 0.30f, 0.74f),
-                () => { PlayClick(); _session.CreateLanRoom(GetCurrentPlayerName(), _selectedZodiacId, _selectedPlayerCount); }, radius: 14, fontSize: 15);
+                () => { PlayClick(); OpenCreateRoomModal(isLan: true); }, radius: 14, fontSize: 15);
             _createLanBtnText = createLanBtn.GetComponentInChildren<Text>();
 
             _roomCodeInput = MakeAnchoredInput(netBox.transform, "RoomCodeInput", "",
@@ -1254,7 +2127,7 @@ namespace TikTokBattleChaos.Presentation
             GameObject tipBar = MakeRoundedPanel(safe.transform, "HomeTip", new Color(0.06f, 0.08f, 0.14f, 0.82f),
                 new Vector2(0.03f, 0.02f), new Vector2(0.97f, 0.085f), Vector2.zero, Vector2.zero, 14);
             _homeStatusText = MakeStretchText(tipBar.transform, "HomeStatus",
-                "Mẹo: Chạm 1 lần vào lá bài để xem kỹ, chạm lần 2 để ĐÁNH · Dầu + Lửa = PHÓNG LUÔN · Dù Cứu Sinh tự bung ngoài Trái Đất!", 15,
+                "Mẹo: Chạm 1 lần xem bài, chạm lần 2 ĐÁNH · Kéo thả bài để đổi chỗ · Dầu + Lửa = PHÓNG LUÔN · Dù Cứu Sinh tự bung ngoài Trái Đất!", 15,
                 new Vector2(0.02f, 0.05f), new Vector2(0.98f, 0.95f), new Color(0.84f, 0.90f, 0.96f), TextAnchor.MiddleCenter);
             _homeStatusText.resizeTextForBestFit = true; _homeStatusText.resizeTextMinSize = 11; _homeStatusText.resizeTextMaxSize = 16;
         }
@@ -1263,12 +2136,13 @@ namespace TikTokBattleChaos.Presentation
         {
             _showcasePanel = MakePanel(_safeRoot, "ShowcasePanel", new Color(0f, 0f, 0f, 0f),
                 Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            _showcasePanel.GetComponent<Image>().raycastTarget = false;
 
             // Sleek Edge-Anchored Top Studio Bar (adapts cleanly to any phone or desktop width!)
             GameObject top = MakePanel(_showcasePanel.transform, "ShowTop", new Color(0.04f, 0.05f, 0.10f, 0.86f),
                 new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -66f), Vector2.zero);
 
-            Text showTitle = MakeStretchText(top.transform, "Title", "PHÒNG XEM 28 ANIMATION 3D", 20,
+            Text showTitle = MakeStretchText(top.transform, "Title", "PHÒNG XEM 37 ANIMATION 3D", 20,
                 new Vector2(0.015f, 0.10f), new Vector2(0.38f, 0.90f), new Color(1f, 0.82f, 0.30f), TextAnchor.MiddleLeft);
             showTitle.resizeTextForBestFit = true; showTitle.resizeTextMinSize = 14; showTitle.resizeTextMaxSize = 21;
 
@@ -1391,7 +2265,16 @@ namespace TikTokBattleChaos.Presentation
                 new ShowcaseEntry { label = "25. Thiên Nhãn", func = "Soi lần lượt 5 lá trên cùng", color = cPeek, ev = MakeDemoEv(RocketAnimEventKind.CardEffect, RocketCardType.ThienNhan, 0, 0, "Thiên nhãn — Con mắt cơ khí khổng lồ trên trời chiếu tia X-ray xuyên chồng bài!") },
                 new ShowcaseEntry { label = "26. Tiết Lộ Cơ Duyên", func = "Ông Bụt cho xem & xếp 3 lá đầu", color = cPeek, ev = MakeDemoEv(RocketAnimEventKind.CardEffect, RocketCardType.TietLoCoDuyen, 0, 0, "Tiết lộ cơ duyên — Ông Bụt hiện ra bên cạnh nâng 3 lá đỉnh lên sắp xếp!") },
                 new ShowcaseEntry { label = "27. Chôn Vùi Kho Báu", func = "Xem 3 lá & chôn 1 xuống đáy", color = cPeek, ev = MakeDemoEv(RocketAnimEventKind.CardEffect, RocketCardType.ChonVuiKhoBau, 0, 0, "Chôn vùi kho báu — Rương rơi, mở bản đồ rồi đào đất chôn, 1 lá trượt xuống đáy!") },
-                new ShowcaseEntry { label = "28. Hết Bài Thụt Lỗ", func = "Mở lỗ bàn đẩy bộ 96 lá mới lên", color = new Color(0.84f, 0.62f, 0.16f), ev = MakeDemoEv(RocketAnimEventKind.DeckRefillTrapdoor, RocketCardType.XaoTronTuongLai, 0, -1, "Hết chồng bài — Mặt bàn thụt lỗ tròn đẩy lên bộ bài 96 lá mới tinh!") }
+                new ShowcaseEntry { label = "28. Hết Bài Thụt Lỗ", func = "Mở lỗ bàn đẩy bộ 114 lá mới lên", color = new Color(0.84f, 0.62f, 0.16f), ev = MakeDemoEv(RocketAnimEventKind.DeckRefillTrapdoor, RocketCardType.XaoTronTuongLai, 0, -1, "Hết chồng bài — Mặt bàn thụt lỗ tròn đẩy lên bộ bài mới tinh!") },
+                new ShowcaseEntry { label = "29. Cháy Lan", func = "Bốc trúng & người kế cùng cháy!", color = new Color(0.94f, 0.32f, 0.10f), ev = MakeDemoEv(RocketAnimEventKind.CardEffect, RocketCardType.ChayLan, 0, 1, "Cháy Lan — Ngọn lửa bùng ở ghế người bốc rồi phóng cầu lửa cháy lan sang người kế tiếp!") },
+                new ShowcaseEntry { label = "30. Cuồng Phong", func = "Gió bão thổi bay 1 lá đối thủ!", color = new Color(0.14f, 0.56f, 0.68f), ev = MakeDemoEv(RocketAnimEventKind.CardEffect, RocketCardType.CuongPhong, 0, 2, "Cuồng Phong — Cơn gió bão cuốn tung lá cây & thổi bay 1 lá ngẫu nhiên của đối thủ!") },
+                new ShowcaseEntry { label = "31. Tung Xu (NGỬA)", func = "Không thể chặn · Nhận 1 Dù Cứu Sinh!", color = new Color(0.18f, 0.74f, 0.48f), ev = MakeDemoEv(RocketAnimEventKind.CardEffect, RocketCardType.MayManHayXuiXeo, 0, 0, "May Mắn Hay Xui Xẻo — Tung xu ra MẶT NGỬA nhận ngay 1 lá Dù Cứu Sinh!", rnd: 0, count: 1) },
+                new ShowcaseEntry { label = "32. Tung Xu (ÚP)", func = "Không thể chặn · Bị châm lửa ghế!", color = new Color(0.84f, 0.22f, 0.20f), ev = MakeDemoEv(RocketAnimEventKind.CardEffect, RocketCardType.MayManHayXuiXeo, 0, 0, "May Mắn Hay Xui Xẻo — Tung xu ra MẶT ÚP bị châm lửa cháy ngòi!", rnd: 1, count: 0) },
+                new ShowcaseEntry { label = "33. Ván Cược Hoàng Kim", func = "Lắc 3 xúc xắc · Đoán Chẵn/Lẻ x2!", color = new Color(0.84f, 0.58f, 0.08f), ev = MakeDemoEv(RocketAnimEventKind.CardEffect, RocketCardType.VanCuocHoangKim, 0, 0, "Ván Cược Hoàng Kim — Đặt 3 xúc xắc lên đĩa, úp bát lắc đều rồi mở bát nhận thưởng x2!", rnd: 1, count: 3, extra: new[]{ 4, 5, 3 }) },
+                new ShowcaseEntry { label = "34. Thần Bịp", func = "Nhanh tay tráo 1 lá với đối thủ!", color = new Color(0.62f, 0.20f, 0.58f), ev = MakeDemoEv(RocketAnimEventKind.CardEffect, RocketCardType.ThanBip, 0, 2, "Thần Bịp — Nhanh tay tung ảo thuật hoán đổi 2 lá bài trong chớp mắt!", count: 2) },
+                new ShowcaseEntry { label = "35. Dừng Thời Gian", func = "Bị động · Giữ 1 Đốt Lửa không cháy!", color = new Color(0.14f, 0.54f, 0.78f), ev = MakeDemoEv(RocketAnimEventKind.CardEffect, RocketCardType.DungThoiGian, 0, 0, "Dừng Thời Gian — Đồng hồ thời gian đóng băng lá Đốt Lửa đưa gọn lên tay không bị cháy!", count: 1) },
+                new ShowcaseEntry { label = "36. Gương Nhân Bản", func = "Sao chép lá đối thủ vừa đánh!", color = new Color(0.28f, 0.52f, 0.86f), ev = MakeDemoEv(RocketAnimEventKind.CardEffect, RocketCardType.GuongNhanBan, 0, 2, "Gương Nhân Bản — Gương thần hiện ra nhân bản y hệt lá bài đối thủ vừa đánh!", count: (int)RocketCardType.PhatSungBatNgo) },
+                new ShowcaseEntry { label = "37. Ngủ 8 Tiếng / 1 Tiếng", func = "Tấn công làm mờ mắt · Đánh mù 1 lá!", color = new Color(0.42f, 0.24f, 0.68f), ev = MakeDemoEv(RocketAnimEventKind.CardEffect, RocketCardType.Ngu8TiengTrong1Tieng, 0, 2, "Ngủ 8 tiếng trong 1 tiếng — Đồng hồ xoay điên đảo & sương mù gây mờ mắt đối thủ!", count: 1) }
             };
         }
 
@@ -1479,7 +2362,7 @@ namespace TikTokBattleChaos.Presentation
                 yield return new WaitForSeconds(0.45f);
             }
             _showcaseAutoPlayRoutine = null;
-            if (_showcaseStatusText != null) _showcaseStatusText.text = "Đã chạy xong toàn bộ 28 hoạt ảnh 3D + âm thanh YouTube!";
+            if (_showcaseStatusText != null) _showcaseStatusText.text = "Đã chạy xong toàn bộ 37 hoạt ảnh 3D + âm thanh!";
         }
 
         private void BuildLobbyUI()
@@ -1494,7 +2377,7 @@ namespace TikTokBattleChaos.Presentation
             srt.offsetMin = Vector2.zero; srt.offsetMax = Vector2.zero;
             safe.AddComponent<SafeAreaFitter>().Apply();
 
-            _lobbyTitleText = MakeStretchText(safe.transform, "LobbyTitle", "PHÒNG CHỜ ONLINE — GHẾ TÊN LỬA", 32,
+            _lobbyTitleText = MakeStretchText(safe.transform, "LobbyTitle", "PHÒNG CHỜ ONLINE — BÀI NHÂN PHẨM", 32,
                 new Vector2(0.05f, 0.89f), new Vector2(0.95f, 0.97f), new Color(1f, 0.82f, 0.30f), TextAnchor.MiddleCenter);
 
             // Room Code Banner + Copy Code + Live Rename Button!
@@ -1530,15 +2413,42 @@ namespace TikTokBattleChaos.Presentation
             slotGrid.spacing = new Vector2(10f, 10f);
             slotGrid.childAlignment = TextAnchor.MiddleCenter;
 
-            // Host / Player Actions Row
+            // Host / Player Actions Row (includes live Host Player-Count Adjuster 2..10!)
             GameObject actRow = new GameObject("LobbyActions");
             actRow.transform.SetParent(safe.transform, false);
             RectTransform art = actRow.AddComponent<RectTransform>();
-            art.anchorMin = new Vector2(0.14f, 0.45f); art.anchorMax = new Vector2(0.86f, 0.535f);
+            art.anchorMin = new Vector2(0.08f, 0.445f); art.anchorMax = new Vector2(0.92f, 0.535f);
             art.offsetMin = Vector2.zero; art.offsetMax = Vector2.zero;
             HorizontalLayoutGroup ahlg = actRow.AddComponent<HorizontalLayoutGroup>();
-            ahlg.spacing = 14f; ahlg.childControlWidth = true; ahlg.childControlHeight = true;
+            ahlg.spacing = 12f; ahlg.childControlWidth = true; ahlg.childControlHeight = true;
             ahlg.childForceExpandWidth = true; ahlg.childForceExpandHeight = true;
+
+            // Live Host Max-Players Stepper (2..10) right inside Lobby!
+            _lobbyMaxPlayersControl = new GameObject("LobbyMaxPlayersBox");
+            _lobbyMaxPlayersControl.transform.SetParent(actRow.transform, false);
+            _lobbyMaxPlayersControl.AddComponent<RectTransform>();
+            Image lmpBg = _lobbyMaxPlayersControl.AddComponent<Image>();
+            UiRoundedStyle.ApplyRounded(lmpBg, new Color(0.11f, 0.16f, 0.28f, 0.96f), 16);
+            UiRoundedStyle.AddBorder(_lobbyMaxPlayersControl.transform, new Color(1f, 0.84f, 0.34f, 0.52f), 16, 2);
+            _lobbyMaxMinusBtn = MakeAnchoredButton(_lobbyMaxPlayersControl.transform, "LobbyMaxMinus", "−",
+                new Vector2(0.04f, 0.14f), new Vector2(0.24f, 0.86f), new Color(0.24f, 0.30f, 0.44f),
+                () =>
+                {
+                    PlayClick();
+                    int curMax = _pub != null && _pub.MaxRoomPlayers > 0 ? _pub.MaxRoomPlayers : _selectedPlayerCount;
+                    _session.SetOnlineLobbyMaxPlayers(curMax - 1);
+                }, radius: 12, fontSize: 22);
+            _lobbyMaxPlayersText = MakeStretchText(_lobbyMaxPlayersControl.transform, "LobbyMaxVal", "TỐI ĐA: 4", 16,
+                new Vector2(0.25f, 0.06f), new Vector2(0.75f, 0.94f), new Color(1f, 0.90f, 0.42f), TextAnchor.MiddleCenter);
+            _lobbyMaxPlayersText.resizeTextForBestFit = true; _lobbyMaxPlayersText.resizeTextMinSize = 11; _lobbyMaxPlayersText.resizeTextMaxSize = 17;
+            _lobbyMaxPlusBtn = MakeAnchoredButton(_lobbyMaxPlayersControl.transform, "LobbyMaxPlus", "+",
+                new Vector2(0.76f, 0.14f), new Vector2(0.96f, 0.86f), new Color(0.24f, 0.30f, 0.44f),
+                () =>
+                {
+                    PlayClick();
+                    int curMax = _pub != null && _pub.MaxRoomPlayers > 0 ? _pub.MaxRoomPlayers : _selectedPlayerCount;
+                    _session.SetOnlineLobbyMaxPlayers(curMax + 1);
+                }, radius: 12, fontSize: 22);
 
             _lobbyAddBotBtn = MakeLayoutButton(actRow.transform, "AddBotBtn", "+ THÊM AI VÀO BÀN",
                 new Color(0.28f, 0.44f, 0.68f), () => { PlayClick(); _session.AddBotToOnlineLobby(); }, radius: 16);
@@ -1555,6 +2465,11 @@ namespace TikTokBattleChaos.Presentation
                 new Vector2(0.03f, 0.30f), new Vector2(0.97f, 0.94f), new Color(0.90f, 0.94f, 0.98f), TextAnchor.UpperLeft);
             _lobbyChatInput = MakeAnchoredInput(chatBg.transform, "ChatInput", "",
                 new Vector2(0.03f, 0.06f), new Vector2(0.71f, 0.26f), "Nhắn tin cho cả phòng...");
+            _lobbyChatInput.onSubmit.AddListener(txt =>
+            {
+                _session.SendChat(txt);
+                _lobbyChatInput.text = string.Empty;
+            });
             MakeAnchoredButton(chatBg.transform, "SendChatBtn", "GỬI",
                 new Vector2(0.73f, 0.06f), new Vector2(0.85f, 0.26f), new Color(0.20f, 0.60f, 0.44f), () =>
                 {
@@ -1572,12 +2487,108 @@ namespace TikTokBattleChaos.Presentation
                 new Vector2(0.05f, 0.01f), new Vector2(0.95f, 0.055f), new Color(1f, 0.86f, 0.42f), TextAnchor.MiddleCenter);
 
             _lobbyPanel.SetActive(false);
+
+            BuildCreateRoomModalUI();
+        }
+
+        private void BuildCreateRoomModalUI()
+        {
+            _createRoomModalPanel = MakePanel(_canvas.transform, "CreateRoomModal", new Color(0.02f, 0.03f, 0.08f, 0.80f),
+                Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+
+            GameObject card = MakeRoundedPanel(_createRoomModalPanel.transform, "CreateRoomCard", new Color(0.07f, 0.09f, 0.17f, 0.98f),
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-345f, -210f), new Vector2(345f, 210f), 26,
+                new Color(0.42f, 0.82f, 1f, 0.78f));
+
+            _createRoomModalTitle = MakeStretchText(card.transform, "Title", "TẠO PHÒNG ONLINE — CHỌN SỐ NGƯỜI", 23,
+                new Vector2(0.05f, 0.81f), new Vector2(0.95f, 0.95f), new Color(1f, 0.88f, 0.34f), TextAnchor.MiddleCenter);
+            _createRoomModalTitle.resizeTextForBestFit = true; _createRoomModalTitle.resizeTextMinSize = 15; _createRoomModalTitle.resizeTextMaxSize = 24;
+
+            MakeStretchText(card.transform, "Sub", "Chọn số chỗ tối đa cho phòng (2 đến 10 người · có thể chỉnh tiếp trong phòng chờ!)", 14,
+                new Vector2(0.05f, 0.71f), new Vector2(0.95f, 0.81f), new Color(0.80f, 0.90f, 0.98f), TextAnchor.MiddleCenter);
+
+            // Big [-]  N NGƯỜI  [+] Stepper
+            MakeAnchoredButton(card.transform, "RoomCntMinus", "−",
+                new Vector2(0.18f, 0.51f), new Vector2(0.31f, 0.67f), new Color(0.24f, 0.30f, 0.44f),
+                () => UpdateCreateRoomModalCount(_createRoomModalCount - 1), radius: 14, fontSize: 28);
+            _createRoomModalCountText = MakeStretchText(card.transform, "RoomCntVal", "4 NGƯỜI", 28,
+                new Vector2(0.33f, 0.50f), new Vector2(0.67f, 0.68f), Color.white, TextAnchor.MiddleCenter);
+            MakeAnchoredButton(card.transform, "RoomCntPlus", "+",
+                new Vector2(0.69f, 0.51f), new Vector2(0.82f, 0.67f), new Color(0.24f, 0.30f, 0.44f),
+                () => UpdateCreateRoomModalCount(_createRoomModalCount + 1), radius: 14, fontSize: 28);
+
+            // Direct 1-tap number chips for EVERY count from 2 to 10!
+            _createRoomCountBtns.Clear();
+            for (int n = 2; n <= 10; n++)
+            {
+                int val = n;
+                int idx = n - 2;
+                float x0 = 0.05f + idx * 0.100f;
+                float x1 = x0 + 0.090f;
+                Button b = MakeAnchoredButton(card.transform, "RoomChip_" + val, val.ToString(),
+                    new Vector2(x0, 0.30f), new Vector2(x1, 0.45f), new Color(0.16f, 0.20f, 0.30f),
+                    () => UpdateCreateRoomModalCount(val), radius: 12, fontSize: 18);
+                Image bdr = UiRoundedStyle.AddBorder(b.transform, new Color(1f, 1f, 1f, 0.18f), 12, 2);
+                _createRoomCountBtns.Add((val, b, bdr));
+            }
+
+            MakeAnchoredButton(card.transform, "CancelCreateBtn", "HỦY",
+                new Vector2(0.06f, 0.07f), new Vector2(0.36f, 0.22f), new Color(0.34f, 0.20f, 0.24f),
+                () => { PlayClick(); _createRoomModalPanel.SetActive(false); }, radius: 16, fontSize: 18);
+
+            Button confirmBtn = MakeAnchoredButton(card.transform, "ConfirmCreateBtn", "✓ TẠO PHÒNG (4 NGƯỜI)",
+                new Vector2(0.39f, 0.07f), new Vector2(0.94f, 0.22f), new Color(0.16f, 0.58f, 0.86f),
+                () =>
+                {
+                    PlayClick();
+                    _createRoomModalPanel.SetActive(false);
+                    SelectPlayerCount(_createRoomModalCount);
+                    if (_createRoomModalIsLan)
+                        _session.CreateLanRoom(GetCurrentPlayerName(), _selectedZodiacId, _createRoomModalCount);
+                    else
+                        _session.CreateOnlineRoom(GetCurrentPlayerName(), _selectedZodiacId, _createRoomModalCount);
+                }, radius: 16, fontSize: 19);
+            _createRoomModalConfirmText = confirmBtn.GetComponentInChildren<Text>();
+
+            _createRoomModalPanel.SetActive(false);
+        }
+
+        private void OpenCreateRoomModal(bool isLan)
+        {
+            if (_createRoomModalPanel == null) return;
+            _createRoomModalIsLan = isLan;
+            _createRoomModalTitle.text = isLan
+                ? "TẠO PHÒNG LAN — CHỌN SỐ NGƯỜI"
+                : "TẠO PHÒNG ONLINE — CHỌN SỐ NGƯỜI";
+            UpdateCreateRoomModalCount(_selectedPlayerCount);
+            _createRoomModalPanel.SetActive(true);
+            _createRoomModalPanel.transform.SetAsLastSibling();
+        }
+
+        private void UpdateCreateRoomModalCount(int count)
+        {
+            _createRoomModalCount = Mathf.Clamp(count, RocketChairGameEngine.MinSupportedPlayers, RocketChairGameEngine.MaxSupportedPlayers);
+            if (_createRoomModalCountText != null)
+                _createRoomModalCountText.text = $"{_createRoomModalCount} NGƯỜI";
+            if (_createRoomModalConfirmText != null)
+                _createRoomModalConfirmText.text = _createRoomModalIsLan
+                    ? $"✓ MỞ PHÒNG LAN ({_createRoomModalCount} NGƯỜI)"
+                    : $"✓ TẠO PHÒNG ONLINE ({_createRoomModalCount} NGƯỜI)";
+            for (int i = 0; i < _createRoomCountBtns.Count; i++)
+            {
+                var item = _createRoomCountBtns[i];
+                bool active = item.count == _createRoomModalCount;
+                item.btn.GetComponent<Image>().color = active ? new Color(0.88f, 0.56f, 0.14f) : new Color(0.16f, 0.20f, 0.30f);
+                item.border.color = active ? new Color(1f, 0.90f, 0.38f, 1f) : new Color(1f, 1f, 1f, 0.16f);
+                item.border.sprite = UiRoundedStyle.GetOutlineSprite(12, active ? 3 : 2);
+            }
         }
 
         private void BuildGameUI()
         {
             _gamePanel = MakePanel(_safeRoot, "GamePanel", new Color(0f, 0f, 0f, 0f),
                 Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            _gamePanel.GetComponent<Image>().raycastTarget = false;
 
             // 1. Sleek Gradient Top HUD Bar (edge-anchored: Left Info Pill | Center Turn Pill | Right Action Buttons!)
             GameObject topGrad = MakePanel(_gamePanel.transform, "TopGrad", new Color(0.03f, 0.04f, 0.08f, 0.84f),
@@ -1588,7 +2599,7 @@ namespace TikTokBattleChaos.Presentation
 
             // Left compact match stats pill
             GameObject infoPill = MakeRoundedPanel(_gamePanel.transform, "TopInfoPill", new Color(0.06f, 0.08f, 0.15f, 0.88f),
-                new Vector2(0.012f, 1f), new Vector2(0.32f, 1f), new Vector2(0f, -60f), new Vector2(0f, -10f), 20,
+                new Vector2(0.012f, 1f), new Vector2(0.30f, 1f), new Vector2(0f, -60f), new Vector2(0f, -10f), 20,
                 new Color(1f, 0.84f, 0.40f, 0.25f));
             _topInfoText = MakeStretchText(infoPill.transform, "TopInfo", "↻ · 4/4 · RÚT: 96", 17,
                 new Vector2(0.04f, 0.05f), new Vector2(0.96f, 0.95f), new Color(1f, 0.84f, 0.36f), TextAnchor.MiddleCenter);
@@ -1596,7 +2607,7 @@ namespace TikTokBattleChaos.Presentation
 
             // Center prominent Turn Badge pill
             GameObject turnPill = MakeRoundedPanel(_gamePanel.transform, "TurnPill", new Color(0.08f, 0.16f, 0.14f, 0.92f),
-                new Vector2(0.34f, 1f), new Vector2(0.66f, 1f), new Vector2(0f, -62f), new Vector2(0f, -8f), 22,
+                new Vector2(0.312f, 1f), new Vector2(0.606f, 1f), new Vector2(0f, -62f), new Vector2(0f, -8f), 22,
                 new Color(0.42f, 0.95f, 0.72f, 0.60f));
             _turnBadgeBg = turnPill.GetComponent<Image>();
             _turnBadgeText = MakeStretchText(turnPill.transform, "TurnBadge", "LƯỢT CỦA BẠN", 20,
@@ -1607,12 +2618,15 @@ namespace TikTokBattleChaos.Presentation
             GameObject utilRow = new GameObject("TopUtilityBtns");
             utilRow.transform.SetParent(_gamePanel.transform, false);
             RectTransform urt = utilRow.AddComponent<RectTransform>();
-            urt.anchorMin = new Vector2(0.68f, 1f); urt.anchorMax = new Vector2(0.988f, 1f);
+            urt.anchorMin = new Vector2(0.618f, 1f); urt.anchorMax = new Vector2(0.988f, 1f);
             urt.offsetMin = new Vector2(0f, -60f); urt.offsetMax = new Vector2(0f, -10f);
             HorizontalLayoutGroup uhlg = utilRow.AddComponent<HorizontalLayoutGroup>();
-            uhlg.spacing = 8f; uhlg.childControlWidth = true; uhlg.childControlHeight = true;
+            uhlg.spacing = 6f; uhlg.childControlWidth = true; uhlg.childControlHeight = true;
             uhlg.childForceExpandWidth = true; uhlg.childForceExpandHeight = true;
 
+            Button camViewBtn = MakeLayoutButton(utilRow.transform, "CamViewBtn", GetCameraViewButtonLabel(_cameraViewMode),
+                new Color(0.22f, 0.44f, 0.72f), CycleCameraViewMode, radius: 14);
+            _cameraViewBtnText = camViewBtn.GetComponentInChildren<Text>();
             MakeLayoutButton(utilRow.transform, "ChatToggleBtn", "CHAT", new Color(0.20f, 0.36f, 0.58f),
                 () => { PlayClick(); if (_ingameChatPanel != null) _ingameChatPanel.SetActive(!_ingameChatPanel.activeSelf); }, radius: 14);
             Button micBtn = MakeLayoutButton(utilRow.transform, "MicBtn", "MIC: TẮT", new Color(0.34f, 0.24f, 0.56f),
@@ -1676,6 +2690,11 @@ namespace TikTokBattleChaos.Presentation
                 new Vector2(0.04f, 0.22f), new Vector2(0.96f, 0.95f), new Color(0.92f, 0.95f, 0.99f), TextAnchor.UpperLeft);
             _ingameChatInput = MakeAnchoredInput(_ingameChatPanel.transform, "In", "",
                 new Vector2(0.04f, 0.05f), new Vector2(0.74f, 0.19f), "Nhắn tin...");
+            _ingameChatInput.onSubmit.AddListener(txt =>
+            {
+                _session.SendChat(txt);
+                _ingameChatInput.text = string.Empty;
+            });
             MakeAnchoredButton(_ingameChatPanel.transform, "Send", "GỬI",
                 new Vector2(0.76f, 0.05f), new Vector2(0.96f, 0.19f), new Color(0.20f, 0.60f, 0.44f), () =>
                 {
@@ -1767,6 +2786,57 @@ namespace TikTokBattleChaos.Presentation
             _reactCounterBtnText = _reactCounterBtn.GetComponentInChildren<Text>();
             MakeLayoutButton(reactRow.transform, "ReactPassBtn", "BỎ QUA", new Color(0.28f, 0.30f, 0.38f), () => { PlayClick(); _session.RequestPassReaction(); }, radius: 14);
 
+            // 1b. ATTACK STACKING HINT BANNER (one-tap stack when hit by Niềm Vui Nhân Đôi!)
+            _attackStackBanner = MakeRoundedPanel(_safeRoot, "AttackStackBanner", new Color(0.20f, 0.07f, 0.10f, 0.94f),
+                new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(-430f, -242f), new Vector2(430f, -118f), 20,
+                new Color(1f, 0.62f, 0.18f, 0.92f));
+            _attackStackBannerText = MakeStretchText(_attackStackBanner.transform, "StackTxt",
+                "⚡ ĐANG DÍNH TẤN CÔNG — ĐÁNH LÁ TẤN CÔNG ĐỂ CỘNG DỒN!", 18,
+                new Vector2(0.03f, 0.56f), new Vector2(0.97f, 0.94f), new Color(1f, 0.88f, 0.34f), TextAnchor.MiddleCenter);
+            _attackStackBannerText.resizeTextForBestFit = true; _attackStackBannerText.resizeTextMinSize = 12; _attackStackBannerText.resizeTextMaxSize = 19;
+
+            GameObject stackRow = new GameObject("StackBtnRow");
+            stackRow.transform.SetParent(_attackStackBanner.transform, false);
+            RectTransform srt2 = stackRow.AddComponent<RectTransform>();
+            srt2.anchorMin = new Vector2(0.04f, 0.10f); srt2.anchorMax = new Vector2(0.96f, 0.52f);
+            srt2.offsetMin = Vector2.zero; srt2.offsetMax = Vector2.zero;
+            HorizontalLayoutGroup shlg = stackRow.AddComponent<HorizontalLayoutGroup>();
+            shlg.spacing = 12f; shlg.childControlWidth = true; shlg.childControlHeight = true;
+            shlg.childForceExpandWidth = true; shlg.childForceExpandHeight = true;
+
+            _stackGiftBtn = MakeLayoutButton(stackRow.transform, "StackGiftBtn", "CỘNG DỒN QUÀ NỔ (+2)",
+                new Color(0.88f, 0.36f, 0.14f), OnQuickStackGiftClicked, radius: 14);
+            _stackGiftBtnText = _stackGiftBtn.GetComponentInChildren<Text>();
+            _stackSniperBtn = MakeLayoutButton(stackRow.transform, "StackSniperBtn", "CỘNG DỒN BẮN TỈA (+2)",
+                new Color(0.78f, 0.18f, 0.42f), OnQuickStackSniperClicked, radius: 14);
+            _stackSniperBtnText = _stackSniperBtn.GetComponentInChildren<Text>();
+            _attackStackBanner.SetActive(false);
+
+            // 1c. COLOR CARD COMBO MULTI-SELECT BAR (floats cleanly right above hand tray!)
+            _colorComboBanner = MakeRoundedPanel(_safeRoot, "ColorComboBanner", new Color(0.07f, 0.11f, 0.21f, 0.96f),
+                new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(-440f, 248f), new Vector2(440f, 344f), 20,
+                new Color(0.42f, 0.94f, 0.82f, 0.88f));
+            _colorComboBannerText = MakeStretchText(_colorComboBanner.transform, "ComboTxt",
+                "Chọn 2–4 lá màu thường để ghép Combo!", 16,
+                new Vector2(0.03f, 0.50f), new Vector2(0.97f, 0.94f), new Color(1f, 0.92f, 0.42f), TextAnchor.MiddleCenter);
+            _colorComboBannerText.resizeTextForBestFit = true; _colorComboBannerText.resizeTextMinSize = 11; _colorComboBannerText.resizeTextMaxSize = 17;
+
+            GameObject comboBtnRow = new GameObject("ComboBtnRow");
+            comboBtnRow.transform.SetParent(_colorComboBanner.transform, false);
+            RectTransform cbrt = comboBtnRow.AddComponent<RectTransform>();
+            cbrt.anchorMin = new Vector2(0.14f, 0.08f); cbrt.anchorMax = new Vector2(0.86f, 0.48f);
+            cbrt.offsetMin = Vector2.zero; cbrt.offsetMax = Vector2.zero;
+            HorizontalLayoutGroup chlg2 = comboBtnRow.AddComponent<HorizontalLayoutGroup>();
+            chlg2.spacing = 12f; chlg2.childControlWidth = true; chlg2.childControlHeight = true;
+            chlg2.childForceExpandWidth = true; chlg2.childForceExpandHeight = true;
+
+            _colorComboPlayBtn = MakeLayoutButton(comboBtnRow.transform, "PlayComboBtn", "▶ GHÉP COMBO!",
+                new Color(0.16f, 0.66f, 0.46f), OnPlayColorComboClicked, radius: 14);
+            _colorComboPlayBtnText = _colorComboPlayBtn.GetComponentInChildren<Text>();
+            MakeLayoutButton(comboBtnRow.transform, "ClearComboBtn", "BỎ CHỌN",
+                new Color(0.32f, 0.24f, 0.34f), () => { PlayClick(); _selectedComboCardIds.Clear(); RefreshGameplayUI(); }, radius: 14);
+            _colorComboBanner.SetActive(false);
+
             // 2. DOT LUA PROMPT (big unmistakable touch buttons + fiery DotLua emblem!)
             _firePromptPanel = MakeRoundedPanel(_safeRoot, "FirePrompt", new Color(0.16f, 0.05f, 0.05f, 0.97f),
                 new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-390f, -165f), new Vector2(390f, 165f), 24,
@@ -1853,6 +2923,12 @@ namespace TikTokBattleChaos.Presentation
             _choiceConfirmBtn = MakeAnchoredButton(_choicePopupFooter.transform, "ConfirmBtn", "TIẾP THEO →",
                 Vector2.zero, Vector2.one, new Color(0.18f, 0.64f, 0.46f), null, radius: 16, fontSize: 19);
             _choiceConfirmBtnText = _choiceConfirmBtn.GetComponentInChildren<Text>();
+
+            // 5. GOLDEN WAGER ("VÁN CƯỢC HOÀNG KIM") INTERACTIVE DICE BOWL ("NẶN BÁT") OVERLAY!
+            BuildGoldenBowlUI();
+
+            // 6. SLEEP-BLUR ("NGỦ 8 TIẾNG TRONG 1 TIẾNG") HEAVY VISION HAZE OVERLAY (raycastTarget = false so hand taps work!)
+            BuildSleepBlurOverlayUI();
 
             HideAllPopups();
         }
@@ -1942,6 +3018,8 @@ namespace TikTokBattleChaos.Presentation
             _savedPlayerName = string.IsNullOrEmpty(clean) ? "Người chơi" : clean;
             if (PlayerPrefs.HasKey(PrefZodiacId))
                 _selectedZodiacId = ZodiacCharacterCatalog.Normalize(PlayerPrefs.GetInt(PrefZodiacId, 3));
+            if (PlayerPrefs.HasKey(PrefCameraViewMode))
+                _cameraViewMode = (CameraViewMode)Mathf.Clamp(PlayerPrefs.GetInt(PrefCameraViewMode, 0), 0, 3);
         }
 
         private string GetCurrentPlayerName()
@@ -2091,6 +3169,524 @@ namespace TikTokBattleChaos.Presentation
             _updateModalPanel.SetActive(false);
         }
 
+        private void BuildDrawnRevealUI()
+        {
+            _drawnRevealPanel = MakePanel(_canvas.transform, "DrawnCardRevealOverlay", new Color(0.02f, 0.02f, 0.05f, 0.58f),
+                Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            _drawnRevealBackdrop = _drawnRevealPanel.GetComponent<Image>();
+            _drawnRevealBackdrop.raycastTarget = false;
+
+            GameObject card = MakeRoundedPanel(_drawnRevealPanel.transform, "DrawnRevealCard", new Color(0.88f, 0.20f, 0.12f, 0.99f),
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-160f, -218f), new Vector2(160f, 218f), 24);
+            _drawnRevealCardRect = card.GetComponent<RectTransform>();
+            _drawnRevealCardBg = card.GetComponent<Image>();
+            _drawnRevealCardBg.raycastTarget = false;
+            _drawnRevealCardBorder = UiRoundedStyle.AddBorder(card.transform, new Color(1f, 0.88f, 0.25f, 1f), 24, 5);
+            _drawnRevealCardBorder.raycastTarget = false;
+
+            // Top warning / reveal pill
+            GameObject hdr = MakeRoundedPanel(card.transform, "HeaderPill", new Color(0.10f, 0.03f, 0.03f, 0.88f),
+                new Vector2(0.07f, 0.86f), new Vector2(0.93f, 0.955f), Vector2.zero, Vector2.zero, 12);
+            _drawnRevealHeaderBg = hdr.GetComponent<Image>();
+            _drawnRevealHeaderBg.raycastTarget = false;
+            _drawnRevealHeaderText = MakeStretchText(hdr.transform, "HdrTxt", "▲ BẠN VỪA BỐC TRÚNG!", 15,
+                new Vector2(0.04f, 0.04f), new Vector2(0.96f, 0.96f), new Color(1f, 0.88f, 0.34f), TextAnchor.MiddleCenter);
+            _drawnRevealHeaderText.resizeTextForBestFit = true;
+            _drawnRevealHeaderText.resizeTextMinSize = 11;
+            _drawnRevealHeaderText.resizeTextMaxSize = 16;
+
+            // Bold Card Name
+            _drawnRevealTitleText = MakeStretchText(card.transform, "CardTitle", "ĐỐT LỬA", 24,
+                new Vector2(0.05f, 0.755f), new Vector2(0.95f, 0.855f), Color.white, TextAnchor.MiddleCenter);
+            _drawnRevealTitleText.resizeTextForBestFit = true;
+            _drawnRevealTitleText.resizeTextMinSize = 15;
+            _drawnRevealTitleText.resizeTextMaxSize = 26;
+
+            // Big Illustrated Square Card Art Frame
+            GameObject artFrame = new GameObject("ArtFrame");
+            artFrame.transform.SetParent(card.transform, false);
+            RectTransform afrt = artFrame.AddComponent<RectTransform>();
+            afrt.anchorMin = new Vector2(0.5f, 0.51f);
+            afrt.anchorMax = new Vector2(0.5f, 0.51f);
+            afrt.sizeDelta = new Vector2(198f, 198f);
+            Image afImg = artFrame.AddComponent<Image>();
+            UiRoundedStyle.ApplyRounded(afImg, new Color(0f, 0f, 0f, 0.38f), 16);
+            afImg.raycastTarget = false;
+
+            GameObject artGo = new GameObject("CardArt");
+            artGo.transform.SetParent(artFrame.transform, false);
+            RectTransform artRt = artGo.AddComponent<RectTransform>();
+            artRt.anchorMin = new Vector2(0.5f, 0.5f);
+            artRt.anchorMax = new Vector2(0.5f, 0.5f);
+            artRt.sizeDelta = new Vector2(188f, 188f);
+            _drawnRevealArtImage = artGo.AddComponent<Image>();
+            _drawnRevealArtImage.preserveAspect = true;
+            _drawnRevealArtImage.raycastTarget = false;
+            UiRoundedStyle.AddBorder(artGo.transform, new Color(1f, 0.94f, 0.72f, 0.72f), 14, 3).raycastTarget = false;
+
+            // Dark Rounded Description & Follow-Up Warning Box
+            GameObject descBox = MakeRoundedPanel(card.transform, "DescBox", new Color(0f, 0f, 0f, 0.46f),
+                new Vector2(0.06f, 0.045f), new Vector2(0.94f, 0.255f), Vector2.zero, Vector2.zero, 14);
+            descBox.GetComponent<Image>().raycastTarget = false;
+            _drawnRevealDescText = MakeStretchText(descBox.transform, "DescTxt", "", 14,
+                new Vector2(0.05f, 0.06f), new Vector2(0.95f, 0.94f), new Color(1f, 0.96f, 0.88f), TextAnchor.MiddleCenter);
+            _drawnRevealDescText.fontStyle = FontStyle.Normal;
+            _drawnRevealDescText.resizeTextForBestFit = true;
+            _drawnRevealDescText.resizeTextMinSize = 10;
+            _drawnRevealDescText.resizeTextMaxSize = 14;
+
+            _drawnRevealPanel.SetActive(false);
+        }
+
+        private void BuildDragLayerUI()
+        {
+            GameObject layerGo = new GameObject("CardDragLayer");
+            layerGo.transform.SetParent(_canvas.transform, false);
+            _dragLayer = layerGo.AddComponent<RectTransform>();
+            _dragLayer.anchorMin = Vector2.zero;
+            _dragLayer.anchorMax = Vector2.one;
+            _dragLayer.offsetMin = Vector2.zero;
+            _dragLayer.offsetMax = Vector2.zero;
+        }
+
+        // ============================================================
+        // CUSTOM ANIMATED LAUNCH / OPENING SCREEN (Cat Launching Beyond Earth!)
+        // ============================================================
+        private void BuildLaunchSplashUI()
+        {
+            _launchSplashPanel = MakePanel(_canvas.transform, "LaunchSplashOverlay", new Color(0.025f, 0.038f, 0.095f, 1f),
+                Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            _launchSplashGroup = _launchSplashPanel.AddComponent<CanvasGroup>();
+
+            // Full-bleed Rocket Cat artwork with EnvelopeParent AspectRatioFitter (zero black bars on PC or 20:9 phones!)
+            GameObject artGo = new GameObject("SplashKeyArt");
+            artGo.transform.SetParent(_launchSplashPanel.transform, false);
+            _launchSplashArtRect = artGo.AddComponent<RectTransform>();
+            _launchSplashArtRect.anchorMin = Vector2.zero;
+            _launchSplashArtRect.anchorMax = Vector2.one;
+            _launchSplashArtRect.offsetMin = Vector2.zero;
+            _launchSplashArtRect.offsetMax = Vector2.zero;
+            Image artImg = artGo.AddComponent<Image>();
+            Sprite splashSp = LoadLaunchSplashSprite();
+            if (splashSp != null)
+            {
+                artImg.sprite = splashSp;
+                artImg.color = Color.white;
+                AspectRatioFitter arf = artGo.AddComponent<AspectRatioFitter>();
+                arf.aspectMode = AspectRatioFitter.AspectMode.EnvelopeParent;
+                arf.aspectRatio = splashSp.rect.height > 0f ? (splashSp.rect.width / splashSp.rect.height) : (16f / 9f);
+            }
+            else
+            {
+                artImg.color = new Color(0.05f, 0.08f, 0.18f, 1f);
+            }
+            artImg.raycastTarget = false;
+
+            // Subtle dark bottom gradient vignette so loading bar & prompt read crisply over Earth/clouds!
+            GameObject botGrad = MakePanel(_launchSplashPanel.transform, "SplashBotGrad", new Color(0.02f, 0.03f, 0.08f, 0.88f),
+                new Vector2(0f, 0f), new Vector2(1f, 0.34f), Vector2.zero, Vector2.zero);
+            Image bgImg = botGrad.GetComponent<Image>();
+            bgImg.sprite = UiRoundedStyle.GetVerticalGradientSprite(solidAtBottom: true);
+            bgImg.raycastTarget = false;
+
+            // Safe-area UI overlay (Upper-Left bold game logo + Bottom rocket loading bar)
+            GameObject safe = new GameObject("SplashSafe");
+            safe.transform.SetParent(_launchSplashPanel.transform, false);
+            RectTransform srt = safe.AddComponent<RectTransform>();
+            srt.anchorMin = Vector2.zero; srt.anchorMax = Vector2.one;
+            srt.offsetMin = Vector2.zero; srt.offsetMax = Vector2.zero;
+            safe.AddComponent<SafeAreaFitter>().Apply();
+
+            // Upper-left cosmic title plaque (positioned cleanly in the starry negative space!)
+            GameObject titleBox = MakeRoundedPanel(safe.transform, "SplashTitleCard", new Color(0.03f, 0.05f, 0.13f, 0.68f),
+                new Vector2(0.035f, 0.66f), new Vector2(0.45f, 0.93f), Vector2.zero, Vector2.zero, 24,
+                new Color(1f, 0.84f, 0.34f, 0.55f));
+            titleBox.GetComponent<Image>().raycastTarget = false;
+
+            Text mainTitle = MakeStretchText(titleBox.transform, "MainTitle", "BÀI NHÂN PHẨM", 54,
+                new Vector2(0.05f, 0.44f), new Vector2(0.95f, 0.94f), new Color(1f, 0.84f, 0.26f), TextAnchor.MiddleLeft);
+            mainTitle.resizeTextForBestFit = true; mainTitle.resizeTextMinSize = 26; mainTitle.resizeTextMaxSize = 58;
+            Shadow titleShadow = mainTitle.gameObject.AddComponent<Shadow>();
+            titleShadow.effectColor = new Color(0.08f, 0.02f, 0.02f, 0.88f);
+            titleShadow.effectDistance = new Vector2(3f, -4f);
+
+            Text subTitle = MakeStretchText(titleBox.transform, "SubTitle", "★ 12 CON GIÁP — ĐẠI CHIẾN NHÂN PHẨM NGOÀI TRÁI ĐẤT", 20,
+                new Vector2(0.05f, 0.22f), new Vector2(0.95f, 0.46f), new Color(0.54f, 0.96f, 1f), TextAnchor.MiddleLeft);
+            subTitle.resizeTextForBestFit = true; subTitle.resizeTextMinSize = 12; subTitle.resizeTextMaxSize = 22;
+
+            Text verBadge = MakeStretchText(titleBox.transform, "VerBadge",
+                $"Phiên bản v{RocketUpdateLogic.CurrentAppVersion}  ·  2–10 Người Chơi  ·  Offline AI · Online & LAN", 14,
+                new Vector2(0.05f, 0.04f), new Vector2(0.95f, 0.22f), new Color(0.88f, 0.92f, 0.98f), TextAnchor.MiddleLeft);
+            verBadge.fontStyle = FontStyle.Normal;
+            verBadge.resizeTextForBestFit = true; verBadge.resizeTextMinSize = 10; verBadge.resizeTextMaxSize = 15;
+
+            // Sleek Rocket Fuel Loading Bar along the bottom!
+            GameObject barTrack = MakeRoundedPanel(safe.transform, "SplashBarTrack", new Color(0.04f, 0.06f, 0.14f, 0.90f),
+                new Vector2(0.14f, 0.085f), new Vector2(0.86f, 0.125f), Vector2.zero, Vector2.zero, 12,
+                new Color(1f, 0.84f, 0.36f, 0.55f));
+            barTrack.GetComponent<Image>().raycastTarget = false;
+
+            GameObject barFill = MakeRoundedPanel(barTrack.transform, "SplashBarFill", new Color(1f, 0.54f, 0.16f, 1f),
+                new Vector2(0f, 0f), new Vector2(0.04f, 1f), Vector2.zero, Vector2.zero, 12);
+            barFill.GetComponent<Image>().raycastTarget = false;
+            _launchSplashBarFill = barFill.GetComponent<RectTransform>();
+
+            _launchSplashStatusText = MakeStretchText(safe.transform, "SplashStatus", "Đang chuẩn bị 12 Con Giáp bông xù...", 17,
+                new Vector2(0.14f, 0.132f), new Vector2(0.86f, 0.185f), new Color(1f, 0.94f, 0.76f), TextAnchor.MiddleCenter);
+            _launchSplashStatusText.resizeTextForBestFit = true; _launchSplashStatusText.resizeTextMinSize = 12; _launchSplashStatusText.resizeTextMaxSize = 18;
+
+            _launchSplashHintText = MakeStretchText(safe.transform, "SplashHint", "Chạm màn hình bất kỳ để vào game ngay →", 14,
+                new Vector2(0.20f, 0.025f), new Vector2(0.80f, 0.075f), new Color(0.76f, 0.88f, 1f, 0.88f), TextAnchor.MiddleCenter);
+            _launchSplashHintText.fontStyle = FontStyle.Normal;
+            _launchSplashHintText.resizeTextForBestFit = true; _launchSplashHintText.resizeTextMinSize = 11; _launchSplashHintText.resizeTextMaxSize = 15;
+
+            // Tap anywhere to skip straight into the Home menu!
+            Button skipBtn = _launchSplashPanel.AddComponent<Button>();
+            skipBtn.transition = Selectable.Transition.None;
+            skipBtn.onClick.AddListener(() => { _launchSplashSkipRequested = true; });
+
+            _launchSplashPanel.SetActive(false);
+        }
+
+        private static Sprite LoadLaunchSplashSprite()
+        {
+            Sprite sp = Resources.Load<Sprite>("Splash/RocketCatLaunchSplash");
+            if (sp != null) return sp;
+            Texture2D tex = Resources.Load<Texture2D>("Splash/RocketCatLaunchSplash");
+            if (tex == null) return null;
+            return Sprite.Create(tex, new Rect(0f, 0f, tex.width, tex.height), new Vector2(0.5f, 0.5f), 100f);
+        }
+
+        private IEnumerator PlayLaunchSplashRoutine()
+        {
+            if (_launchSplashPanel == null)
+            {
+                OnLaunchSplashComplete();
+                yield break;
+            }
+
+            _launchSplashSkipRequested = false;
+            _launchSplashGroup.alpha = 1f;
+            _launchSplashPanel.SetActive(true);
+            _launchSplashPanel.transform.SetAsLastSibling();
+
+            if (_audio != null) _audio.Play("twinkle_ping", 0.62f, 1.04f);
+
+            const float totalDur = 2.55f;
+            float el = 0f;
+            while (el < totalDur)
+            {
+                if (_launchSplashSkipRequested && el >= 0.35f) break;
+                el += Time.unscaledDeltaTime;
+                float u = Mathf.Clamp01(el / totalDur);
+                float ease = 1f - Mathf.Pow(1f - u, 2.2f);
+
+                // Silky cosmic rocket-thrust Ken Burns drift + micro rocket engine rumble!
+                if (_launchSplashArtRect != null)
+                {
+                    float sc = Mathf.Lerp(1.03f, 1.11f, ease);
+                    float rumbleX = Mathf.Sin(el * 28f) * 2.2f * (1f - u * 0.4f);
+                    float rumbleY = Mathf.Cos(el * 24f) * 1.8f * (1f - u * 0.4f);
+                    _launchSplashArtRect.localScale = Vector3.one * sc;
+                    _launchSplashArtRect.anchoredPosition = new Vector2(-ease * 16f + rumbleX, -ease * 10f + rumbleY);
+                }
+
+                if (_launchSplashBarFill != null)
+                {
+                    _launchSplashBarFill.anchorMax = new Vector2(Mathf.Clamp(0.06f + ease * 0.94f, 0.06f, 1f), 1f);
+                    Color barCol = Color.Lerp(new Color(1f, 0.42f, 0.14f), new Color(1f, 0.84f, 0.24f), ease);
+                    _launchSplashBarFill.GetComponent<Image>().color = barCol;
+                }
+
+                if (_launchSplashStatusText != null)
+                {
+                    if (u < 0.36f) _launchSplashStatusText.text = "Đang chuẩn bị 12 Con Giáp bông xù...";
+                    else if (u < 0.72f) _launchSplashStatusText.text = "Đang nạp nhiên liệu tên lửa & xào 96 lá bài...";
+                    else _launchSplashStatusText.text = "Sẵn sàng cất cánh! Chúc bạn sống sót vui vẻ!";
+                }
+
+                if (_launchSplashHintText != null)
+                {
+                    Color hc = _launchSplashHintText.color;
+                    hc.a = 0.55f + Mathf.Abs(Mathf.Sin(el * 3.8f)) * 0.45f;
+                    _launchSplashHintText.color = hc;
+                }
+
+                yield return null;
+            }
+
+            // Silky cross-fade straight into the live 3D Home screen!
+            const float fadeDur = 0.42f;
+            float fl = 0f;
+            while (fl < fadeDur)
+            {
+                fl += Time.unscaledDeltaTime;
+                float fu = Mathf.Clamp01(fl / fadeDur);
+                _launchSplashGroup.alpha = 1f - fu;
+                if (_launchSplashArtRect != null)
+                    _launchSplashArtRect.localScale = Vector3.one * Mathf.Lerp(1.11f, 1.18f, fu);
+                yield return null;
+            }
+
+            _launchSplashPanel.SetActive(false);
+            _launchSplashGroup.alpha = 1f;
+            OnLaunchSplashComplete();
+        }
+
+        public void ShowLaunchSplashForPreview()
+        {
+            if (_launchSplashPanel == null) return;
+            _launchSplashPanel.SetActive(true);
+            _launchSplashPanel.transform.SetAsLastSibling();
+            if (_launchSplashGroup != null) _launchSplashGroup.alpha = 1f;
+            if (_launchSplashBarFill != null) _launchSplashBarFill.anchorMax = new Vector2(0.74f, 1f);
+            if (_launchSplashStatusText != null) _launchSplashStatusText.text = "Đang nạp nhiên liệu tên lửa & xào 96 lá bài...";
+        }
+
+        private void BuildChatBubbleLayerUI()
+        {
+            GameObject layerGo = new GameObject("PlayerChatBubbleLayer");
+            layerGo.transform.SetParent(_safeRoot, false);
+            _chatBubbleLayer = layerGo.AddComponent<RectTransform>();
+            _chatBubbleLayer.anchorMin = Vector2.zero;
+            _chatBubbleLayer.anchorMax = Vector2.one;
+            _chatBubbleLayer.offsetMin = Vector2.zero;
+            _chatBubbleLayer.offsetMax = Vector2.zero;
+        }
+
+        private void ClearChatBubbles()
+        {
+            foreach (var b in _chatBubbles.Values)
+                if (b != null && b.Root != null) SafeDestroy(b.Root);
+            _chatBubbles.Clear();
+        }
+
+        private int ResolveChatSpeakerId(int senderPlayerId, string senderName)
+        {
+            if (senderPlayerId >= 0) return senderPlayerId;
+            if (_pub != null && _pub.Players != null && !string.IsNullOrEmpty(senderName))
+            {
+                for (int i = 0; i < _pub.Players.Length; i++)
+                    if (string.Equals(_pub.Players[i].Name, senderName, StringComparison.OrdinalIgnoreCase))
+                        return _pub.Players[i].Id;
+            }
+            return -1;
+        }
+
+        private void ShowPlayerChatBubble(int senderPlayerId, string senderName, int zodiacId, string messageText)
+        {
+            if (_chatBubbleLayer == null || string.IsNullOrWhiteSpace(messageText)) return;
+            int resolvedId = ResolveChatSpeakerId(senderPlayerId, senderName);
+            int key = resolvedId >= 0 ? resolvedId : (senderName ?? "chat").GetHashCode();
+
+            if (!_chatBubbles.TryGetValue(key, out PlayerChatBubble bubble) || bubble == null || bubble.Root == null)
+            {
+                GameObject root = MakeRoundedPanel(_chatBubbleLayer, "ChatBubble_" + key,
+                    new Color(0.07f, 0.09f, 0.17f, 0.94f),
+                    new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                    new Vector2(-148f, -44f), new Vector2(148f, 44f), 18);
+                root.GetComponent<Image>().raycastTarget = false;
+
+                CanvasGroup cg = root.AddComponent<CanvasGroup>();
+                cg.blocksRaycasts = false;
+                cg.interactable = false;
+
+                Image border = UiRoundedStyle.AddBorder(root.transform, ZodiacCharacterCatalog.PedestalAccent(zodiacId), 18, 3);
+                border.raycastTarget = false;
+
+                // Small decorative speech-bubble tail diamond at bottom center!
+                GameObject tail = new GameObject("Tail");
+                tail.transform.SetParent(root.transform, false);
+                RectTransform trt = tail.AddComponent<RectTransform>();
+                trt.anchorMin = new Vector2(0.5f, 0f);
+                trt.anchorMax = new Vector2(0.5f, 0f);
+                trt.sizeDelta = new Vector2(16f, 16f);
+                trt.anchoredPosition = new Vector2(0f, -2f);
+                trt.localRotation = Quaternion.Euler(0f, 0f, 45f);
+                Image tImg = tail.AddComponent<Image>();
+                tImg.color = new Color(0.07f, 0.09f, 0.17f, 0.94f);
+                tImg.raycastTarget = false;
+
+                Text hdr = MakeStretchText(root.transform, "Speaker", "", 13,
+                    new Vector2(0.06f, 0.64f), new Vector2(0.94f, 0.95f),
+                    ZodiacCharacterCatalog.PedestalAccent(zodiacId), TextAnchor.MiddleLeft);
+                hdr.resizeTextForBestFit = true; hdr.resizeTextMinSize = 10; hdr.resizeTextMaxSize = 14;
+
+                Text body = MakeStretchText(root.transform, "Msg", "", 15,
+                    new Vector2(0.06f, 0.07f), new Vector2(0.94f, 0.65f),
+                    Color.white, TextAnchor.MiddleLeft);
+                body.fontStyle = FontStyle.Normal;
+                body.resizeTextForBestFit = true; body.resizeTextMinSize = 11; body.resizeTextMaxSize = 16;
+
+                bubble = new PlayerChatBubble
+                {
+                    Key = key,
+                    Root = root,
+                    Rect = root.GetComponent<RectTransform>(),
+                    Group = cg,
+                    Border = border,
+                    HeaderText = hdr,
+                    BodyText = body
+                };
+                _chatBubbles[key] = bubble;
+            }
+
+            Color accent = Color.Lerp(ZodiacCharacterCatalog.PedestalAccent(zodiacId), Color.white, 0.25f);
+            bubble.PlayerId = resolvedId;
+            bubble.SenderName = string.IsNullOrWhiteSpace(senderName) ? "Người chơi" : senderName;
+            bubble.ZodiacId = zodiacId;
+            bubble.Elapsed = 0f;
+            bubble.Duration = Mathf.Clamp(3.6f + messageText.Length * 0.045f, 4.2f, 6.8f);
+            if (bubble.Border != null) bubble.Border.color = accent;
+            if (bubble.HeaderText != null)
+            {
+                string whoTag = resolvedId == LocalPlayerId ? $"{bubble.SenderName} (Bạn)" : bubble.SenderName;
+                bubble.HeaderText.text = $"★ {whoTag}";
+                bubble.HeaderText.color = accent;
+            }
+            if (bubble.BodyText != null)
+                bubble.BodyText.text = $"\"{messageText}\"";
+
+            // Auto-size bubble height neatly for short vs longer messages
+            float height = messageText.Length > 42 ? 106f : (messageText.Length > 22 ? 90f : 78f);
+            float width = Mathf.Clamp(165f + messageText.Length * 4.2f, 220f, 330f);
+            bubble.Rect.sizeDelta = new Vector2(width, height);
+            bubble.Root.SetActive(true);
+            bubble.Root.transform.SetAsLastSibling();
+            UpdateChatBubbles(0f);
+        }
+
+        private void UpdateChatBubbles(float dt)
+        {
+            if (_chatBubbles.Count == 0 || _chatBubbleLayer == null) return;
+
+            bool inGame = _gamePanel != null && _gamePanel.activeSelf;
+            bool inLobby = _lobbyPanel != null && _lobbyPanel.activeSelf;
+            Rect layerRect = _chatBubbleLayer.rect;
+            float halfW = layerRect.width * 0.5f;
+            float halfH = layerRect.height * 0.5f;
+
+            var expired = new List<int>();
+            int fallbackStack = 0;
+
+            foreach (var kv in _chatBubbles)
+            {
+                PlayerChatBubble b = kv.Value;
+                if (b == null || b.Root == null) { expired.Add(kv.Key); continue; }
+
+                b.Elapsed += dt;
+                if (b.Elapsed >= b.Duration)
+                {
+                    SafeDestroy(b.Root);
+                    expired.Add(kv.Key);
+                    continue;
+                }
+
+                if (!inGame && !inLobby)
+                {
+                    b.Root.SetActive(false);
+                    continue;
+                }
+                b.Root.SetActive(true);
+
+                // Pop-in scale (0.20s) + smooth fade-out alpha (last 0.45s)
+                float popU = Mathf.Clamp01(b.Elapsed / 0.20f);
+                float popScale = popU < 1f ? (0.35f + 0.65f * (1f - Mathf.Pow(1f - popU, 3f)) + Mathf.Sin(popU * Mathf.PI) * 0.08f) : 1f;
+                b.Rect.localScale = Vector3.one * popScale;
+                float rem = b.Duration - b.Elapsed;
+                b.Group.alpha = rem < 0.45f ? Mathf.Clamp01(rem / 0.45f) : 1f;
+
+                float bw = b.Rect.sizeDelta.x * 0.5f;
+                float bh = b.Rect.sizeDelta.y * 0.5f;
+                Vector2 targetPos;
+
+                if (inGame && _camera != null && _chairsByPlayerId.TryGetValue(b.PlayerId, out RocketChair3D chair) && chair != null)
+                {
+                    Vector3 headWorld = chair.transform.position + Vector3.up * 2.18f;
+                    Vector3 spCenter = _camera.WorldToScreenPoint(headWorld);
+
+                    if (b.PlayerId == LocalPlayerId && (spCenter.z <= 0.35f || spCenter.y < Screen.height * 0.14f))
+                    {
+                        // In ChestPov your own chair is right behind the camera -> show cleanly above your hand on the left!
+                        targetPos = new Vector2(-halfW + bw + 22f, -halfH + 260f + bh);
+                    }
+                    else if (spCenter.z > 0.25f)
+                    {
+                        // Position right beside the player's head (nudged inward toward center so it never gets clipped by edges!)
+                        float sideSign = spCenter.x < Screen.width * 0.5f ? 1f : -1f;
+                        Vector3 besideWorld = headWorld + _camera.transform.right * (sideSign * 0.85f) + Vector3.up * 0.12f;
+                        Vector3 sp = _camera.WorldToScreenPoint(besideWorld);
+                        if (RectTransformUtility.ScreenPointToLocalPointInRectangle(_chatBubbleLayer, sp, null, out Vector2 lp))
+                            targetPos = lp;
+                        else
+                            targetPos = new Vector2(0f, 120f);
+                    }
+                    else
+                    {
+                        // Speaker is currently behind camera -> neat stack in upper-left margin
+                        targetPos = new Vector2(-halfW + bw + 20f, halfH - 135f - bh - fallbackStack * 96f);
+                        fallbackStack++;
+                    }
+                }
+                else if (inLobby && _lobbySlotsRoot != null && _pub != null && _pub.Players != null)
+                {
+                    int slotIdx = -1;
+                    for (int i = 0; i < _pub.Players.Length; i++)
+                        if (_pub.Players[i].Id == b.PlayerId) { slotIdx = i; break; }
+
+                    if (slotIdx >= 0 && slotIdx < _lobbySlotsRoot.childCount)
+                    {
+                        Transform slotTr = _lobbySlotsRoot.GetChild(slotIdx);
+                        Vector2 sp = RectTransformUtility.WorldToScreenPoint(null, slotTr.position);
+                        if (RectTransformUtility.ScreenPointToLocalPointInRectangle(_chatBubbleLayer, sp, null, out Vector2 lp))
+                            targetPos = lp + new Vector2(0f, 68f + bh * 0.5f);
+                        else
+                            targetPos = new Vector2(0f, 120f);
+                    }
+                    else
+                    {
+                        targetPos = new Vector2(-halfW + bw + 20f, halfH - 140f - bh - fallbackStack * 96f);
+                        fallbackStack++;
+                    }
+                }
+                else
+                {
+                    // Eliminated spectator or unmapped sender -> clean stack in upper-left
+                    targetPos = new Vector2(-halfW + bw + 20f, halfH - 135f - bh - fallbackStack * 96f);
+                    fallbackStack++;
+                }
+
+                // Clamp cleanly inside visible SafeArea frame above the bottom hand tray & below top bar!
+                float minX = -halfW + bw + 14f;
+                float maxX = halfW - bw - 14f;
+                float minY = inGame ? (-halfH + 252f + bh) : (-halfH + bh + 20f);
+                float maxY = halfH - 86f - bh;
+                targetPos.x = Mathf.Clamp(targetPos.x, minX, Mathf.Max(minX, maxX));
+                targetPos.y = Mathf.Clamp(targetPos.y, minY, Mathf.Max(minY, maxY));
+                b.Rect.anchoredPosition = targetPos;
+            }
+
+            for (int i = 0; i < expired.Count; i++)
+                _chatBubbles.Remove(expired[i]);
+        }
+
+        private void CancelActiveCardDrag()
+        {
+            if (_activeDragItem != null)
+            {
+                CardDragReorderItem item = _activeDragItem;
+                _activeDragItem = null;
+                _isDraggingCard = false;
+                _deferredRefreshAfterDrag = false;
+                item.ForceCancelDrag();
+            }
+            else
+            {
+                _isDraggingCard = false;
+                _deferredRefreshAfterDrag = false;
+            }
+        }
+
         private void OnHomeUpdateButtonClicked()
         {
             PlayClick();
@@ -2192,7 +3788,7 @@ namespace TikTokBattleChaos.Presentation
             {
                 TagName = "v2.2.0",
                 NormalizedVersion = "2.2.0",
-                Title = "Ghế Tên Lửa — 12 Con Giáp v2.2.0",
+                Title = "Bài Nhân Phẩm — 12 Con Giáp v2.2.0",
                 ReleaseNotes = "• Cơ chế tự cập nhật 1 chạm trên cả PC (tự tải, giải nén & khởi động lại) và Android (tự mở trình cài APK).\n• Hỗ trợ Chặn Phản Đòn (5 giây) và chuỗi Khôi phục Phản Đòn.\n• Bộ 24 hình ảnh lá bài minh họa sắc nét & bảng tên 3D cho 2–10 người chơi.",
                 AssetName = "GheTenLua_Mobile.apk",
                 AssetSizeBytes = 64560000,
@@ -2248,6 +3844,17 @@ namespace TikTokBattleChaos.Presentation
                 t.resizeTextForBestFit = true; t.resizeTextMinSize = 11; t.resizeTextMaxSize = 17;
             }
 
+            if (_lobbyMaxPlayersControl != null)
+            {
+                bool isHost = _session != null && _session.IsHost;
+                _lobbyMaxPlayersControl.SetActive(isHost);
+                if (isHost)
+                {
+                    if (_lobbyMaxPlayersText != null) _lobbyMaxPlayersText.text = $"TỐI ĐA: {maxSlots}";
+                    if (_lobbyMaxMinusBtn != null) _lobbyMaxMinusBtn.interactable = maxSlots > Mathf.Max(RocketChairGameEngine.MinSupportedPlayers, players.Length);
+                    if (_lobbyMaxPlusBtn != null) _lobbyMaxPlusBtn.interactable = maxSlots < RocketChairGameEngine.MaxSupportedPlayers;
+                }
+            }
             if (_lobbyAddBotBtn != null) _lobbyAddBotBtn.gameObject.SetActive(_session != null && _session.CanAddBot);
             if (_lobbyStartBtn != null)
             {
@@ -2277,12 +3884,53 @@ namespace TikTokBattleChaos.Presentation
 
             bool myTurn = (RocketGamePhase)_pub.Phase == RocketGamePhase.Playing && _pub.CurrentPlayerId == myId && me != null && !me.IsEliminated;
             bool meShocked = me != null && me.IsShocked;
+            bool meBlurred = me != null && me.IsVisionBlurred;
+            bool inAttackStack = myTurn && !meShocked && !meBlurred && me.InNormalAttackChain && me.TurnsRemaining > 0;
+            bool hasStackCard = inAttackStack && _priv?.Hand != null &&
+                _priv.Hand.Any(c => c.Type == RocketCardType.NiemVuiNhanDoi || c.Type == RocketCardType.PhatSungBatNgo);
 
-            if (meShocked)
+            if (_sleepBlurOverlay != null)
+                _sleepBlurOverlay.SetActive(meBlurred && (RocketGamePhase)_pub.Phase == RocketGamePhase.Playing);
+
+            if (meBlurred && !_wasBlurredLastFrame && _priv?.Hand != null)
+            {
+                // Scramble display order for this blur episode so slot memory cannot bypass the sleep-blur!
+                _blurDisplayOrderIds.Clear();
+                foreach (var hc in _priv.Hand) _blurDisplayOrderIds.Add(hc.Id);
+                for (int si = _blurDisplayOrderIds.Count - 1; si > 0; si--)
+                {
+                    int sj = UnityEngine.Random.Range(0, si + 1);
+                    int tmp = _blurDisplayOrderIds[si];
+                    _blurDisplayOrderIds[si] = _blurDisplayOrderIds[sj];
+                    _blurDisplayOrderIds[sj] = tmp;
+                }
+            }
+            else if (!meBlurred)
+            {
+                _blurDisplayOrderIds.Clear();
+            }
+            _wasBlurredLastFrame = meBlurred;
+
+            if (meBlurred)
+            {
+                _turnBadgeText.text = myTurn
+                    ? "😴 MỜ MẮT! ĐÁNH MÙ 1 LÁ ĐỂ TỈNH!"
+                    : "😴 MẮT ĐANG MỜ (CHỜ TỚI LƯỢT ĐÁNH MÙ 1 LÁ)";
+                _turnBadgeText.color = new Color(0.86f, 0.72f, 1f);
+                if (_turnBadgeBg != null) _turnBadgeBg.color = new Color(0.24f, 0.12f, 0.36f, 0.96f);
+            }
+            else if (meShocked)
             {
                 _turnBadgeText.text = "⚡ CHÍCH ĐIỆN! BỐC HOẶC CHẶN!";
                 _turnBadgeText.color = new Color(0.45f, 0.96f, 1f);
                 if (_turnBadgeBg != null) _turnBadgeBg.color = new Color(0.06f, 0.18f, 0.28f, 0.94f);
+            }
+            else if (inAttackStack)
+            {
+                string stackHint = hasStackCard ? $" · CỘNG DỒN → {me.TurnsRemaining + 2}!" : "";
+                _turnBadgeText.text = $"⚡ BỊ TẤN CÔNG (x{me.TurnsRemaining}){stackHint}";
+                _turnBadgeText.color = new Color(1f, 0.88f, 0.32f);
+                if (_turnBadgeBg != null) _turnBadgeBg.color = new Color(0.30f, 0.10f, 0.14f, 0.95f);
             }
             else if (myTurn)
             {
@@ -2386,6 +4034,7 @@ namespace TikTokBattleChaos.Presentation
                         if (p.FuseTurns > 0) st += $" <color=#FF6B4A>NGÒI:{p.FuseTurns}</color>";
                         if (p.IsOiled) st += " <color=#FFB84A>DẦU!</color>";
                         if (p.IsShocked) st += " <color=#4CE8FF>ĐIỆN!</color>";
+                        if (p.IsVisionBlurred) st += " <color=#D6A8FF>MỜ MẮT!</color>";
                         string turnStar = p.IsCurrentTurn ? "▶ " : "";
                         pillTxt.text = $"{turnStar}<b>{p.Name}</b> ({ZodiacCharacterCatalog.AnimalLabel(p.ZodiacId)})\n{p.HandCount} lá{st}";
                     }
@@ -2394,49 +4043,76 @@ namespace TikTokBattleChaos.Presentation
 
             // Draw button state
             RocketInteractionKind inter = (RocketInteractionKind)_pub.InteractionKind;
+            int myHandCnt = _priv?.Hand != null ? _priv.Hand.Length : 0;
+            bool blurBlocksDraw = meBlurred && !meShocked && myHandCnt > 0;
             if (_drawButton != null)
             {
-                bool canDraw = myTurn && !_isBusyAnimating && _pendingCmdGuardTimer <= 0f && inter == RocketInteractionKind.None;
+                bool canDraw = myTurn && !blurBlocksDraw && !_isBusyAnimating && _pendingCmdGuardTimer <= 0f && inter == RocketInteractionKind.None;
                 _drawButton.interactable = canDraw;
                 _drawButton.GetComponent<Image>().color = !canDraw
                     ? new Color(0.24f, 0.25f, 0.30f, 0.78f)
                     : (meShocked ? new Color(0.14f, 0.56f, 0.86f) : new Color(0.90f, 0.34f, 0.16f));
                 if (_drawButtonBorder != null)
                     _drawButtonBorder.color = canDraw ? new Color(1f, 0.88f, 0.42f, 0.95f) : new Color(1f, 1f, 1f, 0.12f);
-                _drawButtonText.text = meShocked
-                    ? "<b>⚡ BỐC BÀI</b>\n<size=13>(Chích điện 50%)</size>"
-                    : "<b>RÚT BÀI</b>\n<size=13>(Kết thúc lượt)</size>";
+                _drawButtonText.text = blurBlocksDraw
+                    ? "<b>😴 MỜ MẮT</b>\n<size=12>(Đánh mù 1 lá trước!)</size>"
+                    : (meShocked
+                        ? "<b>⚡ BỐC BÀI</b>\n<size=13>(Chích điện 50%)</size>"
+                        : (inAttackStack
+                            ? $"<b>RÚT BÀI</b>\n<size=13>(Còn {me.TurnsRemaining} lượt bị phạt)</size>"
+                            : "<b>RÚT BÀI</b>\n<size=13>(Kết thúc lượt)</size>"));
             }
 
             // Rebuild local player's hand tray
-            RebuildHandCards(myTurn, meShocked, inter);
+            RebuildHandCards(myTurn, meShocked, meBlurred, inAttackStack, me != null ? me.TurnsRemaining : 1, inter);
 
             // Sync all v2.0 interactive popups!
             SyncInteractivePopups(me, inter);
         }
 
-        private void RebuildHandCards(bool myTurn, bool meShocked, RocketInteractionKind inter)
+        private void RebuildHandCards(bool myTurn, bool meShocked, bool meBlurred, bool inAttackStack, int turnsRemaining, RocketInteractionKind inter)
         {
+            if (_isDraggingCard)
+            {
+                _deferredRefreshAfterDrag = true;
+                return;
+            }
+
             for (int i = _handContent.childCount - 1; i >= 0; i--)
                 SafeDestroy(_handContent.GetChild(i).gameObject);
 
             if (_priv == null || _priv.Hand == null || _priv.Hand.Length == 0)
             {
+                _handOrderIds.Clear();
                 _selectedHandCardId = -1;
                 return;
             }
 
+            // Preserve the player's custom drag-and-drop card arrangement across turns & snapshots!
+            // While sleep-blurred ("Ngủ 8 tiếng trong 1 tiếng"), use the scrambled display order so players cannot rely on slot memory!
+            List<RocketCard> orderedHand = meBlurred
+                ? RocketCardOrderHelper.SyncHandOrder(_blurDisplayOrderIds, _priv.Hand)
+                : RocketCardOrderHelper.SyncHandOrder(_handOrderIds, _priv.Hand);
+
             // Clear selection if that card is no longer in hand
-            if (_selectedHandCardId >= 0 && !_priv.Hand.Any(x => x.Id == _selectedHandCardId))
+            if (_selectedHandCardId >= 0 && !orderedHand.Any(x => x.Id == _selectedHandCardId))
                 _selectedHandCardId = -1;
 
-            int count = _priv.Hand.Length;
+            bool canComboNow = myTurn && !meShocked && !meBlurred && inter == RocketInteractionKind.None &&
+                               !_isBusyAnimating && _animQueue.Count == 0 && _pendingCmdGuardTimer <= 0f;
+            if (!canComboNow)
+                _selectedComboCardIds.Clear();
+            else
+                _selectedComboCardIds.RemoveAll(id => !orderedHand.Any(x => x.Id == id && x.Type == RocketCardType.LaThuong));
+
+            int colorCardsInHand = orderedHand.Count(x => x.Type == RocketCardType.LaThuong);
+            int count = orderedHand.Count;
             const float cardW = 160f;
             const float cardH = 212f;
 
             for (int i = 0; i < count; i++)
             {
-                RocketCard c = _priv.Hand[i];
+                RocketCard c = orderedHand[i];
                 int cardId = c.Id;
                 RocketCardType cardType = c.Type;
                 int variant = c.Variant;
@@ -2455,39 +4131,218 @@ namespace TikTokBattleChaos.Presentation
                     {
                         if (meShocked)
                             canPlay = cardType == RocketCardType.ChanDon || cardType == RocketCardType.PhanDon;
+                        else if (meBlurred)
+                            canPlay = true; // While sleep-blurred, ANY card can be blindly played (rescue/passive cards waste with no effect!)
+                        else if (cardType == RocketCardType.LaThuong)
+                            canPlay = colorCardsInHand >= 2;
+                        else if (cardType == RocketCardType.VanCuocHoangKim || cardType == RocketCardType.ThanBip)
+                            canPlay = count >= 2; // Must hold >=1 other card to wager or swap!
+                        else if (cardType == RocketCardType.GuongNhanBan)
+                        {
+                            bool hasMirror = _priv != null && _priv.MirrorCopyCardType >= 0;
+                            RocketCardType mType = hasMirror ? (RocketCardType)_priv.MirrorCopyCardType : RocketCardType.GuongNhanBan;
+                            bool needsExtra = mType == RocketCardType.VanCuocHoangKim || mType == RocketCardType.ThanBip;
+                            canPlay = hasMirror && (!needsExtra || count >= 2);
+                        }
                         else
-                            canPlay = cardType != RocketCardType.DotLua && cardType != RocketCardType.DoDau &&
-                                      cardType != RocketCardType.DuCuuSinh && cardType != RocketCardType.ChanDon &&
-                                      cardType != RocketCardType.PhanDon;
+                            canPlay = !RocketCardCatalog.IsHazard(cardType) &&
+                                      cardType != RocketCardType.DuCuuSinh && cardType != RocketCardType.DungThoiGian &&
+                                      cardType != RocketCardType.ChanDon && cardType != RocketCardType.PhanDon;
                     }
                 }
 
-                bool isSelected = canPlay && (_selectedHandCardId == cardId);
+                int comboSelIdx = (!meBlurred && cardType == RocketCardType.LaThuong) ? _selectedComboCardIds.IndexOf(cardId) : -1;
+                bool isSelected = canPlay && (comboSelIdx >= 0 || _selectedHandCardId == cardId);
 
-                string title = cardType == RocketCardType.ChanDon && variant == 3
-                    ? "[ STOP ]"
-                    : RocketCardCatalog.DisplayName(cardType, variant);
-                string desc = RocketCardCatalog.ShortDesc(cardType, variant);
-                Sprite artSprite = CardArtCatalog.GetSprite(cardType, variant);
+                string title;
+                string desc;
+                Sprite artSprite;
+                string stackBadge = null;
+                bool stopStyle = false;
+                if (meBlurred)
+                {
+                    // TRUE UNREADABLE SLEEP-BLUR MASK: uniform hazy lavender card, blurred foggy art, zero readable title/color/type clues!
+                    bg = new Color(0.28f, 0.24f, 0.40f);
+                    title = "░░░ ??? ░░░";
+                    desc = "Mắt đang mờ tịt...\nChạm đánh mù 1 lá để tỉnh!";
+                    artSprite = CardArtCatalog.GetBlurredMysterySprite();
+                    stackBadge = canPlay ? "😴 ĐÁNH MÙ ĐỂ TỈNH" : null;
+                }
+                else
+                {
+                    stopStyle = cardType == RocketCardType.ChanDon && variant == 3;
+                    title = stopStyle ? "[ STOP ]" : RocketCardCatalog.DisplayName(cardType, variant);
+                    desc = RocketCardCatalog.ShortDesc(cardType, variant);
+                    if (cardType == RocketCardType.GuongNhanBan)
+                    {
+                        desc = (_priv != null && _priv.MirrorCopyCardType >= 0)
+                            ? $"Sao chép ngay:\n[{RocketCardCatalog.DisplayName((RocketCardType)_priv.MirrorCopyCardType, _priv.MirrorCopyCardVariant)}]"
+                            : "Chờ đối thủ đánh 1 lá\nđể sao chép hiệu quả!";
+                    }
+                    artSprite = CardArtCatalog.GetSprite(cardType, variant);
+                    if (canPlay && cardType == RocketCardType.GuongNhanBan && _priv != null && _priv.MirrorCopyCardType >= 0 && inter == RocketInteractionKind.None)
+                    {
+                        stackBadge = $"★ CHÉP: {RocketCardCatalog.DisplayName((RocketCardType)_priv.MirrorCopyCardType, _priv.MirrorCopyCardVariant)}";
+                    }
+                    else if (canPlay && cardType == RocketCardType.LaThuong && inter == RocketInteractionKind.None)
+                    {
+                        if (comboSelIdx >= 0)
+                            stackBadge = $"✓ GHÉP #{comboSelIdx + 1}";
+                        else if (_selectedComboCardIds.Count > 0)
+                            stackBadge = "+ CHỌN GHÉP";
+                        else if (colorCardsInHand >= 2)
+                            stackBadge = "★ GHÉP COMBO";
+                    }
+                    else if (canPlay && inAttackStack && inter == RocketInteractionKind.None)
+                    {
+                        int stackedCount = turnsRemaining + 2;
+                        if (cardType == RocketCardType.NiemVuiNhanDoi)
+                            stackBadge = $"⚡ CỘNG DỒN → {stackedCount} LƯỢT!";
+                        else if (cardType == RocketCardType.PhatSungBatNgo)
+                            stackBadge = $"⚡ CỘNG DỒN → {stackedCount} LÁ!";
+                    }
+                }
 
+                CardDragReorderItem dragItem = null;
                 Button btn = MakeCardButton(_handContent, $"Card_{cardId}", title, desc, artSprite,
                     Vector2.zero, new Vector2(cardW, cardH), bg,
-                    isStopCard: cardType == RocketCardType.ChanDon && variant == 3,
-                    onClick: () => OnHandCardClicked(cardId, cardType),
+                    isStopCard: stopStyle,
+                    onClick: () =>
+                    {
+                        if (dragItem != null && dragItem.ShouldSuppressClick()) return;
+                        OnHandCardClicked(cardId, cardType);
+                    },
                     canPlay: canPlay,
-                    isSelected: isSelected);
+                    isSelected: isSelected,
+                    highlightBadge: stackBadge);
                 btn.interactable = canPlay;
+
+                // Enable drag-and-drop reordering on ALL hand cards (even unplayable/defensive cards or off-turn!)
+                RectTransform slotRt = btn.transform.parent as RectTransform;
+                if (slotRt != null && _dragLayer != null)
+                {
+                    dragItem = btn.gameObject.AddComponent<CardDragReorderItem>();
+                    dragItem.Configure(
+                        layoutItem: slotRt,
+                        layoutContainer: _handContent,
+                        dragLayer: _dragLayer,
+                        parentScrollRect: _handScrollRect,
+                        requireHoldOrLiftWhenScrollable: true,
+                        onDragStarted: () =>
+                        {
+                            _isDraggingCard = true;
+                            _activeDragItem = dragItem;
+                            _selectedHandCardId = -1;
+                            if (_audio != null && UnityEngine.Application.isPlaying)
+                                _audio.Play("ui_click", 0.52f, 1.16f);
+                        },
+                        onSlotShifted: () =>
+                        {
+                            if (_audio != null && UnityEngine.Application.isPlaying)
+                                _audio.Play("ui_click", 0.34f, 1.30f);
+                        },
+                        onDragFinished: (fromIdx, toIdx) =>
+                        {
+                            _isDraggingCard = false;
+                            _activeDragItem = null;
+                            bool moved = RocketCardOrderHelper.MoveIndex(_handOrderIds, fromIdx, toIdx);
+                            if (moved && _audio != null && UnityEngine.Application.isPlaying)
+                                _audio.Play("card_draw", 0.50f, 1.18f);
+                            bool needRefresh = moved || _deferredRefreshAfterDrag;
+                            _deferredRefreshAfterDrag = false;
+                            if (needRefresh) RefreshGameplayUI();
+                        },
+                        onDragCancelled: () =>
+                        {
+                            _isDraggingCard = false;
+                            _activeDragItem = null;
+                            if (_deferredRefreshAfterDrag)
+                            {
+                                _deferredRefreshAfterDrag = false;
+                                RefreshGameplayUI();
+                            }
+                        });
+                }
             }
         }
 
         private void SyncInteractivePopups(RocketPlayerPublicSnapshot me, RocketInteractionKind inter)
         {
+            if (_isDraggingCard)
+            {
+                _deferredRefreshAfterDrag = true;
+                return;
+            }
             _reactionBanner.SetActive(false);
+            if (_attackStackBanner != null) _attackStackBanner.SetActive(false);
+            if (_colorComboBanner != null) _colorComboBanner.SetActive(false);
             _firePromptPanel.SetActive(false);
             _choicePopupPanel.SetActive(false);
+            if (_goldenBowlPanel != null) _goldenBowlPanel.SetActive(false);
+            if (_sleepBlurOverlay != null) _sleepBlurOverlay.SetActive(false);
 
             if (_isBusyAnimating || _animQueue.Count > 0 || _pub == null) return;
             int myId = LocalPlayerId;
+
+            if (inter == RocketInteractionKind.None && (RocketGamePhase)_pub.Phase == RocketGamePhase.Playing &&
+                _pub.CurrentPlayerId == myId && me != null && !me.IsEliminated && !me.IsShocked && _priv?.Hand != null)
+            {
+                if (_colorComboBanner != null && _selectedComboCardIds.Count > 0)
+                {
+                    var picked = _selectedComboCardIds
+                        .Select(id => _priv.Hand.FirstOrDefault(c => c.Id == id))
+                        .Where(c => c != null && c.Type == RocketCardType.LaThuong)
+                        .ToList();
+                    if (picked.Count > 0)
+                    {
+                        _colorComboBanner.SetActive(true);
+                        if (RocketCardCatalog.TryEvaluateColorCombo(picked, out _, out string cTitle, out string cDesc, out _))
+                        {
+                            _colorComboBannerText.text = $"⚡ COMBO: <b>{cTitle}</b> — {cDesc}";
+                            _colorComboBannerText.color = new Color(0.50f, 1f, 0.78f);
+                            _colorComboPlayBtn.interactable = true;
+                            _colorComboPlayBtn.GetComponent<Image>().color = new Color(0.16f, 0.68f, 0.44f);
+                            _colorComboPlayBtnText.text = $"▶ GHÉP {picked.Count} LÁ!";
+                        }
+                        else if (picked.Count == 1)
+                        {
+                            _colorComboBannerText.text = $"Đã chọn 1 lá màu ({RocketCardCatalog.DisplayName(picked[0])}) — chọn thêm 1–3 lá màu để ghép Combo!";
+                            _colorComboBannerText.color = new Color(1f, 0.90f, 0.42f);
+                            _colorComboPlayBtn.interactable = false;
+                            _colorComboPlayBtn.GetComponent<Image>().color = new Color(0.24f, 0.26f, 0.34f);
+                            _colorComboPlayBtnText.text = "CHỌN THÊM LÁ...";
+                        }
+                        else
+                        {
+                            _colorComboBannerText.text = $"Bộ {picked.Count} lá chưa hợp lệ! Hãy ghép 2–4 lá CÙNG MÀU hoặc KHÁC MÀU HOÀN TOÀN.";
+                            _colorComboBannerText.color = new Color(1f, 0.56f, 0.42f);
+                            _colorComboPlayBtn.interactable = false;
+                            _colorComboPlayBtn.GetComponent<Image>().color = new Color(0.24f, 0.26f, 0.34f);
+                            _colorComboPlayBtnText.text = "BỘ CHƯA HỢP LỆ";
+                        }
+                    }
+                }
+
+                if (me.InNormalAttackChain && me.TurnsRemaining > 0 && _attackStackBanner != null)
+                {
+                    RocketCard giftCard = _priv.Hand.FirstOrDefault(c => c.Type == RocketCardType.NiemVuiNhanDoi);
+                    RocketCard sniperCard = _priv.Hand.FirstOrDefault(c => c.Type == RocketCardType.PhatSungBatNgo);
+                    if (giftCard != null || sniperCard != null)
+                    {
+                        int nextStack = me.TurnsRemaining + 2;
+                        _attackStackBanner.SetActive(true);
+                        _attackStackBannerText.text =
+                            $"⚡ ĐANG DÍNH TẤN CÔNG ({me.TurnsRemaining} lượt) — CỘNG DỒN LÊN {nextStack} & THOÁT LƯỢT PHẠT!";
+                        _stackGiftBtn.gameObject.SetActive(giftCard != null);
+                        if (giftCard != null)
+                            _stackGiftBtnText.text = $"CỘNG DỒN QUÀ NỔ (→ {nextStack} LƯỢT)";
+                        _stackSniperBtn.gameObject.SetActive(sniperCard != null);
+                        if (sniperCard != null)
+                            _stackSniperBtnText.text = $"CỘNG DỒN BẮN TỈA (→ {nextStack} LÁ)";
+                    }
+                }
+                return;
+            }
 
             if (inter == RocketInteractionKind.ReactionWindow)
             {
@@ -2528,9 +4383,11 @@ namespace TikTokBattleChaos.Presentation
                 {
                     int haveDap = _priv?.Hand?.Count(c => c.Type == RocketCardType.DapLua) ?? 0;
                     int fuseLen = me != null ? me.MaxFuseMemory : 2;
+                    bool isSpread = _pub.LastMessage != null && _pub.LastMessage.Contains("CHÁY LAN");
+                    string fireTitle = isSpread ? "BẠN RÚT TRÚNG CHÁY LAN! (Người kế cũng bốc cháy!)" : "BẠN RÚT TRÚNG ĐỐT LỬA!";
                     _firePromptText.text = fuseLen == 1
-                        ? $"BẠN RÚT TRÚNG ĐỐT LỬA!\nNgòi của bạn đã ngắn còn 1 vòng (không reset) — Dập Lửa (có {haveDap}) hay chịu cháy?"
-                        : $"BẠN RÚT TRÚNG ĐỐT LỬA!\nDùng Dập Lửa (có {haveDap}) để giấu lại, hoặc chịu Cháy Ngòi {fuseLen} vòng!";
+                        ? $"{fireTitle}\nNgòi của bạn đã ngắn còn 1 vòng (không reset) — Dập Lửa (có {haveDap}) hay chịu cháy?"
+                        : $"{fireTitle}\nDùng Dập Lửa (có {haveDap}) để cứu mình & giấu lại, hoặc chịu Cháy Ngòi {fuseLen} vòng!";
                     _fireUseDefuseBtn.interactable = haveDap > 0;
                     _fireTakeFuseBtnText.text = $"CHỊU CHÁY NGÒI ({fuseLen} vòng)";
                     _firePromptPanel.SetActive(true);
@@ -2559,6 +4416,26 @@ namespace TikTokBattleChaos.Presentation
 
                 case RocketInteractionKind.TreasureBury3:
                     ShowTreasureBuryPopup(_priv?.PrivateRevealCards);
+                    break;
+
+                case RocketInteractionKind.GoldenWagerSelect:
+                    ShowGoldenWagerSelectPopup();
+                    break;
+
+                case RocketInteractionKind.GoldenWagerGuess:
+                    ShowGoldenWagerGuessOverlay();
+                    break;
+
+                case RocketInteractionKind.GoldenWagerOpenBowl:
+                    ShowGoldenWagerOpenBowlOverlay();
+                    break;
+
+                case RocketInteractionKind.TricksterPickOwn:
+                    ShowTricksterPickOwnPopup();
+                    break;
+
+                case RocketInteractionKind.TricksterPickTarget:
+                    ShowTricksterPickTargetPopup(_pub.PendingTargetHandCount);
                     break;
             }
         }
@@ -2671,7 +4548,7 @@ namespace TikTokBattleChaos.Presentation
                 _butOrderIds = cards.Select(c => c.Id).ToArray();
             }
 
-            OpenChoicePopup("TIẾT LỘ CƠ DUYÊN — ÔNG BỤT!", "Sắp xếp lại thứ tự 3 lá đỉnh (Trái = Rút trước nhất) rồi bấm Xác Nhận!", showFooter: true);
+            OpenChoicePopup("TIẾT LỘ CƠ DUYÊN — ÔNG BỤT!", "Kéo thả lá bài qua lại (hoặc chạm để đổi chỗ) — Trái = Rút trước nhất, rồi bấm Xác Nhận!", showFooter: true);
             RenderButOrderCards(cards);
             _choiceConfirmBtnText.text = "XÁC NHẬN THỨ TỰ ✓";
             _choiceConfirmBtn.onClick.RemoveAllListeners();
@@ -2688,14 +4565,16 @@ namespace TikTokBattleChaos.Presentation
             {
                 int slot = i;
                 RocketCard c = cards.FirstOrDefault(x => x.Id == _butOrderIds[slot]) ?? cards[0];
-                MakePopupArtCard(_choicePopupGrid, "ButSlot_" + i,
+                CardDragReorderItem dragItem = null;
+                Button btn = MakePopupArtCard(_choicePopupGrid, "ButSlot_" + i,
                     $"VỊ TRÍ #{i + 1}{(i == 0 ? " (ĐỈNH)" : "")}",
                     RocketCardCatalog.DisplayName(c),
-                    "<color=#FFE580>Chạm để đổi chỗ →</color>",
+                    "<color=#FFE580>⇄ Kéo thả hoặc chạm đổi chỗ</color>",
                     CardArtCatalog.GetSprite(c),
                     RocketCardCatalog.GroupColor(c.Type, c.Variant), Color.white,
                     new Vector2(216f, 224f), () =>
                     {
+                        if (dragItem != null && dragItem.ShouldSuppressClick()) return;
                         PlayClick();
                         int next = (slot + 1) % n;
                         int tmp = _butOrderIds[slot];
@@ -2703,6 +4582,57 @@ namespace TikTokBattleChaos.Presentation
                         _butOrderIds[next] = tmp;
                         RenderButOrderCards(cards);
                     });
+
+                RectTransform cardRt = btn.transform as RectTransform;
+                if (cardRt != null && _dragLayer != null)
+                {
+                    dragItem = btn.gameObject.AddComponent<CardDragReorderItem>();
+                    dragItem.Configure(
+                        layoutItem: cardRt,
+                        layoutContainer: _choicePopupGrid,
+                        dragLayer: _dragLayer,
+                        parentScrollRect: null,
+                        requireHoldOrLiftWhenScrollable: false,
+                        onDragStarted: () =>
+                        {
+                            _isDraggingCard = true;
+                            _activeDragItem = dragItem;
+                            if (_audio != null && UnityEngine.Application.isPlaying)
+                                _audio.Play("ui_click", 0.55f, 1.15f);
+                        },
+                        onSlotShifted: () =>
+                        {
+                            if (_audio != null && UnityEngine.Application.isPlaying)
+                                _audio.Play("ui_click", 0.40f, 1.26f);
+                        },
+                        onDragFinished: (fromIdx, toIdx) =>
+                        {
+                            _isDraggingCard = false;
+                            _activeDragItem = null;
+                            if (fromIdx != toIdx)
+                            {
+                                _butOrderIds = RocketCardOrderHelper.MoveIndexArray(_butOrderIds, fromIdx, toIdx);
+                                if (_audio != null && UnityEngine.Application.isPlaying)
+                                    _audio.Play("card_draw", 0.58f, 1.14f);
+                                RenderButOrderCards(cards);
+                            }
+                            if (_deferredRefreshAfterDrag)
+                            {
+                                _deferredRefreshAfterDrag = false;
+                                RefreshGameplayUI();
+                            }
+                        },
+                        onDragCancelled: () =>
+                        {
+                            _isDraggingCard = false;
+                            _activeDragItem = null;
+                            if (_deferredRefreshAfterDrag)
+                            {
+                                _deferredRefreshAfterDrag = false;
+                                RefreshGameplayUI();
+                            }
+                        });
+                }
             }
         }
 
@@ -2723,6 +4653,446 @@ namespace TikTokBattleChaos.Presentation
                     Color.white, dim,
                     () => { PlayClick(); _session.RequestTreasureBury(capturedIdx); });
             });
+        }
+
+        // ============================================================
+        // VÁN CƯỢC HOÀNG KIM — WAGER SELECT, CHẴN/LẺ GUESS & INTERACTIVE "NẶN BÁT"!
+        // ============================================================
+        private void BuildGoldenBowlUI()
+        {
+            _goldenBowlPanel = MakeRoundedPanel(_safeRoot, "GoldenBowlPanel", new Color(0.06f, 0.08f, 0.14f, 0.96f),
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-390f, -268f), new Vector2(390f, 268f), 28,
+                new Color(1f, 0.82f, 0.24f, 0.92f));
+
+            _goldenBowlTitle = MakeStretchText(_goldenBowlPanel.transform, "Title", "VÁN CƯỢC HOÀNG KIM", 26,
+                new Vector2(0.04f, 0.86f), new Vector2(0.96f, 0.97f), new Color(1f, 0.88f, 0.32f), TextAnchor.MiddleCenter);
+            _goldenBowlTitle.resizeTextForBestFit = true; _goldenBowlTitle.resizeTextMinSize = 18; _goldenBowlTitle.resizeTextMaxSize = 28;
+
+            _goldenBowlSubtitle = MakeStretchText(_goldenBowlPanel.transform, "Sub", "", 16,
+                new Vector2(0.05f, 0.77f), new Vector2(0.95f, 0.86f), new Color(0.90f, 0.94f, 0.98f), TextAnchor.MiddleCenter);
+            _goldenBowlSubtitle.resizeTextForBestFit = true; _goldenBowlSubtitle.resizeTextMinSize = 12; _goldenBowlSubtitle.resizeTextMaxSize = 17;
+
+            // Step 2: CHẴN / LẺ choice buttons (shown while bowl is closed after shaking!)
+            _goldenGuessRow = new GameObject("GoldenGuessRow");
+            _goldenGuessRow.transform.SetParent(_goldenBowlPanel.transform, false);
+            RectTransform grt = _goldenGuessRow.AddComponent<RectTransform>();
+            grt.anchorMin = new Vector2(0.06f, 0.10f); grt.anchorMax = new Vector2(0.94f, 0.72f);
+            grt.offsetMin = Vector2.zero; grt.offsetMax = Vector2.zero;
+
+            // Decorative closed bowl icon in upper middle of guess view
+            GameObject miniBowl = new GameObject("ClosedBowlPreview");
+            miniBowl.transform.SetParent(_goldenGuessRow.transform, false);
+            RectTransform mbrt = miniBowl.AddComponent<RectTransform>();
+            mbrt.anchorMin = new Vector2(0.5f, 0.74f); mbrt.anchorMax = new Vector2(0.5f, 0.74f);
+            mbrt.sizeDelta = new Vector2(126f, 126f);
+            Image mbImg = miniBowl.AddComponent<Image>();
+            mbImg.sprite = UiRoundedStyle.GetCircleSprite();
+            mbImg.color = new Color(0.76f, 0.12f, 0.16f, 1f);
+            GameObject mbRim = new GameObject("Rim");
+            mbRim.transform.SetParent(miniBowl.transform, false);
+            RectTransform mrrt = mbRim.AddComponent<RectTransform>();
+            mrrt.anchorMin = Vector2.zero; mrrt.anchorMax = Vector2.one;
+            mrrt.offsetMin = new Vector2(-6f, -6f); mrrt.offsetMax = new Vector2(6f, 6f);
+            mrrt.SetAsFirstSibling();
+            Image mrImg = mbRim.AddComponent<Image>();
+            mrImg.sprite = UiRoundedStyle.GetCircleSprite();
+            mrImg.color = new Color(1f, 0.84f, 0.24f, 1f);
+            MakeStretchText(miniBowl.transform, "DiceQ", "? ? ?", 26, Vector2.zero, Vector2.one, new Color(1f, 0.94f, 0.65f), TextAnchor.MiddleCenter);
+
+            MakeAnchoredButton(_goldenGuessRow.transform, "GuessEvenBtn",
+                "CHẴN\n<size=14>(Tổng: 4, 6, 8, 10, 12, 14, 16, 18)</size>",
+                new Vector2(0.02f, 0.04f), new Vector2(0.48f, 0.46f),
+                new Color(0.14f, 0.62f, 0.42f), () => { PlayClick(); _session.RequestGoldenWagerGuess(true); },
+                radius: 20, fontSize: 24);
+
+            MakeAnchoredButton(_goldenGuessRow.transform, "GuessOddBtn",
+                "LẺ\n<size=14>(Tổng: 3, 5, 7, 9, 11, 13, 15, 17)</size>",
+                new Vector2(0.52f, 0.04f), new Vector2(0.98f, 0.46f),
+                new Color(0.80f, 0.22f, 0.18f), () => { PlayClick(); _session.RequestGoldenWagerGuess(false); },
+                radius: 20, fontSize: 24);
+
+            // Step 3: Interactive "NẶN BÁT" Peek Arena (circular porcelain plate + 3 dice + freely draggable bowl!)
+            _goldenPeekArea = new GameObject("GoldenPeekArea");
+            _goldenPeekArea.transform.SetParent(_goldenBowlPanel.transform, false);
+            RectTransform part = _goldenPeekArea.AddComponent<RectTransform>();
+            part.anchorMin = new Vector2(0.04f, 0.04f); part.anchorMax = new Vector2(0.96f, 0.76f);
+            part.offsetMin = Vector2.zero; part.offsetMax = Vector2.zero;
+
+            // Plate outer gold rim circle (314x314)
+            GameObject plateGold = new GameObject("PlateGoldRim");
+            plateGold.transform.SetParent(_goldenPeekArea.transform, false);
+            RectTransform pgrt = plateGold.AddComponent<RectTransform>();
+            pgrt.anchorMin = new Vector2(0.5f, 0.56f); pgrt.anchorMax = new Vector2(0.5f, 0.56f);
+            pgrt.sizeDelta = new Vector2(314f, 314f);
+            Image pgImg = plateGold.AddComponent<Image>();
+            pgImg.sprite = UiRoundedStyle.GetCircleSprite();
+            pgImg.color = new Color(0.96f, 0.78f, 0.20f, 1f);
+            pgImg.raycastTarget = false;
+
+            // Plate white porcelain bed (286x286)
+            GameObject plateBed = new GameObject("PlatePorcelain");
+            plateBed.transform.SetParent(plateGold.transform, false);
+            RectTransform pbrt = plateBed.AddComponent<RectTransform>();
+            pbrt.anchorMin = new Vector2(0.5f, 0.5f); pbrt.anchorMax = new Vector2(0.5f, 0.5f);
+            pbrt.sizeDelta = new Vector2(284f, 284f);
+            Image pbImg = plateBed.AddComponent<Image>();
+            pbImg.sprite = UiRoundedStyle.GetCircleSprite();
+            pbImg.color = new Color(0.97f, 0.95f, 0.89f, 1f);
+            pbImg.raycastTarget = false;
+
+            // Container for the 3 live dice inside the plate
+            GameObject diceRootGo = new GameObject("DiceRoot");
+            diceRootGo.transform.SetParent(plateBed.transform, false);
+            _goldenDiceRoot = diceRootGo.AddComponent<RectTransform>();
+            _goldenDiceRoot.anchorMin = Vector2.zero; _goldenDiceRoot.anchorMax = Vector2.one;
+            _goldenDiceRoot.offsetMin = Vector2.zero; _goldenDiceRoot.offsetMax = Vector2.zero;
+
+            // Drag bounds parent centered on plate!
+            GameObject bowlHost = new GameObject("BowlDragHost");
+            bowlHost.transform.SetParent(_goldenPeekArea.transform, false);
+            RectTransform bhrt = bowlHost.AddComponent<RectTransform>();
+            bhrt.anchorMin = new Vector2(0.5f, 0.56f); bhrt.anchorMax = new Vector2(0.5f, 0.56f);
+            bhrt.sizeDelta = new Vector2(680f, 360f);
+
+            // Draggable Ornate Crimson-and-Gold Lacquer Bowl (268x268 covering all 3 dice completely!)
+            GameObject bowlGo = new GameObject("DraggableBowl");
+            bowlGo.transform.SetParent(bowlHost.transform, false);
+            RectTransform brt = bowlGo.AddComponent<RectTransform>();
+            brt.anchorMin = new Vector2(0.5f, 0.5f); brt.anchorMax = new Vector2(0.5f, 0.5f);
+            brt.sizeDelta = new Vector2(268f, 268f);
+            Image bowlRimImg = bowlGo.AddComponent<Image>();
+            bowlRimImg.sprite = UiRoundedStyle.GetCircleSprite();
+            bowlRimImg.color = new Color(1f, 0.82f, 0.22f, 1f);
+            bowlRimImg.raycastTarget = true;
+
+            GameObject bowlDome = new GameObject("BowlRedLacquer");
+            bowlDome.transform.SetParent(bowlGo.transform, false);
+            RectTransform bdrt = bowlDome.AddComponent<RectTransform>();
+            bdrt.anchorMin = new Vector2(0.5f, 0.5f); bdrt.anchorMax = new Vector2(0.5f, 0.5f);
+            bdrt.sizeDelta = new Vector2(246f, 246f);
+            Image bdImg = bowlDome.AddComponent<Image>();
+            bdImg.sprite = UiRoundedStyle.GetCircleSprite();
+            bdImg.color = new Color(0.74f, 0.11f, 0.15f, 1f);
+            bdImg.raycastTarget = false;
+
+            GameObject bowlRing = new GameObject("BowlGoldInnerRing");
+            bowlRing.transform.SetParent(bowlDome.transform, false);
+            RectTransform birrt = bowlRing.AddComponent<RectTransform>();
+            birrt.anchorMin = new Vector2(0.5f, 0.5f); birrt.anchorMax = new Vector2(0.5f, 0.5f);
+            birrt.sizeDelta = new Vector2(150f, 150f);
+            Image birImg = bowlRing.AddComponent<Image>();
+            birImg.sprite = UiRoundedStyle.GetCircleSprite();
+            birImg.color = new Color(0.96f, 0.78f, 0.22f, 0.35f);
+            birImg.raycastTarget = false;
+
+            GameObject bowlKnob = new GameObject("BowlGoldKnob");
+            bowlKnob.transform.SetParent(bowlDome.transform, false);
+            RectTransform bkrt = bowlKnob.AddComponent<RectTransform>();
+            bkrt.anchorMin = new Vector2(0.5f, 0.5f); bkrt.anchorMax = new Vector2(0.5f, 0.5f);
+            bkrt.sizeDelta = new Vector2(82f, 82f);
+            Image bkImg = bowlKnob.AddComponent<Image>();
+            bkImg.sprite = UiRoundedStyle.GetCircleSprite();
+            bkImg.color = new Color(1f, 0.86f, 0.28f, 1f);
+            bkImg.raycastTarget = false;
+
+            _goldenBowlLabel = MakeStretchText(bowlDome.transform, "BowlDragLabel", "↕ KÉO MỞ BÁT ⇄\n(Nặn tùy ý!)", 18,
+                new Vector2(0.08f, 0.12f), new Vector2(0.92f, 0.42f), new Color(1f, 0.96f, 0.76f), TextAnchor.MiddleCenter);
+            _goldenBowlLabel.resizeTextForBestFit = true; _goldenBowlLabel.resizeTextMinSize = 12; _goldenBowlLabel.resizeTextMaxSize = 19;
+
+            _goldenBowlDraggable = bowlGo.AddComponent<DraggableDiceBowl>();
+
+            _goldenPeekHintText = MakeStretchText(_goldenPeekArea.transform, "PeekHint",
+                "Giữ & kéo chiếc bát đỏ sang bất kỳ hướng nào để nặn 3 con xúc xắc!", 15,
+                new Vector2(0.02f, 0.08f), new Vector2(0.64f, 0.19f), new Color(1f, 0.92f, 0.55f), TextAnchor.MiddleLeft);
+            _goldenPeekHintText.resizeTextForBestFit = true; _goldenPeekHintText.resizeTextMinSize = 11; _goldenPeekHintText.resizeTextMaxSize = 16;
+
+            _goldenOpenNowBtn = MakeAnchoredButton(_goldenPeekArea.transform, "OpenNowBtn", "MỞ HẲN BÁT ✓",
+                new Vector2(0.66f, 0.05f), new Vector2(0.98f, 0.20f),
+                new Color(0.88f, 0.56f, 0.12f), () =>
+                {
+                    PlayClick();
+                    if (_goldenBowlDraggable != null) _goldenBowlDraggable.ForceOpenNow();
+                }, radius: 14, fontSize: 16);
+
+            _goldenBowlPanel.SetActive(false);
+        }
+
+        private void BuildSleepBlurOverlayUI()
+        {
+            _sleepBlurOverlay = new GameObject("SleepBlurVisionOverlay");
+            _sleepBlurOverlay.transform.SetParent(_gamePanel.transform, false);
+            RectTransform rt = _sleepBlurOverlay.AddComponent<RectTransform>();
+            rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
+            rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
+
+            // Dreamy misty lavender veil across screen (raycastTarget = false so player can tap blind cards!)
+            Image veil = _sleepBlurOverlay.AddComponent<Image>();
+            veil.color = new Color(0.24f, 0.14f, 0.42f, 0.30f);
+            veil.raycastTarget = false;
+
+            // Heavy drowsy top & bottom eyelid blur gradients
+            GameObject topLid = new GameObject("TopEyelidFog");
+            topLid.transform.SetParent(_sleepBlurOverlay.transform, false);
+            RectTransform tlrt = topLid.AddComponent<RectTransform>();
+            tlrt.anchorMin = new Vector2(0f, 0.72f); tlrt.anchorMax = Vector2.one;
+            tlrt.offsetMin = Vector2.zero; tlrt.offsetMax = Vector2.zero;
+            Image tlImg = topLid.AddComponent<Image>();
+            tlImg.sprite = UiRoundedStyle.GetVerticalGradientSprite(solidAtBottom: false);
+            tlImg.color = new Color(0.16f, 0.08f, 0.30f, 0.72f);
+            tlImg.raycastTarget = false;
+
+            GameObject botLid = new GameObject("BotEyelidFog");
+            botLid.transform.SetParent(_sleepBlurOverlay.transform, false);
+            RectTransform blrt = botLid.AddComponent<RectTransform>();
+            blrt.anchorMin = Vector2.zero; blrt.anchorMax = new Vector2(1f, 0.34f);
+            blrt.offsetMin = Vector2.zero; blrt.offsetMax = Vector2.zero;
+            Image blImg = botLid.AddComponent<Image>();
+            blImg.sprite = UiRoundedStyle.GetVerticalGradientSprite(solidAtBottom: true);
+            blImg.color = new Color(0.20f, 0.12f, 0.38f, 0.48f);
+            blImg.raycastTarget = false;
+
+            // Clear drowsy instruction badge floating above the hand tray
+            GameObject pill = MakeRoundedPanel(_sleepBlurOverlay.transform, "SleepBlurBanner", new Color(0.18f, 0.08f, 0.34f, 0.92f),
+                new Vector2(0.18f, 0.31f), new Vector2(0.82f, 0.39f), Vector2.zero, Vector2.zero, 18,
+                new Color(0.78f, 0.56f, 1f, 0.85f));
+            pill.GetComponent<Image>().raycastTarget = false;
+            Text pTxt = MakeStretchText(pill.transform, "Txt",
+                "😴 NGỦ 8 TIẾNG TRONG 1 TIẾNG! MẮT ĐANG MỜ TỊT — ĐÁNH MÙ 1 LÁ BÀI ĐỂ TỈNH TÁO!", 16,
+                new Vector2(0.03f, 0.06f), new Vector2(0.97f, 0.94f), new Color(0.94f, 0.86f, 1f), TextAnchor.MiddleCenter);
+            pTxt.resizeTextForBestFit = true; pTxt.resizeTextMinSize = 11; pTxt.resizeTextMaxSize = 17;
+
+            _sleepBlurOverlay.SetActive(false);
+        }
+
+        private void ShowTricksterPickOwnPopup()
+        {
+            var hand = _priv?.Hand ?? Array.Empty<RocketCard>();
+            OpenChoicePopup("THẦN BỊP — BƯỚC 1: CHỌN LÁ TRÊN TAY BẠN!",
+                "Chọn 1 lá bài từ tay bạn để đem ra tráo đổi lấy 1 lá bôi đen của đối thủ!", showFooter: false);
+            LayoutChoiceCards(hand.Length, (idx, pos, dim) =>
+            {
+                RocketCard c = hand[idx];
+                int cid = c.Id;
+                MakePopupArtCard(_choicePopupGrid, "TrickOwn_" + cid, "CHỌN ĐỂ TRÁO",
+                    RocketCardCatalog.DisplayName(c),
+                    RocketCardCatalog.ShortDesc(c.Type, c.Variant),
+                    CardArtCatalog.GetSprite(c),
+                    RocketCardCatalog.GroupColor(c.Type, c.Variant), Color.white, dim,
+                    () => { PlayClick(); _session.RequestTricksterPickOwn(cid); });
+            });
+        }
+
+        private void ShowTricksterPickTargetPopup(int targetHandCount)
+        {
+            int count = Mathf.Clamp(targetHandCount, 1, 12);
+            OpenChoicePopup("THẦN BỊP — BƯỚC 2: CHỌN 1 LÁ BÔI ĐEN CỦA ĐỐI THỦ!",
+                "Nhanh tay chọn bừa 1 lá đang bôi đen của đối thủ để hoán đổi ngay lập tức!", showFooter: false);
+            LayoutChoiceCards(count, (idx, pos, dim) =>
+            {
+                int capturedIdx = idx;
+                MakePopupArtCard(_choicePopupGrid, "TrickTgt_" + idx, $"LÁ BÔI ĐEN #{idx + 1}", "? ? ?",
+                    "Chạm để TRÁO BÀI!", CardArtCatalog.GetCardBackSprite(),
+                    new Color(0.11f, 0.08f, 0.16f), new Color(0.46f, 0.30f, 0.54f, 0.94f), dim,
+                    () => { PlayClick(); _session.RequestTricksterPickTarget(capturedIdx); });
+            });
+        }
+
+        private void ShowGoldenWagerSelectPopup()
+        {
+            var hand = _priv?.Hand ?? Array.Empty<RocketCard>();
+            int sig = hand.Aggregate(23, (h, c) => h * 31 + c.Id);
+            if (_lastWagerSelectSig != sig)
+            {
+                _lastWagerSelectSig = sig;
+                _selectedWagerCardIds.Clear();
+            }
+            else
+            {
+                _selectedWagerCardIds.RemoveAll(id => !hand.Any(c => c.Id == id));
+            }
+
+            OpenChoicePopup("VÁN CƯỢC HOÀNG KIM — CHỌN BÀI ĐẶT CƯỢC!",
+                "Chọn ít nhất 1 lá bài trên tay (Đoán trúng nhận x2 lá cược · Đoán sai mất lá cược!)",
+                showFooter: true);
+            RenderGoldenWagerSelectCards(hand);
+        }
+
+        private void RenderGoldenWagerSelectCards(RocketCard[] hand)
+        {
+            for (int i = _choicePopupGrid.childCount - 1; i >= 0; i--)
+                SafeDestroy(_choicePopupGrid.GetChild(i).gameObject);
+
+            LayoutChoiceCards(hand.Length, (idx, pos, dim) =>
+            {
+                RocketCard c = hand[idx];
+                int cid = c.Id;
+                bool picked = _selectedWagerCardIds.Contains(cid);
+                Color baseCol = RocketCardCatalog.GroupColor(c.Type, c.Variant);
+                Color cardCol = picked ? Color.Lerp(baseCol, new Color(1f, 0.82f, 0.18f), 0.35f) : baseCol;
+                string topBadge = picked ? "✓ ĐÃ CHỌN CƯỢC" : "CHẠM ĐỂ CƯỢC";
+                MakePopupArtCard(_choicePopupGrid, "Wager_" + cid, topBadge,
+                    RocketCardCatalog.DisplayName(c),
+                    RocketCardCatalog.ShortDesc(c.Type, c.Variant),
+                    CardArtCatalog.GetSprite(c),
+                    cardCol, Color.white, dim, () =>
+                    {
+                        PlayClick();
+                        if (_selectedWagerCardIds.Contains(cid)) _selectedWagerCardIds.Remove(cid);
+                        else _selectedWagerCardIds.Add(cid);
+                        RenderGoldenWagerSelectCards(hand);
+                    });
+            });
+
+            int cnt = _selectedWagerCardIds.Count;
+            _choiceConfirmBtn.interactable = cnt >= 1;
+            _choiceConfirmBtn.GetComponent<Image>().color = cnt >= 1
+                ? new Color(0.88f, 0.56f, 0.10f)
+                : new Color(0.24f, 0.26f, 0.34f);
+            _choiceConfirmBtnText.text = cnt >= 1
+                ? $"ĐẶT CƯỢC {cnt} LÁ & LẮC BÁT!"
+                : "CHỌN ÍT NHẤT 1 LÁ CƯỢC...";
+            _choiceConfirmBtn.onClick.RemoveAllListeners();
+            _choiceConfirmBtn.onClick.AddListener(() =>
+            {
+                if (_selectedWagerCardIds.Count == 0) return;
+                PlayClick();
+                int[] wagerCopy = _selectedWagerCardIds.ToArray();
+                _selectedWagerCardIds.Clear();
+                _lastWagerSelectSig = -1;
+                _session.RequestGoldenWagerCards(wagerCopy);
+            });
+        }
+
+        private void ShowGoldenWagerGuessOverlay()
+        {
+            if (_goldenBowlPanel == null) return;
+            int wagerCnt = _priv != null ? Mathf.Max(1, _priv.WagerCardCount) : 1;
+            _goldenBowlPanel.SetActive(true);
+            _goldenBowlTitle.text = "VÁN CƯỢC HOÀNG KIM — CHỌN CỬA!";
+            _goldenBowlSubtitle.text = $"3 xúc xắc đã lắc xong trong bát (đang cược {wagerCnt} lá) — Tổng là CHẴN hay LẺ?";
+            _goldenGuessRow.SetActive(true);
+            _goldenPeekArea.SetActive(false);
+        }
+
+        private void ShowGoldenWagerOpenBowlOverlay()
+        {
+            if (_goldenBowlPanel == null || _priv == null || _priv.WagerDice == null || _priv.WagerDice.Length < 3) return;
+            int d1 = _priv.WagerDice[0], d2 = _priv.WagerDice[1], d3 = _priv.WagerDice[2];
+            bool guessEven = _priv.WagerGuessEven;
+            int wagerCnt = Mathf.Max(1, _priv.WagerCardCount);
+            int sum = d1 + d2 + d3;
+            bool actualEven = (sum % 2) == 0;
+            bool won = actualEven == guessEven;
+
+            _goldenBowlPanel.SetActive(true);
+            _goldenGuessRow.SetActive(false);
+            _goldenPeekArea.SetActive(true);
+            _goldenBowlTitle.text = $"TỰ KÉO MỞ BÁT! (Bạn chọn: {(guessEven ? "CHẴN" : "LẺ")})";
+            _goldenBowlSubtitle.text = $"Đang cược {wagerCnt} lá — Kéo chiếc bát sang bất kỳ hướng nào để soi từng con xúc xắc!";
+
+            int openSig = d1 * 100 + d2 * 10 + d3 + (guessEven ? 1000 : 2000) + wagerCnt * 10000;
+            if (_lastOpenBowlSig != openSig)
+            {
+                _lastOpenBowlSig = openSig;
+                _goldenBowlRevealSent = false;
+                Build2DDiceInPlate(d1, d2, d3);
+                _goldenOpenNowBtn.interactable = true;
+                _goldenPeekHintText.text = "Giữ & kéo chiếc bát đỏ sang bất kỳ hướng nào để nặn 3 con xúc xắc!";
+                _goldenBowlDraggable.Configure(
+                    boundsParent: _goldenBowlDraggable.transform.parent as RectTransform,
+                    maxDragRadius: 245f,
+                    openThreshold: 175f,
+                    onRevealProgressChanged: prog =>
+                    {
+                        if (_goldenBowlRevealSent) return;
+                        if (prog < 0.15f)
+                            _goldenPeekHintText.text = "Giữ & kéo chiếc bát đỏ sang bất kỳ hướng nào để nặn 3 con xúc xắc!";
+                        else if (prog < 0.85f)
+                            _goldenPeekHintText.text = $"Đang hé bát ({Mathf.RoundToInt(prog * 100)}%)... kéo thêm để mở hẳn hoặc kéo lại!";
+                    },
+                    onFullyOpened: () =>
+                    {
+                        if (_goldenBowlRevealSent) return;
+                        _goldenBowlRevealSent = true;
+                        _goldenOpenNowBtn.interactable = false;
+                        string parityStr = actualEven ? "CHẴN" : "LẺ";
+                        _goldenPeekHintText.text = won
+                            ? $"🎉 {d1} + {d2} + {d3} = {sum} ({parityStr}) — TRÚNG RỒI! NHẬN THÊM +{wagerCnt} LÁ!"
+                            : $"💥 {d1} + {d2} + {d3} = {sum} ({parityStr}) — TRẬT RỒI! MẤT {wagerCnt} LÁ CƯỢC!";
+                        if (_audio != null && UnityEngine.Application.isPlaying)
+                            _audio.Play(won ? "twinkle_ping" : "butt_thud_bich", 0.90f);
+                        StartCoroutine(SubmitGoldenRevealAfterPeekRoutine());
+                    });
+            }
+        }
+
+        private IEnumerator SubmitGoldenRevealAfterPeekRoutine()
+        {
+            yield return new WaitForSeconds(0.85f);
+            _lastOpenBowlSig = -1;
+            _session.RequestGoldenWagerReveal();
+        }
+
+        private void Build2DDiceInPlate(int d1, int d2, int d3)
+        {
+            for (int i = _goldenDiceRoot.childCount - 1; i >= 0; i--)
+                SafeDestroy(_goldenDiceRoot.GetChild(i).gameObject);
+
+            int[] vals = { d1, d2, d3 };
+            Vector2[] positions =
+            {
+                new Vector2(-56f, 44f),
+                new Vector2(56f, 38f),
+                new Vector2(2f, -54f)
+            };
+            float[] rots = { -12f, 16f, -6f };
+
+            for (int i = 0; i < 3; i++)
+            {
+                GameObject dieGo = new GameObject("Die2D_" + i);
+                dieGo.transform.SetParent(_goldenDiceRoot, false);
+                RectTransform drt = dieGo.AddComponent<RectTransform>();
+                drt.anchorMin = new Vector2(0.5f, 0.5f); drt.anchorMax = new Vector2(0.5f, 0.5f);
+                drt.sizeDelta = new Vector2(76f, 76f);
+                drt.anchoredPosition = positions[i];
+                drt.localRotation = Quaternion.Euler(0f, 0f, rots[i]);
+
+                Image bg = dieGo.AddComponent<Image>();
+                UiRoundedStyle.ApplyRounded(bg, new Color(0.99f, 0.97f, 0.92f, 1f), 14);
+                bg.raycastTarget = false;
+                UiRoundedStyle.AddBorder(dieGo.transform, new Color(0.76f, 0.68f, 0.52f, 0.95f), 14, 3);
+
+                int val = Mathf.Clamp(vals[i], 1, 6);
+                Color pipCol = (val == 1 || val == 4) ? new Color(0.86f, 0.14f, 0.14f, 1f) : new Color(0.10f, 0.12f, 0.16f, 1f);
+                float pipSize = val == 1 ? 22f : 14f;
+                Vector2[] pips = Get2DDiePips(val);
+                for (int p = 0; p < pips.Length; p++)
+                {
+                    GameObject pip = new GameObject("Pip_" + p);
+                    pip.transform.SetParent(dieGo.transform, false);
+                    RectTransform prt = pip.AddComponent<RectTransform>();
+                    prt.anchorMin = new Vector2(0.5f, 0.5f); prt.anchorMax = new Vector2(0.5f, 0.5f);
+                    prt.sizeDelta = new Vector2(pipSize, pipSize);
+                    prt.anchoredPosition = pips[p] * 20f;
+                    Image pImg = pip.AddComponent<Image>();
+                    pImg.sprite = UiRoundedStyle.GetCircleSprite();
+                    pImg.color = pipCol;
+                    pImg.raycastTarget = false;
+                }
+            }
+        }
+
+        private static Vector2[] Get2DDiePips(int value)
+        {
+            switch (value)
+            {
+                case 1: return new[] { Vector2.zero };
+                case 2: return new[] { new Vector2(-1f, 1f), new Vector2(1f, -1f) };
+                case 3: return new[] { new Vector2(-1f, 1f), Vector2.zero, new Vector2(1f, -1f) };
+                case 4: return new[] { new Vector2(-1f, 1f), new Vector2(1f, 1f), new Vector2(-1f, -1f), new Vector2(1f, -1f) };
+                case 5: return new[] { new Vector2(-1f, 1f), new Vector2(1f, 1f), Vector2.zero, new Vector2(-1f, -1f), new Vector2(1f, -1f) };
+                default: return new[] { new Vector2(-1f, 1f), new Vector2(1f, 1f), new Vector2(-1f, 0f), new Vector2(1f, 0f), new Vector2(-1f, -1f), new Vector2(1f, -1f) };
+            }
         }
 
         private void OpenChoicePopup(string title, string subtitle, bool showFooter)
@@ -2763,8 +5133,8 @@ namespace TikTokBattleChaos.Presentation
             _selectedPlayerCount = Mathf.Clamp(count, RocketChairGameEngine.MinSupportedPlayers, RocketChairGameEngine.MaxSupportedPlayers);
             if (_playerCountText != null) _playerCountText.text = $"{_selectedPlayerCount} NGƯỜI";
             if (_playMainBtnText != null) _playMainBtnText.text = $"▶  CHƠI NGAY (1 vs {_selectedPlayerCount - 1} AI)";
-            if (_createOnlineBtnText != null) _createOnlineBtnText.text = $"TẠO PHÒNG ONLINE\n<size=11>({_selectedPlayerCount} người · Unity Relay)</size>";
-            if (_createLanBtnText != null) _createLanBtnText.text = $"TẠO PHÒNG LAN\n<size=11>({_selectedPlayerCount} người · Cùng Wi-Fi)</size>";
+            if (_createOnlineBtnText != null) _createOnlineBtnText.text = $"TẠO PHÒNG ONLINE\n<size=11>({_selectedPlayerCount} người · Chọn chỗ 2–10)</size>";
+            if (_createLanBtnText != null) _createLanBtnText.text = $"TẠO PHÒNG LAN\n<size=11>({_selectedPlayerCount} người · Chọn chỗ 2–10)</size>";
             for (int i = 0; i < _presetCountBtns.Count; i++)
             {
                 var item = _presetCountBtns[i];
@@ -2823,6 +5193,40 @@ namespace TikTokBattleChaos.Presentation
                 return;
             }
 
+            // While sleep-blurred ("Ngủ 8 tiếng trong 1 tiếng"): NEVER reveal card name/type or open TargetPicker!
+            RocketPlayerPublicSnapshot meCheck = _pub.Players?.FirstOrDefault(p => p.Id == LocalPlayerId);
+            bool meBlurredNow = meCheck != null && meCheck.IsVisionBlurred && inter == RocketInteractionKind.None;
+            if (meBlurredNow)
+            {
+                _selectedComboCardIds.Clear();
+                if (_selectedHandCardId != cardId)
+                {
+                    _selectedHandCardId = cardId;
+                    if (_statusBanner != null)
+                        _statusBanner.text = "<b>😴 MẮT ĐANG MỜ TỊT!</b> Không thể đọc tên hay màu lá bài này — <i>Chạm lần nữa để ĐÁNH MÙ & tỉnh táo!</i>";
+                    RefreshGameplayUI();
+                    return;
+                }
+                _selectedHandCardId = -1;
+                SendOptimisticCommand("😴 Đang đánh mù 1 lá bài để tỉnh táo...");
+                _session.RequestPlayCard(cardId, -1);
+                return;
+            }
+
+            // Normal color cards (LaThuong) toggle cleanly into multi-select Color Combo tray!
+            if (type == RocketCardType.LaThuong)
+            {
+                _selectedHandCardId = -1;
+                if (_selectedComboCardIds.Contains(cardId))
+                    _selectedComboCardIds.Remove(cardId);
+                else if (_selectedComboCardIds.Count < 4)
+                    _selectedComboCardIds.Add(cardId);
+                RefreshGameplayUI();
+                return;
+            }
+
+            _selectedComboCardIds.Clear();
+
             // Mobile-safe Two-Tap play: 1st tap selects & lifts the card showing full description,
             // 2nd tap on the same card plays it (prevents accidental mis-taps while swiping hand on phone!).
             if (_selectedHandCardId != cardId)
@@ -2830,56 +5234,168 @@ namespace TikTokBattleChaos.Presentation
                 _selectedHandCardId = cardId;
                 RocketCard selCard = _priv?.Hand?.FirstOrDefault(x => x.Id == cardId);
                 if (selCard != null && _statusBanner != null)
-                    _statusBanner.text = $"<b>{RocketCardCatalog.DisplayName(selCard)}</b>: {RocketCardCatalog.ShortDesc(selCard.Type, selCard.Variant)} — <i>Chạm lần nữa để ĐÁNH!</i>";
+                {
+                    RocketPlayerPublicSnapshot meSnap = _pub.Players?.FirstOrDefault(p => p.Id == LocalPlayerId);
+                    bool stackable = meSnap != null && meSnap.InNormalAttackChain && meSnap.TurnsRemaining > 0 &&
+                        (selCard.Type == RocketCardType.NiemVuiNhanDoi || selCard.Type == RocketCardType.PhatSungBatNgo);
+                    if (selCard.Type == RocketCardType.GuongNhanBan && _priv != null && _priv.MirrorCopyCardType >= 0)
+                    {
+                        RocketCardType mt = (RocketCardType)_priv.MirrorCopyCardType;
+                        string mName = RocketCardCatalog.DisplayName(mt, _priv.MirrorCopyCardVariant);
+                        _statusBanner.text = $"<b>GƯƠNG NHÂN BẢN → [{mName}]</b>: {RocketCardCatalog.ShortDesc(mt, _priv.MirrorCopyCardVariant)} — <i>Chạm lần nữa để ĐÁNH!</i>";
+                    }
+                    else if (stackable)
+                    {
+                        int total = meSnap.TurnsRemaining + 2;
+                        string unit = selCard.Type == RocketCardType.NiemVuiNhanDoi ? $"{total} lượt sang người kế" : $"bắn tỉa {total} lá vào mục tiêu";
+                        _statusBanner.text = $"<b>⚡ CỘNG DỒN! {RocketCardCatalog.DisplayName(selCard)}</b>: Dồn thành <b>{unit}</b> & thoát hết lượt phạt — <i>Chạm lần nữa để ĐÁNH!</i>";
+                    }
+                    else
+                    {
+                        _statusBanner.text = $"<b>{RocketCardCatalog.DisplayName(selCard)}</b>: {RocketCardCatalog.ShortDesc(selCard.Type, selCard.Variant)} — <i>Chạm lần nữa để ĐÁNH · Kéo thả để đổi chỗ!</i>";
+                    }
+                }
                 RefreshGameplayUI();
                 return;
             }
 
             _selectedHandCardId = -1;
 
-            if (RocketCardCatalog.NeedsTarget(type))
+            RocketCardType effectiveTargetCheckType = type;
+            if (type == RocketCardType.GuongNhanBan && _priv != null && _priv.MirrorCopyCardType >= 0)
+                effectiveTargetCheckType = (RocketCardType)_priv.MirrorCopyCardType;
+
+            if (RocketCardCatalog.NeedsTarget(effectiveTargetCheckType))
             {
-                int myId = LocalPlayerId;
-                var targets = _pub.Players.Where(p => !p.IsEliminated && p.Id != myId).ToList();
-                if (targets.Count == 0) return;
-                if (targets.Count == 1)
-                {
-                    SendOptimisticCommand($"⚡ Đang tung [{RocketCardCatalog.DisplayName(type)}]...");
-                    _session.RequestPlayCard(cardId, targets[0].Id);
-                    return;
-                }
-
-                _pendingTargetCardId = cardId;
-                _targetPickerTitle.text = $"CHỌN MỤC TIÊU CHO [{RocketCardCatalog.DisplayName(type).ToUpperInvariant()}]";
-                for (int i = _targetButtonList.childCount - 1; i >= 0; i--)
-                    SafeDestroy(_targetButtonList.GetChild(i).gameObject);
-
-                for (int i = 0; i < targets.Count; i++)
-                {
-                    RocketPlayerPublicSnapshot t = targets[i];
-                    int tid = t.Id;
-                    string tags = $" · {t.HandCount} lá";
-                    if (t.FuseTurns > 0) tags += $" · NGÒI {t.FuseTurns}";
-                    if (t.IsOiled) tags += " · DÍNH DẦU";
-                    Button tb = MakeLayoutButton(_targetButtonList, "T_" + tid, $"<b>{t.Name}</b> ({ZodiacCharacterCatalog.AnimalLabel(t.ZodiacId)}){tags}",
-                        t.FuseTurns > 0 || t.IsOiled ? new Color(0.86f, 0.28f, 0.18f) : new Color(0.20f, 0.40f, 0.62f),
-                        () =>
-                        {
-                            PlayClick();
-                            _targetPickerPanel.SetActive(false);
-                            SendOptimisticCommand($"⚡ Đang tung [{RocketCardCatalog.DisplayName(type)}] → {t.Name}...");
-                            _session.RequestPlayCard(_pendingTargetCardId, tid);
-                        }, radius: 14);
-                    LayoutElement tle = tb.gameObject.AddComponent<LayoutElement>();
-                    tle.preferredHeight = 54f;
-                    tle.minHeight = 52f;
-                }
-                _targetPickerPanel.SetActive(true);
+                OpenTargetPickerForCard(cardId, effectiveTargetCheckType);
                 return;
             }
 
             SendOptimisticCommand($"⚡ Đang tung [{RocketCardCatalog.DisplayName(type)}]...");
             _session.RequestPlayCard(cardId, -1);
+        }
+
+        private void OpenTargetPickerForCard(int cardId, RocketCardType type)
+        {
+            int myId = LocalPlayerId;
+            var targets = _pub.Players.Where(p => !p.IsEliminated && p.Id != myId).ToList();
+            if (targets.Count == 0) return;
+            if (targets.Count == 1)
+            {
+                SendOptimisticCommand($"⚡ Đang tung [{RocketCardCatalog.DisplayName(type)}]...");
+                _session.RequestPlayCard(cardId, targets[0].Id);
+                return;
+            }
+
+            RocketPlayerPublicSnapshot meSnap = _pub.Players?.FirstOrDefault(p => p.Id == myId);
+            bool sniperStack = type == RocketCardType.PhatSungBatNgo && meSnap != null && meSnap.InNormalAttackChain && meSnap.TurnsRemaining > 0;
+            _pendingTargetCardId = cardId;
+            _targetPickerTitle.text = sniperStack
+                ? $"⚡ CHỌN MỤC TIÊU BẮN TỈA CỘNG DỒN ({meSnap.TurnsRemaining + 2} LÁ)!"
+                : $"CHỌN MỤC TIÊU CHO [{RocketCardCatalog.DisplayName(type).ToUpperInvariant()}]";
+            for (int i = _targetButtonList.childCount - 1; i >= 0; i--)
+                SafeDestroy(_targetButtonList.GetChild(i).gameObject);
+
+            for (int i = 0; i < targets.Count; i++)
+            {
+                RocketPlayerPublicSnapshot t = targets[i];
+                int tid = t.Id;
+                string tags = $" · {t.HandCount} lá";
+                if (t.FuseTurns > 0) tags += $" · NGÒI {t.FuseTurns}";
+                if (t.IsOiled) tags += " · DÍNH DẦU";
+                Button tb = MakeLayoutButton(_targetButtonList, "T_" + tid, $"<b>{t.Name}</b> ({ZodiacCharacterCatalog.AnimalLabel(t.ZodiacId)}){tags}",
+                    t.FuseTurns > 0 || t.IsOiled ? new Color(0.86f, 0.28f, 0.18f) : new Color(0.20f, 0.40f, 0.62f),
+                    () =>
+                    {
+                        PlayClick();
+                        _targetPickerPanel.SetActive(false);
+                        SendOptimisticCommand($"⚡ Đang tung [{RocketCardCatalog.DisplayName(type)}] → {t.Name}...");
+                        _session.RequestPlayCard(_pendingTargetCardId, tid);
+                    }, radius: 14);
+                LayoutElement tle = tb.gameObject.AddComponent<LayoutElement>();
+                tle.preferredHeight = 54f;
+                tle.minHeight = 52f;
+            }
+            _targetPickerPanel.SetActive(true);
+        }
+
+        private void OnQuickStackGiftClicked()
+        {
+            PlayClick();
+            RocketCard c = _priv?.Hand?.FirstOrDefault(x => x.Type == RocketCardType.NiemVuiNhanDoi);
+            if (c == null) return;
+            _selectedHandCardId = -1;
+            SendOptimisticCommand("⚡ Đang CỘNG DỒN [Niềm vui nhân đôi]...");
+            _session.RequestPlayCard(c.Id, -1);
+        }
+
+        private void OnPlayColorComboClicked()
+        {
+            PlayClick();
+            if (_pub == null || _priv?.Hand == null || _selectedComboCardIds.Count < 2) return;
+            var picked = _selectedComboCardIds
+                .Select(id => _priv.Hand.FirstOrDefault(c => c.Id == id))
+                .Where(c => c != null && c.Type == RocketCardType.LaThuong)
+                .ToList();
+            if (!RocketCardCatalog.TryEvaluateColorCombo(picked, out _, out string cTitle, out _, out bool needsTarget))
+                return;
+
+            int[] ids = picked.Select(c => c.Id).ToArray();
+            if (!needsTarget)
+            {
+                _selectedComboCardIds.Clear();
+                SendOptimisticCommand($"⚡ Đang kích hoạt COMBO [{cTitle}]...");
+                _session.RequestPlayColorCombo(ids, -1);
+                return;
+            }
+
+            int myId = LocalPlayerId;
+            var targets = _pub.Players.Where(p => !p.IsEliminated && p.Id != myId).ToList();
+            if (targets.Count == 0) return;
+            if (targets.Count == 1)
+            {
+                _selectedComboCardIds.Clear();
+                SendOptimisticCommand($"⚡ Đang kích hoạt COMBO [{cTitle}] → {targets[0].Name}...");
+                _session.RequestPlayColorCombo(ids, targets[0].Id);
+                return;
+            }
+
+            _pendingComboTargetCardIds = ids;
+            _targetPickerTitle.text = $"CHỌN MỤC TIÊU CHO COMBO [{cTitle}]";
+            for (int i = _targetButtonList.childCount - 1; i >= 0; i--)
+                SafeDestroy(_targetButtonList.GetChild(i).gameObject);
+
+            for (int i = 0; i < targets.Count; i++)
+            {
+                RocketPlayerPublicSnapshot t = targets[i];
+                int tid = t.Id;
+                string tags = $" · {t.HandCount} lá";
+                if (t.FuseTurns > 0) tags += $" · NGÒI {t.FuseTurns}";
+                if (t.IsOiled) tags += " · DÍNH DẦU";
+                Button tb = MakeLayoutButton(_targetButtonList, "CT_" + tid, $"<b>{t.Name}</b> ({ZodiacCharacterCatalog.AnimalLabel(t.ZodiacId)}){tags}",
+                    new Color(0.20f, 0.50f, 0.68f),
+                    () =>
+                    {
+                        PlayClick();
+                        _targetPickerPanel.SetActive(false);
+                        _selectedComboCardIds.Clear();
+                        SendOptimisticCommand($"⚡ Đang kích hoạt COMBO [{cTitle}] → {t.Name}...");
+                        _session.RequestPlayColorCombo(_pendingComboTargetCardIds, tid);
+                    }, radius: 14);
+                LayoutElement tle = tb.gameObject.AddComponent<LayoutElement>();
+                tle.preferredHeight = 54f;
+                tle.minHeight = 52f;
+            }
+            _targetPickerPanel.SetActive(true);
+        }
+
+        private void OnQuickStackSniperClicked()
+        {
+            PlayClick();
+            RocketCard c = _priv?.Hand?.FirstOrDefault(x => x.Type == RocketCardType.PhatSungBatNgo);
+            if (c == null || _pub == null) return;
+            _selectedHandCardId = -1;
+            OpenTargetPickerForCard(c.Id, RocketCardType.PhatSungBatNgo);
         }
 
         private void SendOptimisticCommand(string statusText)
@@ -2917,6 +5433,7 @@ namespace TikTokBattleChaos.Presentation
         private void OnDrawClicked()
         {
             PlayClick();
+            _selectedComboCardIds.Clear();
             SendOptimisticCommand("⚡ Đang rút bài...");
             _session.RequestDrawCard();
         }
@@ -2936,13 +5453,20 @@ namespace TikTokBattleChaos.Presentation
 
         private void HideAllPopups()
         {
+            CancelActiveCardDrag();
             if (_reactionBanner != null) _reactionBanner.SetActive(false);
+            if (_attackStackBanner != null) _attackStackBanner.SetActive(false);
+            if (_colorComboBanner != null) _colorComboBanner.SetActive(false);
             if (_firePromptPanel != null) _firePromptPanel.SetActive(false);
             if (_targetPickerPanel != null) _targetPickerPanel.SetActive(false);
             if (_choicePopupPanel != null) _choicePopupPanel.SetActive(false);
+            if (_goldenBowlPanel != null) _goldenBowlPanel.SetActive(false);
+            if (_sleepBlurOverlay != null) _sleepBlurOverlay.SetActive(false);
             if (_ingameChatPanel != null) _ingameChatPanel.SetActive(false);
             if (_nameModalPanel != null) _nameModalPanel.SetActive(false);
+            if (_createRoomModalPanel != null) _createRoomModalPanel.SetActive(false);
             if (_updateModalPanel != null) _updateModalPanel.SetActive(false);
+            HideDrawnRevealOverlay(forceStop: false);
         }
 
         // ============================================================
@@ -3271,7 +5795,7 @@ namespace TikTokBattleChaos.Presentation
         }
 
         private static Button MakeCardButton(Transform parent, string name, string title, string functionDesc, Sprite artSprite,
-            Vector2 pos, Vector2 dim, Color bg, bool isStopCard, Action onClick, bool canPlay = true, bool isSelected = false)
+            Vector2 pos, Vector2 dim, Color bg, bool isStopCard, Action onClick, bool canPlay = true, bool isSelected = false, string highlightBadge = null)
         {
             GameObject slot = new GameObject(name + "_Slot");
             slot.transform.SetParent(parent, false);
@@ -3281,13 +5805,14 @@ namespace TikTokBattleChaos.Presentation
             le.preferredWidth = dim.x;
             le.preferredHeight = dim.y;
 
+            bool hasHighlight = canPlay && !string.IsNullOrEmpty(highlightBadge);
             GameObject go = new GameObject(name);
             go.transform.SetParent(slot.transform, false);
             RectTransform rt = go.AddComponent<RectTransform>();
             rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
             rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
-            // Selected card lifts up clearly (+16px); playable cards lift slightly (+4px); unplayable cards settle dimmed!
-            rt.anchoredPosition = new Vector2(0f, isSelected ? 16f : (canPlay ? 4f : -4f));
+            // Selected card lifts (+16px); stackable attack card lifts (+11px); playable cards (+4px); unplayable settle dimmed!
+            rt.anchoredPosition = new Vector2(0f, isSelected ? 16f : (hasHighlight ? 11f : (canPlay ? 4f : -4f)));
             if (isSelected) rt.localScale = Vector3.one * 1.05f;
 
             Color cardCol = canPlay ? bg : Color.Lerp(bg, new Color(0.10f, 0.11f, 0.15f), 0.56f);
@@ -3295,24 +5820,38 @@ namespace TikTokBattleChaos.Presentation
             Image cardImg = go.AddComponent<Image>();
             UiRoundedStyle.ApplyRounded(cardImg, cardCol, 18);
 
-            // Crisp luminous border: bright gold when selected, soft gold when playable, subtle grey when locked
+            // Crisp luminous border: bright gold when selected, blazing orange-gold when stackable attack, soft gold when playable
             Color borderCol = isSelected
                 ? new Color(1f, 0.92f, 0.30f, 1f)
-                : (canPlay ? new Color(1f, 0.90f, 0.55f, 0.78f) : new Color(1f, 1f, 1f, 0.16f));
-            UiRoundedStyle.AddBorder(go.transform, borderCol, 18, isSelected ? 5 : (canPlay ? 3 : 2));
+                : (hasHighlight ? new Color(1f, 0.68f, 0.18f, 1f)
+                : (canPlay ? new Color(1f, 0.90f, 0.55f, 0.78f) : new Color(1f, 1f, 1f, 0.16f)));
+            UiRoundedStyle.AddBorder(go.transform, borderCol, 18, (isSelected || hasHighlight) ? 5 : (canPlay ? 3 : 2));
 
             Button btn = go.AddComponent<Button>();
             btn.onClick.AddListener(() => onClick?.Invoke());
 
-            // Top confirmation badge when selected for mobile two-tap play!
+            // Top confirmation / attack-stack / combo highlight badge!
             if (isSelected)
             {
-                GameObject tag = MakeRoundedPanel(go.transform, "TapAgainTag", new Color(1f, 0.84f, 0.22f, 1f),
+                string selLabel = !string.IsNullOrEmpty(highlightBadge) ? highlightBadge : "▲ CHẠM ĐỂ ĐÁNH!";
+                Color tagCol = !string.IsNullOrEmpty(highlightBadge)
+                    ? new Color(0.24f, 0.90f, 0.72f, 1f)
+                    : new Color(1f, 0.84f, 0.22f, 1f);
+                GameObject tag = MakeRoundedPanel(go.transform, "TapAgainTag", tagCol,
                     new Vector2(0.06f, 0.89f), new Vector2(0.94f, 1.04f), Vector2.zero, Vector2.zero, 10);
                 tag.GetComponent<Image>().raycastTarget = false;
-                Text tagTxt = MakeStretchText(tag.transform, "TagTxt", "▲ CHẠM ĐỂ ĐÁNH!", 11,
-                    Vector2.zero, Vector2.one, new Color(0.10f, 0.08f, 0.06f), TextAnchor.MiddleCenter);
+                Text tagTxt = MakeStretchText(tag.transform, "TagTxt", selLabel, 11,
+                    Vector2.zero, Vector2.one, new Color(0.08f, 0.08f, 0.08f), TextAnchor.MiddleCenter);
                 tagTxt.resizeTextForBestFit = true; tagTxt.resizeTextMinSize = 9; tagTxt.resizeTextMaxSize = 12;
+            }
+            else if (hasHighlight)
+            {
+                GameObject tag = MakeRoundedPanel(go.transform, "StackHintTag", new Color(1f, 0.44f, 0.12f, 1f),
+                    new Vector2(0.04f, 0.89f), new Vector2(0.96f, 1.045f), Vector2.zero, Vector2.zero, 10);
+                tag.GetComponent<Image>().raycastTarget = false;
+                Text tagTxt = MakeStretchText(tag.transform, "TagTxt", highlightBadge, 11,
+                    new Vector2(0.03f, 0f), new Vector2(0.97f, 1f), new Color(1f, 0.97f, 0.84f), TextAnchor.MiddleCenter);
+                tagTxt.resizeTextForBestFit = true; tagTxt.resizeTextMinSize = 8; tagTxt.resizeTextMaxSize = 11;
             }
             else if (isStopCard)
             {

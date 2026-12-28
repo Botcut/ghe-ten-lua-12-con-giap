@@ -17,7 +17,7 @@ namespace TikTokBattleChaos.Editor
     {
         private const string ScenePath = "Assets/Scenes/GheTenLuaGame.unity";
 
-        [MenuItem("Ghế Tên Lửa/Open Full Playable Game")]
+        [MenuItem("Bài Nhân Phẩm/Open Full Playable Game")]
         public static void OpenGameScene()
         {
             Scene scene = BuildScene(out _);
@@ -25,7 +25,7 @@ namespace TikTokBattleChaos.Editor
             Debug.Log($"[GheTenLua] Saved & opened {ScenePath}");
         }
 
-        [MenuItem("Ghế Tên Lửa/Build Windows Test (.exe)")]
+        [MenuItem("Bài Nhân Phẩm/Build Windows Test (.exe)")]
         public static void BuildWindowsTest()
         {
             // 1. Rebuild and save GheTenLuaGame.unity cleanly
@@ -36,7 +36,7 @@ namespace TikTokBattleChaos.Editor
             EnsureShadersIncluded("Universal Render Pipeline/Lit", "Universal Render Pipeline/Unlit", "GheTenLua/PlushVelvetFur");
 
             // 3. Configure convenient windowed test player settings
-            PlayerSettings.productName = "Ghe Ten Lua - 12 Con Giap v2";
+            PlayerSettings.productName = "Bài Nhân Phẩm";
             PlayerSettings.bundleVersion = RocketUpdateLogic.CurrentAppVersion;
             PlayerSettings.fullScreenMode = FullScreenMode.Windowed;
             PlayerSettings.defaultScreenWidth = 1600;
@@ -76,7 +76,7 @@ namespace TikTokBattleChaos.Editor
             Debug.Log($"[GheTenLua] BUILD SUCCEEDED! Path={exePath} | Size={mb:F1} MB | Time={summary.totalTime.TotalSeconds:F1}s | Warnings={summary.totalWarnings}");
         }
 
-        [MenuItem("Ghế Tên Lửa/Build Android Mobile (.apk)")]
+        [MenuItem("Bài Nhân Phẩm/Build Android Mobile (.apk)")]
         public static void BuildAndroidApk()
         {
             Scene scene = BuildScene(out _);
@@ -85,7 +85,7 @@ namespace TikTokBattleChaos.Editor
             EnsureShadersIncluded("Universal Render Pipeline/Lit", "Universal Render Pipeline/Unlit", "GheTenLua/PlushVelvetFur");
 
             PlayerSettings.companyName = "GheTenLuaStudio";
-            PlayerSettings.productName = "Ghe Ten Lua - 12 Con Giap";
+            PlayerSettings.productName = "Bài Nhân Phẩm";
             PlayerSettings.SetApplicationIdentifier(UnityEditor.Build.NamedBuildTarget.Android, "com.ghetenlua.zodiacrocket");
             PlayerSettings.bundleVersion = RocketUpdateLogic.CurrentAppVersion;
             PlayerSettings.Android.bundleVersionCode = RocketUpdateLogic.CurrentAndroidVersionCode;
@@ -134,7 +134,7 @@ namespace TikTokBattleChaos.Editor
             Debug.Log($"[GheTenLua] ANDROID APK SUCCEEDED! Path={apkPath} | Size={mb:F1} MB | Time={summary.totalTime.TotalSeconds:F1}s | Warnings={summary.totalWarnings}");
         }
 
-        [MenuItem("Ghế Tên Lửa/Render Mobile & Desktop UI Previews")]
+        [MenuItem("Bài Nhân Phẩm/Render Mobile & Desktop UI Previews")]
         public static void RenderMobileAndDesktopUiPreviews()
         {
             string outDir = Path.GetFullPath(Path.Combine(UnityEngine.Application.dataPath, "..", "Tools", "FullGamePreviews", "mobile_ui"));

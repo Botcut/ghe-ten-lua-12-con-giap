@@ -14,6 +14,38 @@ namespace TikTokBattleChaos.Presentation
         private static readonly Dictionary<int, Sprite> OutlineCache = new Dictionary<int, Sprite>();
         private static Sprite _bottomGradientSprite;
         private static Sprite _topGradientSprite;
+        private static Sprite _circleSprite;
+
+        public static Sprite GetCircleSprite()
+        {
+            if (_circleSprite != null) return _circleSprite;
+            const int size = 128;
+            Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, false)
+            {
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear,
+                name = "UiCircle_128"
+            };
+            Color32[] pixels = new Color32[size * size];
+            float half = size * 0.5f;
+            float r = half - 1.5f;
+            for (int y = 0; y < size; y++)
+            {
+                float dy = (y + 0.5f) - half;
+                for (int x = 0; x < size; x++)
+                {
+                    float dx = (x + 0.5f) - half;
+                    float dist = Mathf.Sqrt(dx * dx + dy * dy) - r;
+                    byte a = (byte)Mathf.RoundToInt(Mathf.Clamp01(0.5f - dist) * 255f);
+                    pixels[y * size + x] = new Color32(255, 255, 255, a);
+                }
+            }
+            tex.SetPixels32(pixels);
+            tex.Apply(false, true);
+            _circleSprite = Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), 100f);
+            _circleSprite.name = tex.name;
+            return _circleSprite;
+        }
 
         public static Sprite GetRoundedSprite(int radius = 20)
         {

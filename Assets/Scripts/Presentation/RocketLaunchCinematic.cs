@@ -631,7 +631,8 @@ namespace TikTokBattleChaos.Presentation
             if (_victim != null)
             {
                 _victim.ClearPoseOverride();
-                if (_victim.CharacterHolder != null) _victim.CharacterHolder.localScale = Vector3.one;
+                if (_victim.CharacterHolder != null)
+                    _victim.CharacterHolder.localScale = Vector3.one * RocketChair3D.DefaultCharacterScale;
             }
 
             if (spacePopText != null) SafeDestroy(spacePopText);
@@ -660,10 +661,10 @@ namespace TikTokBattleChaos.Presentation
             Color packCol = new Color(0.95f, 0.45f, 0.14f);
             Color strapCol = new Color(0.22f, 0.25f, 0.30f);
             Color buckleGold = new Color(1f, 0.84f, 0.22f);
-            AddBox(parent, "ChutePack", new Vector3(0f, 0.68f, -0.34f), new Vector3(0.42f, 0.50f, 0.20f), packCol, false);
-            AddBox(parent, "StrapL", new Vector3(-0.20f, 0.72f, 0.04f), new Vector3(0.08f, 0.52f, 0.52f), strapCol, false);
-            AddBox(parent, "StrapR", new Vector3(0.20f, 0.72f, 0.04f), new Vector3(0.08f, 0.52f, 0.52f), strapCol, false);
-            AddBox(parent, "ChestBuckle", new Vector3(0f, 0.74f, 0.30f), new Vector3(0.18f, 0.14f, 0.08f), buckleGold, true);
+            AddBox(parent, "ChutePack", new Vector3(0f, 0.68f, -0.42f), new Vector3(0.44f, 0.50f, 0.20f), packCol, false);
+            AddBox(parent, "StrapL", new Vector3(-0.27f, 0.72f, 0.00f), new Vector3(0.08f, 0.52f, 0.74f), strapCol, false);
+            AddBox(parent, "StrapR", new Vector3(0.27f, 0.72f, 0.00f), new Vector3(0.08f, 0.52f, 0.74f), strapCol, false);
+            AddBox(parent, "ChestBuckle", new Vector3(0f, 0.72f, 0.40f), new Vector3(0.18f, 0.14f, 0.07f), buckleGold, true);
         }
 
         private Transform BuildParachuteCanopy(Transform parent)

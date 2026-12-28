@@ -20,6 +20,7 @@ namespace TikTokBattleChaos.Presentation
     [Serializable]
     public sealed class RocketChatMessage
     {
+        public int SenderPlayerId = -1;
         public string SenderName;
         public int ZodiacId;
         public string Text;
@@ -69,7 +70,13 @@ namespace TikTokBattleChaos.Presentation
             InfinityPick,
             AdvanceHeavenEye,
             ButReorder,
-            TreasureBury
+            TreasureBury,
+            PlayColorCombo,
+            GoldenWagerCards,
+            GoldenWagerGuess,
+            GoldenWagerReveal,
+            TricksterPickOwn,
+            TricksterPickTarget
         }
 
         [Serializable]
@@ -336,7 +343,8 @@ namespace TikTokBattleChaos.Presentation
             try
             {
                 await EnsureUnityServicesAsync();
-                Allocation alloc = await RelayService.Instance.CreateAllocationAsync(_roomMaxPlayers - 1);
+                // Always allocate up to MaxPlayers-1 Relay connections so the Host can freely adjust room capacity (2..10) live in Lobby!
+                Allocation alloc = await RelayService.Instance.CreateAllocationAsync(MaxPlayers - 1);
                 RelayRegion = alloc.Region ?? string.Empty;
                 _roomCode = await RelayService.Instance.GetJoinCodeAsync(alloc.AllocationId);
                 _transport.SetRelayServerData(AllocationUtils.ToRelayServerData(alloc, "dtls"));
@@ -480,6 +488,19 @@ namespace TikTokBattleChaos.Presentation
             return true;
         }
 
+        public bool SetOnlineLobbyMaxPlayers(int newMaxPlayers)
+        {
+            if (!_host || _engine == null || _engine.Phase != RocketGamePhase.Lobby) return false;
+            int minAllowed = Mathf.Max(RocketChairGameEngine.MinSupportedPlayers, _engine.Players.Count);
+            int clamped = Mathf.Clamp(newMaxPlayers, minAllowed, MaxPlayers);
+            if (clamped == _engine.MaxRoomPlayers && clamped == _roomMaxPlayers) return false;
+            _roomMaxPlayers = clamped;
+            _engine.MaxRoomPlayers = clamped;
+            StatusChanged?.Invoke($"Chủ phòng đã chỉnh giới hạn phòng thành {clamped} người!");
+            BroadcastAll();
+            return true;
+        }
+
         public void LeaveRoom() => LeaveRoomInternal(silent: false);
 
         private void LeaveRoomInternal(bool silent)
@@ -528,13 +549,38 @@ namespace TikTokBattleChaos.Presentation
         public void RequestAdvanceHeavenEye() => SendCmd(new CmdPayload { Kind = (int)CmdKind.AdvanceHeavenEye });
         public void RequestButReorder(int[] cardIds) => SendCmd(new CmdPayload { Kind = (int)CmdKind.ButReorder, IntArray = cardIds });
         public void RequestTreasureBury(int topIdx) => SendCmd(new CmdPayload { Kind = (int)CmdKind.TreasureBury, IndexArg = topIdx });
+        public void RequestPlayColorCombo(int[] cardIds, int targetId) =>
+            SendCmd(new CmdPayload { Kind = (int)CmdKind.PlayColorCombo, IntArray = cardIds, TargetId = targetId });
+        public void RequestGoldenWagerCards(int[] cardIds) =>
+            SendCmd(new CmdPayload { Kind = (int)CmdKind.GoldenWagerCards, IntArray = cardIds });
+        public void RequestGoldenWagerGuess(bool guessEven) =>
+            SendCmd(new CmdPayload { Kind = (int)CmdKind.GoldenWagerGuess, BoolArg = guessEven });
+        public void RequestGoldenWagerReveal() =>
+            SendCmd(new CmdPayload { Kind = (int)CmdKind.GoldenWagerReveal });
+        public void RequestTricksterPickOwn(int ownCardId) =>
+            SendCmd(new CmdPayload { Kind = (int)CmdKind.TricksterPickOwn, CardId = ownCardId });
+        public void RequestTricksterPickTarget(int targetIndex) =>
+            SendCmd(new CmdPayload { Kind = (int)CmdKind.TricksterPickTarget, IndexArg = targetIndex });
 
         public void SendChat(string text)
         {
-            string cleaned = (text ?? string.Empty).Trim().Replace("\n", " ");
+            string cleaned = (text ?? string.Empty).Trim().Replace("\n", " ").Replace("<", "").Replace(">", "");
             if (string.IsNullOrEmpty(cleaned)) return;
             if (cleaned.Length > 100) cleaned = cleaned.Substring(0, 100);
-            var msg = new RocketChatMessage { SenderName = _localName, ZodiacId = _localZodiacId, Text = cleaned };
+            string senderName = _localName;
+            int senderZodiac = _localZodiacId;
+            if (_host && _engine != null)
+            {
+                RocketPlayerState lp = _engine.GetPlayer(LocalPlayerId);
+                if (lp != null) { senderName = lp.Name; senderZodiac = lp.ZodiacId; }
+            }
+            var msg = new RocketChatMessage
+            {
+                SenderPlayerId = LocalPlayerId,
+                SenderName = senderName,
+                ZodiacId = senderZodiac,
+                Text = cleaned
+            };
             if (_offline) { ChatReceived?.Invoke(msg); return; }
             if (!_nm.IsListening) return;
             if (_host) BroadcastChat(msg);
@@ -826,6 +872,24 @@ namespace TikTokBattleChaos.Presentation
                 case CmdKind.TreasureBury:
                     ok = _engine.ResolveTreasureBury(pid, cmd.IndexArg);
                     break;
+                case CmdKind.PlayColorCombo:
+                    ok = _engine.PlayColorCombo(pid, cmd.IntArray, cmd.TargetId, out error);
+                    break;
+                case CmdKind.GoldenWagerCards:
+                    ok = _engine.ResolveGoldenWagerCards(pid, cmd.IntArray, out error);
+                    break;
+                case CmdKind.GoldenWagerGuess:
+                    ok = _engine.ResolveGoldenWagerGuess(pid, cmd.BoolArg);
+                    break;
+                case CmdKind.GoldenWagerReveal:
+                    ok = _engine.ResolveGoldenWagerReveal(pid);
+                    break;
+                case CmdKind.TricksterPickOwn:
+                    ok = _engine.ResolveTricksterPickOwn(pid, cmd.CardId);
+                    break;
+                case CmdKind.TricksterPickTarget:
+                    ok = _engine.ResolveTricksterPickTarget(pid, cmd.IndexArg);
+                    break;
             }
 
             if (ok)
@@ -901,8 +965,24 @@ namespace TikTokBattleChaos.Presentation
             reader.ReadValueSafe(out string json);
             RocketChatMessage msg = JsonUtility.FromJson<RocketChatMessage>(json);
             if (msg == null) return;
-            if (_host) BroadcastChat(msg);
-            else ChatReceived?.Invoke(msg);
+            if (_host)
+            {
+                if (_engine != null)
+                {
+                    RocketPlayerState sp = _engine.GetPlayerByClientKey(senderId.ToString());
+                    if (sp != null)
+                    {
+                        msg.SenderPlayerId = sp.Id;
+                        msg.SenderName = sp.Name;
+                        msg.ZodiacId = sp.ZodiacId;
+                    }
+                }
+                BroadcastChat(msg);
+            }
+            else
+            {
+                ChatReceived?.Invoke(msg);
+            }
         }
 
         private void OnClientStateBundleMsg(ulong senderId, FastBufferReader reader)

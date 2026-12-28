@@ -41,7 +41,46 @@ namespace TikTokBattleChaos.Core
         // Nhóm 6: 3 cấp Soi
         ThienNhan = 19,
         TietLoCoDuyen = 20,
-        ChonVuiKhoBau = 21
+        ChonVuiKhoBau = 21,
+
+        // Nhóm 7: Lá thường 4 màu (Không chức năng riêng — ghép 2..4 lá để kích hoạt Combo!)
+        // Variant 0 = Đỏ | 1 = Xanh Dương | 2 = Xanh Lá | 3 = Vàng
+        LaThuong = 22,
+
+        // Nhóm 1 (mở rộng): Cháy Lan — người bốc trúng & người kế tiếp cùng bốc cháy!
+        ChayLan = 23,
+
+        // Nhóm 3 (mở rộng): Cuồng Phong — lá tấn công thổi bay 1 lá ngẫu nhiên của đối thủ!
+        CuongPhong = 24,
+
+        // Nhóm 4 (mở rộng): May Mắn Hay Xui Xẻo — không thể chặn! Tung xu: Ngửa +1 Dù Cứu Sinh, Úp bị châm lửa!
+        MayManHayXuiXeo = 25,
+
+        // Nhóm 4 (mở rộng): Ván Cược Hoàng Kim — không thể chặn! Cược ≥1 lá bài, lắc 3 xúc xắc, đoán Chẵn/Lẻ & tự mở bát!
+        VanCuocHoangKim = 26,
+
+        // Nhóm 5 (mở rộng): Thần Bịp — hoán đổi 1 lá tự chọn trên tay lấy 1 lá bôi đen của đối thủ!
+        ThanBip = 27,
+
+        // Nhóm 2 (mở rộng): Dừng Thời Gian — bị động như Dù Cứu Sinh! Bốc Đốt Lửa sẽ cầm trên tay không cháy (tối đa 1 · không áp dụng Cháy Lan)!
+        DungThoiGian = 28,
+
+        // Nhóm 4 (mở rộng): Gương Nhân Bản — sao chép lá đối thủ vừa đánh & nhận hiệu quả y hệt (có thể bị chặn/phản nếu là đòn tấn công)!
+        GuongNhanBan = 29,
+
+        // Nhóm 3 (mở rộng): Ngủ 8 Tiếng Trong 1 Tiếng — tấn công làm mờ tầm nhìn đối thủ, buộc đánh mù 1 lá (đánh lá cứu/bị động sẽ mất không!) rồi mới tỉnh!
+        Ngu8TiengTrong1Tieng = 30
+    }
+
+    public enum RocketColorComboKind
+    {
+        None = 0,
+        PairSame_Peek3 = 1,
+        PairDiff_Steal1 = 2,
+        TripleSame_Steal2 = 3,
+        TripleDiff_GuardShield = 4,
+        QuadSame_SuperSteal = 5,
+        QuadAll4_ColorStorm = 6
     }
 
     public enum RocketCardGroup
@@ -51,7 +90,8 @@ namespace TikTokBattleChaos.Core
         Attack,
         Control,
         Steal,
-        Peek
+        Peek,
+        ColorNormal
     }
 
     public enum RocketGamePhase
@@ -71,7 +111,12 @@ namespace TikTokBattleChaos.Core
         InfinityPickCard = 5,
         HeavenEyeStep = 6,
         ButReorder3 = 7,
-        TreasureBury3 = 8
+        TreasureBury3 = 8,
+        GoldenWagerSelect = 9,
+        GoldenWagerGuess = 10,
+        GoldenWagerOpenBowl = 11,
+        TricksterPickOwn = 12,
+        TricksterPickTarget = 13
     }
 
     public enum RocketAnimEventKind
@@ -166,6 +211,16 @@ namespace TikTokBattleChaos.Core
             "Ao nhâyyy"
         };
 
+        private static readonly string[] ColorCardNames =
+        {
+            "Lá Đỏ",
+            "Lá Xanh Dương",
+            "Lá Xanh Lá",
+            "Lá Vàng"
+        };
+
+        public static int NormalizeColorVariant(int variant) => ((variant % 4) + 4) % 4;
+
         public static string DisplayName(RocketCard card)
             => card == null ? "" : DisplayName(card.Type, card.Variant);
 
@@ -195,6 +250,15 @@ namespace TikTokBattleChaos.Core
                 case RocketCardType.ThienNhan: return "Thiên nhãn";
                 case RocketCardType.TietLoCoDuyen: return "Tiết lộ cơ duyên";
                 case RocketCardType.ChonVuiKhoBau: return "Chôn vùi kho báu";
+                case RocketCardType.LaThuong: return ColorCardNames[NormalizeColorVariant(variant)];
+                case RocketCardType.ChayLan: return "Cháy Lan";
+                case RocketCardType.CuongPhong: return "Cuồng Phong";
+                case RocketCardType.MayManHayXuiXeo: return "May mắn hay xui xẻo";
+                case RocketCardType.VanCuocHoangKim: return "Ván cược hoàng kim";
+                case RocketCardType.ThanBip: return "Thần bịp";
+                case RocketCardType.DungThoiGian: return "Dừng thời gian";
+                case RocketCardType.GuongNhanBan: return "Gương nhân bản";
+                case RocketCardType.Ngu8TiengTrong1Tieng: return "Ngủ 8 tiếng trong 1 tiếng";
                 default: return type.ToString();
             }
         }
@@ -208,11 +272,11 @@ namespace TikTokBattleChaos.Core
                 case RocketCardType.QuatGio: return "Rút ngắn 1 vòng ngòi\ncủa mọi ghế đang cháy";
                 case RocketCardType.DapLua: return "Dội nước tắt lửa\n(Không reset ngòi ngắn)";
                 case RocketCardType.TamXaPhong: return "Vào nhà tắm di động\nrửa sạch hoàn toàn dầu";
-                case RocketCardType.DuCuuSinh: return "Tự bung dù khi phóng\nĐốt Lửa & đổi ghế mới";
+                case RocketCardType.DuCuuSinh: return "Tự bung dù khi bị phóng\n(cả Dầu+Lửa) & đổi ghế mới";
                 case RocketCardType.ChanDon: return variant == 3 ? "BIỂN STOP! Chặn bài nhắm\nvào bạn hoặc chung bàn" : "Chặn & hủy bài nhắm vào\nbạn hoặc bài chung bàn";
                 case RocketCardType.PhanDon: return "Hoán đổi chỗ ngay\ndội ngược đòn tấn công";
                 case RocketCardType.NiemVuiNhanDoi: return "Quà nổ! Người kế đi\n2 lượt (cộng dồn được)";
-                case RocketCardType.PhatSungBatNgo: return "Chọn 1 người bắn tỉa\nbắt nhận 2 lá trên cùng";
+                case RocketCardType.PhatSungBatNgo: return "Bắn tỉa 2 lá (cộng dồn\nkhi đang dính Quà Nổ)";
                 case RocketCardType.ChichDien: return "Người kế bốc liên tiếp\n(50% giật tiếp từng lá)";
                 case RocketCardType.HoiChieuTroiMua: return "Sét ngẫu nhiên 1 ai\n(kể cả bạn) bốc 5 lá!";
                 case RocketCardType.AiBietGiDau: return "Bỏ qua lượt hiện tại\nkhông cần rút bài";
@@ -225,6 +289,15 @@ namespace TikTokBattleChaos.Core
                 case RocketCardType.ThienNhan: return "Soi xuyên thấu lần lượt\n5 lá đầu chồng rút";
                 case RocketCardType.TietLoCoDuyen: return "Ông Bụt cho xem &\nsắp xếp lại 3 lá đầu";
                 case RocketCardType.ChonVuiKhoBau: return "Xem 3 lá đầu & bí mật\nchôn 1 lá xuống đáy";
+                case RocketCardType.LaThuong: return "Lá màu thường · Ghép 2–4 lá\ncùng/khác màu để Combo!";
+                case RocketCardType.ChayLan: return "Bốc trúng: bạn & người kế\ncùng bốc cháy! (Gặp Dầu nổ!)";
+                case RocketCardType.CuongPhong: return "Tấn công! Gió bão thổi bay\n1 lá ngẫu nhiên của đối thủ";
+                case RocketCardType.MayManHayXuiXeo: return "Không thể chặn! Tung xu:\nNgửa nhận Dù · Úp châm lửa!";
+                case RocketCardType.VanCuocHoangKim: return "Không thể chặn! Cược ≥1 lá\nĐoán Chẵn/Lẻ 3 xúc xắc x2!";
+                case RocketCardType.ThanBip: return "Tráo 1 lá tự chọn trên tay\nlấy 1 lá bôi đen của đối thủ!";
+                case RocketCardType.DungThoiGian: return "Bị động! Bốc Đốt Lửa giữ\ntrên tay không cháy (tối đa 1)";
+                case RocketCardType.GuongNhanBan: return "Sao chép lá đối thủ vừa đánh\n(Không chép lá bị động & cứu!)";
+                case RocketCardType.Ngu8TiengTrong1Tieng: return "Tấn công! Làm mờ mắt đối thủ\nPhải đánh mù 1 lá mới hết mờ!";
                 default: return "";
             }
         }
@@ -236,10 +309,12 @@ namespace TikTokBattleChaos.Core
                 case RocketCardType.DotLua:
                 case RocketCardType.DoDau:
                 case RocketCardType.QuatGio:
+                case RocketCardType.ChayLan:
                     return RocketCardGroup.FireOil;
                 case RocketCardType.DapLua:
                 case RocketCardType.TamXaPhong:
                 case RocketCardType.DuCuuSinh:
+                case RocketCardType.DungThoiGian:
                 case RocketCardType.ChanDon:
                     return RocketCardGroup.Rescue;
                 case RocketCardType.PhanDon:
@@ -247,15 +322,20 @@ namespace TikTokBattleChaos.Core
                 case RocketCardType.PhatSungBatNgo:
                 case RocketCardType.ChichDien:
                 case RocketCardType.HoiChieuTroiMua:
+                case RocketCardType.CuongPhong:
+                case RocketCardType.Ngu8TiengTrong1Tieng:
                     return RocketCardGroup.Attack;
                 case RocketCardType.AnMay:
                 case RocketCardType.NhamMatChonBua:
                 case RocketCardType.MuonTho:
+                case RocketCardType.ThanBip:
                     return RocketCardGroup.Steal;
                 case RocketCardType.ThienNhan:
                 case RocketCardType.TietLoCoDuyen:
                 case RocketCardType.ChonVuiKhoBau:
                     return RocketCardGroup.Peek;
+                case RocketCardType.LaThuong:
+                    return RocketCardGroup.ColorNormal;
                 default:
                     return RocketCardGroup.Control;
             }
@@ -265,6 +345,32 @@ namespace TikTokBattleChaos.Core
         {
             if (type == RocketCardType.ChanDon && variant == 3)
                 return new Color(0.84f, 0.14f, 0.14f); // Iconic STOP red!
+            if (type == RocketCardType.ChayLan)
+                return new Color(0.94f, 0.32f, 0.10f); // Blazing chain-fire orange-crimson!
+            if (type == RocketCardType.CuongPhong)
+                return new Color(0.14f, 0.56f, 0.68f); // Fierce cyclone storm-teal!
+            if (type == RocketCardType.MayManHayXuiXeo)
+                return new Color(0.56f, 0.28f, 0.78f); // Royal coin-toss fortune violet!
+            if (type == RocketCardType.VanCuocHoangKim)
+                return new Color(0.84f, 0.58f, 0.08f); // Luxurious golden casino amber!
+            if (type == RocketCardType.ThanBip)
+                return new Color(0.62f, 0.20f, 0.58f); // Slick sleight-of-hand trickster plum!
+            if (type == RocketCardType.DungThoiGian)
+                return new Color(0.14f, 0.54f, 0.78f); // Luminous chronosphere ice-gold blue!
+            if (type == RocketCardType.GuongNhanBan)
+                return new Color(0.28f, 0.52f, 0.86f); // Shimmering mirror-prism sapphire!
+            if (type == RocketCardType.Ngu8TiengTrong1Tieng)
+                return new Color(0.42f, 0.24f, 0.68f); // Hypnotic drowsy twilight lavender!
+            if (type == RocketCardType.LaThuong)
+            {
+                switch (NormalizeColorVariant(variant))
+                {
+                    case 0: return new Color(0.84f, 0.20f, 0.24f); // Đỏ ruby
+                    case 1: return new Color(0.16f, 0.48f, 0.86f); // Xanh dương sapphire
+                    case 2: return new Color(0.16f, 0.64f, 0.36f); // Xanh lá emerald
+                    default: return new Color(0.86f, 0.64f, 0.12f); // Vàng kim
+                }
+            }
             switch (Group(type))
             {
                 case RocketCardGroup.FireOil: return new Color(0.86f, 0.27f, 0.16f);
@@ -276,29 +382,140 @@ namespace TikTokBattleChaos.Core
             }
         }
 
+        /// <summary>
+        /// Evaluates 2..4 normal color cards (LaThuong) into one of the 6 classic color combos:
+        /// - 2 same color -> Peek & reorder top 3 (Ông Bụt)
+        /// - 2 different colors -> Blind steal 1 card from a target
+        /// - 3 same color -> Steal 2 random cards from a target
+        /// - 3 different colors -> Full Guard (wash oil + extinguish fuse + gain 1 Chặn Đòn)
+        /// - 4 same color -> Super Steal (Infinity Pick 1 chosen card from target + gain 1 Dù Cứu Sinh!)
+        /// - 4 all distinct colors -> Color Storm (every rival discards 1 random card!)
+        /// </summary>
+        public static bool TryEvaluateColorCombo(
+            IReadOnlyList<RocketCard> cards,
+            out RocketColorComboKind kind,
+            out string title,
+            out string description,
+            out bool needsTarget)
+        {
+            kind = RocketColorComboKind.None;
+            title = string.Empty;
+            description = string.Empty;
+            needsTarget = false;
+
+            if (cards == null || cards.Count < 2 || cards.Count > 4) return false;
+            var colors = new HashSet<int>();
+            for (int i = 0; i < cards.Count; i++)
+            {
+                if (cards[i] == null || cards[i].Type != RocketCardType.LaThuong) return false;
+                colors.Add(NormalizeColorVariant(cards[i].Variant));
+            }
+
+            int distinct = colors.Count;
+            if (cards.Count == 2)
+            {
+                if (distinct == 1)
+                {
+                    kind = RocketColorComboKind.PairSame_Peek3;
+                    title = "SOI CƠ DUYÊN (2 cùng màu)";
+                    description = "Xem & sắp xếp lại 3 lá trên cùng chồng rút!";
+                    needsTarget = false;
+                    return true;
+                }
+                kind = RocketColorComboKind.PairDiff_Steal1;
+                title = "RÚT TRỘM 1 LÁ (2 khác màu)";
+                description = "Chọn 1 đối thủ & rút mù 1 lá từ tay họ!";
+                needsTarget = true;
+                return true;
+            }
+
+            if (cards.Count == 3)
+            {
+                if (distinct == 1)
+                {
+                    kind = RocketColorComboKind.TripleSame_Steal2;
+                    title = "CÀO 2 LÁ (3 cùng màu)";
+                    description = "Chọn 1 đối thủ & cướp thẳng 2 lá ngẫu nhiên!";
+                    needsTarget = true;
+                    return true;
+                }
+                if (distinct == 3)
+                {
+                    kind = RocketColorComboKind.TripleDiff_GuardShield;
+                    title = "BẢO HỘ TOÀN DIỆN (3 khác màu)";
+                    description = "Rửa sạch dầu + tắt ngòi cháy & nhận 1 lá Chặn Đòn!";
+                    needsTarget = false;
+                    return true;
+                }
+                return false;
+            }
+
+            if (distinct == 1)
+            {
+                kind = RocketColorComboKind.QuadSame_SuperSteal;
+                title = "THIÊN MỆNH TỨ QUÝ (4 cùng màu)";
+                description = "Soi & lấy 1 lá tùy chọn của đối thủ + nhận 1 Dù Cứu Sinh!";
+                needsTarget = true;
+                return true;
+            }
+            if (distinct == 4)
+            {
+                kind = RocketColorComboKind.QuadAll4_ColorStorm;
+                title = "BÃO TỐ TỨ SẮC (đủ 4 màu)";
+                description = "Thổi bay 1 lá ngẫu nhiên khỏi tay MỌI đối thủ!";
+                needsTarget = false;
+                return true;
+            }
+            return false;
+        }
+
         public static bool NeedsTarget(RocketCardType type)
         {
             return type == RocketCardType.PhatSungBatNgo ||
+                   type == RocketCardType.CuongPhong ||
+                   type == RocketCardType.Ngu8TiengTrong1Tieng ||
                    type == RocketCardType.AnMay ||
                    type == RocketCardType.NhamMatChonBua ||
-                   type == RocketCardType.MuonTho;
+                   type == RocketCardType.MuonTho ||
+                   type == RocketCardType.ThanBip;
         }
 
         public static bool IsCounterableAttack(RocketCardType type)
         {
             return type == RocketCardType.NiemVuiNhanDoi ||
                    type == RocketCardType.PhatSungBatNgo ||
-                   type == RocketCardType.ChichDien;
+                   type == RocketCardType.ChichDien ||
+                   type == RocketCardType.CuongPhong ||
+                   type == RocketCardType.Ngu8TiengTrong1Tieng;
+        }
+
+        public static bool IsHazard(RocketCardType type)
+        {
+            return type == RocketCardType.DotLua ||
+                   type == RocketCardType.DoDau ||
+                   type == RocketCardType.ChayLan;
         }
 
         public static bool IsCancellable(RocketCardType type)
         {
-            return type != RocketCardType.DotLua &&
-                   type != RocketCardType.DoDau &&
+            return !IsHazard(type) &&
                    type != RocketCardType.DapLua &&
                    type != RocketCardType.DuCuuSinh &&
+                   type != RocketCardType.DungThoiGian &&
                    type != RocketCardType.HoiChieuTroiMua &&
-                   type != RocketCardType.ChanDon;
+                   type != RocketCardType.MayManHayXuiXeo &&
+                   type != RocketCardType.VanCuocHoangKim &&
+                   type != RocketCardType.ChanDon &&
+                   type != RocketCardType.LaThuong;
+        }
+
+        public static bool IsMirrorCopyable(RocketCardType type)
+        {
+            return !IsHazard(type) &&
+                   Group(type) != RocketCardGroup.Rescue &&
+                   type != RocketCardType.PhanDon &&
+                   type != RocketCardType.LaThuong &&
+                   type != RocketCardType.GuongNhanBan;
         }
     }
 
@@ -334,8 +551,10 @@ namespace TikTokBattleChaos.Core
         public int MaxFuseMemory;
         public bool IsOiled;
         public int TurnsRemaining;
+        public bool InNormalAttackChain;
         public int HandCount;
         public bool IsShocked;
+        public bool IsVisionBlurred;
         public bool IsCurrentTurn;
     }
 
@@ -380,6 +599,11 @@ namespace TikTokBattleChaos.Core
         public bool CanReactCancel;
         public bool CanReactCounter;
         public bool CanPlayDuringShock;
+        public int[] WagerDice;      // Populated ONLY during GoldenWagerOpenBowl so client cannot cheat before guessing!
+        public bool WagerGuessEven;
+        public int WagerCardCount;
+        public int MirrorCopyCardType;    // -1 if no opponent played a copyable card yet, else RocketCardType!
+        public int MirrorCopyCardVariant;
     }
 
     public sealed class RocketPlayerState
@@ -392,8 +616,10 @@ namespace TikTokBattleChaos.Core
         public bool IsBot;
         public bool IsEliminated;
         public int FuseTurns;
+        public int FuseStepsRemaining; // Number of player-turn transitions needed to complete 1 full round before fuse ticks!
         public int MaxFuseMemory = 2; // Permanently drops to 1 if burned 1 round; resets to 2 ONLY via Dù Cứu Sinh!
         public bool IsOiled;
+        public bool IsVisionBlurred;
         public int TurnsRemaining = 1;
         public bool InNormalAttackChain;
         public readonly List<RocketCard> Hand = new List<RocketCard>();
@@ -472,6 +698,17 @@ namespace TikTokBattleChaos.Core
         private readonly List<RocketCard> _privateReveal = new List<RocketCard>();
         private int _heavenEyeStep;
         private int _stealTargetId = -1;
+
+        // Golden Wager (Ván cược hoàng kim) state
+        private readonly List<RocketCard> _wageredCards = new List<RocketCard>();
+        private readonly int[] _wagerDice = new int[3];
+        private bool _wagerGuessEven;
+
+        // Trickster Swap (Thần bịp) selected own card
+        private int _tricksterOwnCardId = -1;
+
+        // Recent opponent-played copyable card history for Gương Nhân Bản (Mirror Clone)
+        private readonly List<(int actorId, RocketCardType type, int variant)> _recentPlayedCards = new List<(int, RocketCardType, int)>();
 
         public RocketPlayerState CurrentPlayer => GetPlayer(CurrentPlayerId);
         public RocketPlayerState Winner => WinnerId >= 0 ? GetPlayer(WinnerId) : null;
@@ -633,6 +870,7 @@ namespace TikTokBattleChaos.Core
             DrawPile.Clear();
             DiscardPile.Clear();
             _eventLog.Clear();
+            _recentPlayedCards.Clear();
             ClearInteraction();
             ShockTargetId = -1;
             ShockAttackerId = -1;
@@ -649,8 +887,10 @@ namespace TikTokBattleChaos.Core
                 p.SeatSlot = i;
                 p.IsEliminated = false;
                 p.FuseTurns = 0;
+                p.FuseStepsRemaining = 0;
                 p.MaxFuseMemory = DefaultFuseTurns;
                 p.IsOiled = false;
+                p.IsVisionBlurred = false;
                 p.TurnsRemaining = 1;
                 p.InNormalAttackChain = false;
                 p.Hand.Clear();
@@ -675,10 +915,13 @@ namespace TikTokBattleChaos.Core
                 }
             }
 
-            // Insert Fire & Oil hazards and CSPRNG shuffle!
-            int hazardCount = Mathf.Max(Players.Count + 2, 4); // 4p -> 6 DotLua + 6 DoDau = 12 hazards (~17% of 72-card draw pile)
+            // Insert Fire, Oil & Cháy Lan hazards and CSPRNG shuffle!
+            // Keep hazard density consistent (~13%) across 4-player and 5..10-player scaled decks!
+            int spreadMult = Players.Count <= 4 ? 1 : (Players.Count <= 7 ? 2 : 3);
+            int hazardCount = Players.Count <= 4 ? Mathf.Max(Players.Count + 2, 4) : (6 * spreadMult);
             AddCards(RocketCardType.DotLua, hazardCount);
             AddCards(RocketCardType.DoDau, hazardCount);
+            AddCards(RocketCardType.ChayLan, 3 * spreadMult);
             _rng.Shuffle(DrawPile);
 
             // Randomize starting player fairly in online/real games (deterministic seed keeps 0 for predictable tests)
@@ -702,12 +945,14 @@ namespace TikTokBattleChaos.Core
             int mult = activeCount <= 4 ? 1 : (activeCount <= 7 ? 2 : 3);
 
             // Survival & Counters (guarantee every player gets 1 starting DapLua + extra in draw pile!)
+            // On trapdoor refills, keep defensive padding slightly leaner so late-game rounds stay tense & never stall!
             int dapCount = forRefill
-                ? Mathf.Max(4, activeCount)
+                ? Mathf.Max(3, activeCount / 2 + 2)
                 : (activeCount <= 4 ? 8 : activeCount + Mathf.Max(4, activeCount / 2 + 2));
             AddCards(RocketCardType.DapLua, dapCount);
-            AddCards(RocketCardType.TamXaPhong, 6 * mult);
-            AddCards(RocketCardType.DuCuuSinh, 3 * mult);
+            AddCards(RocketCardType.TamXaPhong, forRefill ? Mathf.Max(4, 3 * mult) : 6 * mult);
+            AddCards(RocketCardType.DuCuuSinh, forRefill ? Mathf.Max(2, mult + 1) : 3 * mult);
+            AddCards(RocketCardType.DungThoiGian, forRefill ? Mathf.Max(1, mult) : 3 * mult);
 
             for (int m = 0; m < mult; m++)
             {
@@ -728,6 +973,8 @@ namespace TikTokBattleChaos.Core
             AddCards(RocketCardType.PhatSungBatNgo, 4 * mult);
             AddCards(RocketCardType.ChichDien, 3 * mult);
             AddCards(RocketCardType.HoiChieuTroiMua, 3 * mult);
+            AddCards(RocketCardType.CuongPhong, 3 * mult);
+            AddCards(RocketCardType.Ngu8TiengTrong1Tieng, 3 * mult);
 
             // Pressure, Skip & Control
             AddCards(RocketCardType.QuatGio, 4 * mult);
@@ -735,22 +982,33 @@ namespace TikTokBattleChaos.Core
             AddCards(RocketCardType.DaoChieu, 4 * mult);
             AddCards(RocketCardType.XaoTronTuongLai, 5 * mult);
             AddCards(RocketCardType.MoKimDayBe, 4 * mult);
+            AddCards(RocketCardType.MayManHayXuiXeo, 3 * mult);
+            AddCards(RocketCardType.VanCuocHoangKim, 3 * mult);
+            AddCards(RocketCardType.GuongNhanBan, 3 * mult);
 
-            // 3 Steal tiers
+            // 3 Steal tiers + Trickster Swap
             AddCards(RocketCardType.AnMay, 4 * mult);
             AddCards(RocketCardType.NhamMatChonBua, 3 * mult);
             AddCards(RocketCardType.MuonTho, 2 * mult);
+            AddCards(RocketCardType.ThanBip, 3 * mult);
 
             // 3 Peek tiers
             AddCards(RocketCardType.ThienNhan, 3 * mult);
             AddCards(RocketCardType.TietLoCoDuyen, 3 * mult);
             AddCards(RocketCardType.ChonVuiKhoBau, 3 * mult);
 
+            // 4-color normal cards (no standalone effect — combine 2..4 for Color Combos!)
+            for (int m = 0; m < mult; m++)
+            for (int colorV = 0; colorV < 4; colorV++)
+            for (int copy = 0; copy < 3; copy++)
+                DrawPile.Add(NewCard(RocketCardType.LaThuong, colorV));
+
             if (forRefill)
             {
-                int h = Mathf.Max(AliveCount + 2, 4);
+                int h = Mathf.Max(AliveCount + 2, 6 * mult) + Mathf.Min(DeckRefillCount * 2, 8);
                 AddCards(RocketCardType.DotLua, h);
                 AddCards(RocketCardType.DoDau, h);
+                AddCards(RocketCardType.ChayLan, 3 * mult + Mathf.Min(DeckRefillCount, 4));
                 _rng.Shuffle(DrawPile);
             }
         }
@@ -887,6 +1145,40 @@ namespace TikTokBattleChaos.Core
 
             if (actorId != CurrentPlayerId) { error = "Chưa tới lượt bạn."; return false; }
 
+            // SLEEP-BLURRED BLIND PLAY ("Ngủ 8 tiếng trong 1 tiếng"):
+            // Victim MUST blindly play 1 card (ANY card!) to recover clear vision.
+            // If they play a rescue/passive/reaction/hazard/normal-color card (or unplayable-precondition card),
+            // NOTHING happens and that card is wasted! Otherwise the active card fires normally!
+            if (actor.IsVisionBlurred)
+            {
+                actor.IsVisionBlurred = false; // Vision immediately restored after playing 1 blind card!
+                bool isWastedBlindCard =
+                    RocketCardCatalog.Group(card.Type) == RocketCardGroup.Rescue ||
+                    card.Type == RocketCardType.PhanDon ||
+                    card.Type == RocketCardType.LaThuong ||
+                    RocketCardCatalog.IsHazard(card.Type) ||
+                    ((card.Type == RocketCardType.VanCuocHoangKim || card.Type == RocketCardType.ThanBip) && actor.Hand.Count < 2) ||
+                    (card.Type == RocketCardType.GuongNhanBan && !TryGetLastOpponentCard(actorId, out _, out _));
+
+                if (isWastedBlindCard)
+                {
+                    actor.Hand.Remove(card);
+                    DiscardPile.Add(card);
+                    LastMessage = $"😴 {actor.Name} mắt nhắm mắt mở đánh mù trúng [{RocketCardCatalog.DisplayName(card)}] — không có gì xảy ra và mất luôn lá đó! (Đã tỉnh táo!)";
+                    return true;
+                }
+
+                // If the blind-played active card needs a target and none was provided, pick a random alive rival!
+                bool needsBlindTarget = RocketCardCatalog.NeedsTarget(card.Type) ||
+                    (card.Type == RocketCardType.GuongNhanBan && TryGetLastOpponentCard(actorId, out RocketCardType mTgt, out _) && RocketCardCatalog.NeedsTarget(mTgt));
+                if (needsBlindTarget && targetId < 0)
+                {
+                    var rivals = Players.Where(p => !p.IsEliminated && p.Id != actorId).ToList();
+                    if (rivals.Count > 0) targetId = rivals[_rng.NextInt(rivals.Count)].Id;
+                }
+            }
+
+            // Color Combo play method lives right after PlayCard; validate single card above!
             // Self-only rescue cards (never need reaction window)
             if (card.Type == RocketCardType.DapLua)
             {
@@ -898,6 +1190,7 @@ namespace TikTokBattleChaos.Core
                 actor.Hand.Remove(card);
                 DiscardPile.Add(card);
                 actor.FuseTurns = 0; // NOTE: Does NOT reset MaxFuseMemory!
+                actor.FuseStepsRemaining = 0;
                 LastMessage = actor.MaxFuseMemory == 1
                     ? $"{actor.Name} dội xô nước DẬP LỬA! (Ngòi đã ngắn còn 1 vòng — không reset!)"
                     : $"{actor.Name} dội xô nước DẬP LỬA — ghế đã tắt lửa an toàn!";
@@ -920,9 +1213,9 @@ namespace TikTokBattleChaos.Core
                 return true;
             }
 
-            if (card.Type == RocketCardType.DotLua || card.Type == RocketCardType.DoDau || card.Type == RocketCardType.DuCuuSinh)
+            if (RocketCardCatalog.IsHazard(card.Type) || card.Type == RocketCardType.DuCuuSinh || card.Type == RocketCardType.DungThoiGian)
             {
-                error = "Lá này chỉ tự kích hoạt khi có sự kiện tương ứng!";
+                error = "Lá này chỉ tự kích hoạt bị động khi có sự kiện tương ứng!";
                 return false;
             }
 
@@ -930,6 +1223,73 @@ namespace TikTokBattleChaos.Core
             {
                 error = "Chỉ dùng Chặn / Phản Đòn khi có người vừa đánh bài nhắm tới!";
                 return false;
+            }
+
+            if (card.Type == RocketCardType.LaThuong)
+            {
+                error = "Lá màu thường không có chức năng riêng — hãy chọn 2–4 lá màu để ghép Combo!";
+                return false;
+            }
+
+            if (card.Type == RocketCardType.VanCuocHoangKim && actor.Hand.Count < 2)
+            {
+                error = "Cần có ít nhất 1 lá bài khác trên tay để đặt cược Ván Cược Hoàng Kim!";
+                return false;
+            }
+
+            if (card.Type == RocketCardType.ThanBip && actor.Hand.Count < 2)
+            {
+                error = "Cần có ít nhất 1 lá bài khác trên tay để tráo đổi bằng Thần Bịp!";
+                return false;
+            }
+
+            // GƯƠNG NHÂN BẢN (Mirror Clone): clones the last copyable card played by an opponent!
+            // If copying an attack/steal/action card, inherits exact target, Cancel & Counter rules!
+            if (card.Type == RocketCardType.GuongNhanBan)
+            {
+                if (!TryGetLastOpponentCard(actorId, out RocketCardType copiedType, out int copiedVariant))
+                {
+                    error = "Chưa có lá bài nào của đối thủ vừa đánh để Gương Nhân Bản sao chép!";
+                    return false;
+                }
+                if ((copiedType == RocketCardType.VanCuocHoangKim || copiedType == RocketCardType.ThanBip) && actor.Hand.Count < 2)
+                {
+                    error = $"Cần có ít nhất 1 lá bài khác trên tay để sao chép [{RocketCardCatalog.DisplayName(copiedType, copiedVariant)}]!";
+                    return false;
+                }
+
+                int mirrorTarget = targetId;
+                if (copiedType == RocketCardType.NiemVuiNhanDoi || copiedType == RocketCardType.ChichDien)
+                {
+                    RocketPlayerState nextP = FindNextAliveFrom(actor.SeatSlot);
+                    mirrorTarget = nextP != null ? nextP.Id : -1;
+                }
+                else if (RocketCardCatalog.NeedsTarget(copiedType))
+                {
+                    RocketPlayerState tgt = GetPlayer(targetId);
+                    if (tgt == null || tgt.IsEliminated || tgt.Id == actorId)
+                        tgt = FirstOtherAlive(actorId);
+                    mirrorTarget = tgt != null ? tgt.Id : -1;
+                }
+
+                actor.Hand.Remove(card);
+                DiscardPile.Add(card);
+                RecordCopyablePlay(actorId, copiedType, copiedVariant);
+
+                RocketCard clonedCard = new RocketCard(card.Id, copiedType, copiedVariant);
+                string mirrorMsg = $"🪞 {actor.Name} giơ GƯƠNG NHÂN BẢN sao chép [{RocketCardCatalog.DisplayName(clonedCard)}]!";
+                EmitEvent(RocketAnimEventKind.CardEffect, RocketCardType.GuongNhanBan, copiedVariant,
+                    actorId, mirrorTarget, mirrorMsg, countValue: (int)copiedType);
+
+                // Inherit exact Cancel & Counter priority window of the cloned card (especially Attacks!)
+                if (!skipReactionWindow && RocketCardCatalog.IsCancellable(copiedType) && HasAnyEligibleReactor(actorId, mirrorTarget, copiedType))
+                {
+                    OpenReactionWindow(actorId, mirrorTarget, clonedCard);
+                    return true;
+                }
+
+                ExecuteCommittedCard(actor, clonedCard, mirrorTarget, wasCounterSwapped: false);
+                return true;
             }
 
             // Resolve default target if needed
@@ -949,6 +1309,7 @@ namespace TikTokBattleChaos.Core
 
             actor.Hand.Remove(card);
             DiscardPile.Add(card);
+            RecordCopyablePlay(actorId, card.Type, card.Variant);
 
             // Check if ANY rival can react (ChanDon or PhanDon) BEFORE animation fires!
             if (!skipReactionWindow && RocketCardCatalog.IsCancellable(card.Type) && HasAnyEligibleReactor(actorId, resolvedTarget, card.Type))
@@ -1364,6 +1725,8 @@ namespace TikTokBattleChaos.Core
                     actor.TurnsRemaining = 0;
                     actor.InNormalAttackChain = false;
                     SwitchTurnTo(effectiveVictim, nextTurns, fromNormalAttack: true, tickFuse: !wasCounterSwapped);
+                    if (!IsFinished && effectiveVictim.IsEliminated)
+                        AdvanceToNextAliveFrom(effectiveVictim.SeatSlot);
                     break;
                 }
 
@@ -1398,6 +1761,136 @@ namespace TikTokBattleChaos.Core
                     actor.TurnsRemaining = 0;
                     actor.InNormalAttackChain = false;
                     SwitchTurnTo(effectiveVictim, 1, fromNormalAttack: false, tickFuse: !wasCounterSwapped);
+                    if (!IsFinished && effectiveVictim.IsEliminated)
+                        AdvanceToNextAliveFrom(effectiveVictim.SeatSlot);
+                    break;
+                }
+
+                case RocketCardType.CuongPhong:
+                {
+                    if (effectiveVictim == null) break;
+                    int evTargetId = target != null ? target.Id : effectiveVictim.Id;
+                    if (effectiveVictim.Hand.Count > 0)
+                    {
+                        int dropIdx = _rng.NextInt(effectiveVictim.Hand.Count);
+                        RocketCard blown = effectiveVictim.Hand[dropIdx];
+                        effectiveVictim.Hand.RemoveAt(dropIdx);
+                        DiscardPile.Add(blown);
+                        LastMessage = wasCounterSwapped
+                            ? $"HOÁN ĐỔI THÂN PHẬN! CUỒNG PHONG quay ngược thổi bay lá [{RocketCardCatalog.DisplayName(blown)}] của chính {actor.Name}!"
+                            : $"{actor.Name} gọi CUỒNG PHONG thổi bay lá [{RocketCardCatalog.DisplayName(blown)}] của {effectiveVictim.Name}!";
+                    }
+                    else
+                    {
+                        LastMessage = wasCounterSwapped
+                            ? $"HOÁN ĐỔI THÂN PHẬN! CUỒNG PHONG thổi mạnh nhưng {actor.Name} không còn lá nào trên tay!"
+                            : $"{actor.Name} gọi CUỒNG PHONG nhưng {effectiveVictim.Name} không còn lá nào để thổi bay!";
+                    }
+                    EmitEvent(wasCounterSwapped ? RocketAnimEventKind.CounterSwapAttack : RocketAnimEventKind.CardEffect,
+                        RocketCardType.CuongPhong, 0, actor.Id, evTargetId, LastMessage, countValue: 1);
+                    break;
+                }
+
+                case RocketCardType.Ngu8TiengTrong1Tieng:
+                {
+                    RocketPlayerState sleepVictim = wasCounterSwapped ? actor : (target ?? FirstOtherAlive(actor.Id));
+                    if (sleepVictim == null || sleepVictim.IsEliminated) break;
+                    int evTargetId = target != null ? target.Id : sleepVictim.Id;
+                    sleepVictim.IsVisionBlurred = true;
+                    LastMessage = wasCounterSwapped
+                        ? $"HOÁN ĐỔI THÂN PHẬN! NGỦ 8 TIẾNG TRONG 1 TIẾNG quay ngược làm {actor.Name} MỜ MẮT — phải đánh mù 1 lá mới tỉnh!"
+                        : $"😴 {actor.Name} tung NGỦ 8 TIẾNG TRONG 1 TIẾNG làm {sleepVictim.Name} MỜ TẦM NHÌN — phải đánh mù 1 lá mới hết mờ!";
+                    EmitEvent(wasCounterSwapped ? RocketAnimEventKind.CounterSwapAttack : RocketAnimEventKind.CardEffect,
+                        RocketCardType.Ngu8TiengTrong1Tieng, 0, actor.Id, evTargetId, LastMessage, countValue: 1);
+                    break;
+                }
+
+                case RocketCardType.MayManHayXuiXeo:
+                {
+                    // Unblockable 50/50 CSPRNG coin toss!
+                    // Heads (0) -> gain 1 Dù Cứu Sinh; Tails (1) -> ignite chair (or Oil/Double-Fire instant launch!)
+                    bool isHeads = _rng.CoinFlip50();
+                    if (isHeads)
+                    {
+                        RocketCard chute = NewCard(RocketCardType.DuCuuSinh, 0);
+                        actor.Hand.Add(chute);
+                        LastMessage = $"{actor.Name} tung xu MAY MẮN HAY XUI XẺO — RA MẶT NGỬA! Nhận ngay 1 lá [Dù Cứu Sinh]!";
+                        EmitEvent(RocketAnimEventKind.CardEffect, RocketCardType.MayManHayXuiXeo, 0,
+                            actor.Id, actor.Id, LastMessage, randomVariant: 0, countValue: 1);
+                    }
+                    else if (actor.IsOiled)
+                    {
+                        LastMessage = $"{actor.Name} tung xu MAY MẮN HAY XUI XẺO — RA MẶT ÚP khi đang DÍNH DẦU! BÙNG CHÁY PHÓNG NGAY!";
+                        EmitEvent(RocketAnimEventKind.CardEffect, RocketCardType.MayManHayXuiXeo, 0,
+                            actor.Id, actor.Id, LastMessage, randomVariant: 1, countValue: 0);
+                        TriggerRocketLaunch(actor, "tung xu ra mặt úp khi đang dính dầu!", isOilCombo: true, isOilAndPersonFire: true);
+                        if (!IsFinished && actor.IsEliminated && CurrentPlayerId == actor.Id)
+                            AdvanceToNextAliveFrom(actor.SeatSlot);
+                    }
+                    else if (actor.FuseTurns > 0)
+                    {
+                        LastMessage = $"{actor.Name} tung xu MAY MẮN HAY XUI XẺO — RA MẶT ÚP khi ghế ĐANG CHÁY! PHÓNG NGAY!";
+                        EmitEvent(RocketAnimEventKind.CardEffect, RocketCardType.MayManHayXuiXeo, 0,
+                            actor.Id, actor.Id, LastMessage, randomVariant: 1, countValue: 0);
+                        TriggerRocketLaunch(actor, "tung xu ra mặt úp khi ghế đang cháy!", isOilCombo: false);
+                        if (!IsFinished && actor.IsEliminated && CurrentPlayerId == actor.Id)
+                            AdvanceToNextAliveFrom(actor.SeatSlot);
+                    }
+                    else
+                    {
+                        IgniteFuse(actor);
+                        LastMessage = $"{actor.Name} tung xu MAY MẮN HAY XUI XẺO — RA MẶT ÚP! Ghế bị CHÂM LỬA ({actor.FuseTurns} vòng)!";
+                        EmitEvent(RocketAnimEventKind.CardEffect, RocketCardType.MayManHayXuiXeo, 0,
+                            actor.Id, actor.Id, LastMessage, randomVariant: 1, countValue: 0);
+                    }
+                    break;
+                }
+
+                case RocketCardType.VanCuocHoangKim:
+                {
+                    if (actor.Hand.Count == 0)
+                    {
+                        LastMessage = $"{actor.Name} mở VÁN CƯỢC HOÀNG KIM nhưng không còn lá bài nào để đặt cược!";
+                        break;
+                    }
+
+                    if (actor.IsBot)
+                    {
+                        RocketCard bet = PickBotGiftCard(actor);
+                        actor.Hand.Remove(bet);
+                        int d1 = _rng.NextRange(1, 7);
+                        int d2 = _rng.NextRange(1, 7);
+                        int d3 = _rng.NextRange(1, 7);
+                        int sum = d1 + d2 + d3;
+                        bool actualEven = (sum % 2) == 0;
+                        bool guessEven = _rng.CoinFlip50();
+                        bool won = actualEven == guessEven;
+                        if (won)
+                        {
+                            actor.Hand.Add(bet);
+                            actor.Hand.Add(NewCard(bet.Type, bet.Variant));
+                            LastMessage = $"{actor.Name} thắng VÁN CƯỢC HOÀNG KIM! ({d1}+{d2}+{d3}={sum} {(actualEven ? "CHẴN" : "LẺ")}) — nhân đôi lá [{RocketCardCatalog.DisplayName(bet)}]!";
+                        }
+                        else
+                        {
+                            DiscardPile.Add(bet);
+                            LastMessage = $"{actor.Name} thua VÁN CƯỢC HOÀNG KIM! ({d1}+{d2}+{d3}={sum} {(actualEven ? "CHẴN" : "LẺ")}) — mất lá [{RocketCardCatalog.DisplayName(bet)}]!";
+                        }
+                        EmitEvent(RocketAnimEventKind.CardEffect, RocketCardType.VanCuocHoangKim, 0,
+                            actor.Id, actor.Id, LastMessage,
+                            extraTargets: new[] { d1, d2, d3 },
+                            randomVariant: won ? 1 : 0,
+                            countValue: 3);
+                    }
+                    else
+                    {
+                        _wageredCards.Clear();
+                        _wagerDice[0] = _wagerDice[1] = _wagerDice[2] = 0;
+                        ActiveInteraction = RocketInteractionKind.GoldenWagerSelect;
+                        InteractionOwnerId = actor.Id;
+                        _pendingActActorId = actor.Id;
+                        LastMessage = $"{actor.Name} mở VÁN CƯỢC HOÀNG KIM — chọn ít nhất 1 lá bài để đặt cược!";
+                    }
                     break;
                 }
 
@@ -1491,6 +1984,37 @@ namespace TikTokBattleChaos.Core
                     break;
                 }
 
+                case RocketCardType.ThanBip:
+                {
+                    if (target == null || target.Hand.Count == 0 || actor.Hand.Count == 0)
+                    {
+                        LastMessage = $"{actor.Name} tung THẦN BỊP nhưng không đủ bài để hoán đổi!";
+                        break;
+                    }
+                    if (actor.IsBot)
+                    {
+                        RocketCard give = PickBotGiftCard(actor);
+                        int takeIdx = _rng.NextInt(target.Hand.Count);
+                        RocketCard take = target.Hand[takeIdx];
+                        actor.Hand.Remove(give);
+                        target.Hand.RemoveAt(takeIdx);
+                        actor.Hand.Add(take);
+                        target.Hand.Add(give);
+                        LastMessage = $"{actor.Name} nhanh tay THẦN BỊP hoán đổi 1 lá bài với {target.Name} trong chớp mắt!";
+                        EmitEvent(RocketAnimEventKind.CardEffect, RocketCardType.ThanBip, 0, actor.Id, target.Id, LastMessage, countValue: 2);
+                    }
+                    else
+                    {
+                        ActiveInteraction = RocketInteractionKind.TricksterPickOwn;
+                        InteractionOwnerId = actor.Id;
+                        _pendingActActorId = actor.Id;
+                        _stealTargetId = target.Id;
+                        _tricksterOwnCardId = -1;
+                        LastMessage = $"{actor.Name} tung THẦN BỊP nhắm {target.Name} — chọn 1 lá trên tay mình để tráo đổi!";
+                    }
+                    break;
+                }
+
                 case RocketCardType.ThienNhan:
                 {
                     EnsureDrawPilePopulated();
@@ -1519,7 +2043,7 @@ namespace TikTokBattleChaos.Core
                         // Smart bot pushes Fire/Oil down to index 1 or 2 so it doesn't draw it!
                         int hazIdx = -1;
                         for (int i = 0; i < count; i++)
-                            if (DrawPile[i].Type == RocketCardType.DotLua || DrawPile[i].Type == RocketCardType.DoDau) { hazIdx = i; break; }
+                            if (RocketCardCatalog.IsHazard(DrawPile[i].Type)) { hazIdx = i; break; }
                         if (hazIdx == 0 && count > 1)
                         {
                             RocketCard tmp = DrawPile[0];
@@ -1547,7 +2071,7 @@ namespace TikTokBattleChaos.Core
                     {
                         int buryIdx = 0;
                         for (int i = 0; i < count; i++)
-                            if (DrawPile[i].Type == RocketCardType.DotLua || DrawPile[i].Type == RocketCardType.DoDau) { buryIdx = i; break; }
+                            if (RocketCardCatalog.IsHazard(DrawPile[i].Type)) { buryIdx = i; break; }
                         RocketCard buried = DrawPile[buryIdx];
                         DrawPile.RemoveAt(buryIdx);
                         DrawPile.Add(buried);
@@ -1565,6 +2089,8 @@ namespace TikTokBattleChaos.Core
             }
 
             CheckWinner();
+            if (!IsFinished && ActiveInteraction == RocketInteractionKind.None && CurrentPlayer != null && CurrentPlayer.IsEliminated)
+                AdvanceToNextAliveFrom(CurrentPlayer.SeatSlot);
         }
 
         // ============================================================
@@ -1580,6 +2106,111 @@ namespace TikTokBattleChaos.Core
             RocketCard chosen = target.Hand.FirstOrDefault(c => c.Id == cardId) ?? target.Hand.FirstOrDefault();
             ClearInteraction();
             if (chosen != null) TransferStealCard(actor, target, chosen, RocketCardType.AnMay);
+            return true;
+        }
+
+        public bool ResolveGoldenWagerCards(int playerId, int[] cardIds, out string error)
+        {
+            error = string.Empty;
+            if (ActiveInteraction != RocketInteractionKind.GoldenWagerSelect || InteractionOwnerId != playerId)
+            {
+                error = "Không ở bước chọn bài đặt cược.";
+                return false;
+            }
+            RocketPlayerState actor = GetPlayer(playerId);
+            if (actor == null || actor.IsEliminated) { ClearInteraction(); return false; }
+            if (cardIds == null || cardIds.Length == 0)
+            {
+                error = "Bắt buộc chọn ít nhất 1 lá bài để đặt cược!";
+                return false;
+            }
+
+            var unique = new List<RocketCard>();
+            var seen = new HashSet<int>();
+            foreach (int id in cardIds)
+            {
+                if (!seen.Add(id)) continue;
+                RocketCard found = actor.Hand.FirstOrDefault(c => c.Id == id);
+                if (found != null) unique.Add(found);
+            }
+            if (unique.Count == 0)
+            {
+                error = "Không tìm thấy lá bài hợp lệ trên tay để đặt cược!";
+                return false;
+            }
+
+            _wageredCards.Clear();
+            foreach (RocketCard c in unique)
+            {
+                actor.Hand.Remove(c);
+                _wageredCards.Add(c);
+            }
+
+            // Roll 3 unbiased CSPRNG dice (1..6) secretly inside the covered bowl!
+            _wagerDice[0] = _rng.NextRange(1, 7);
+            _wagerDice[1] = _rng.NextRange(1, 7);
+            _wagerDice[2] = _rng.NextRange(1, 7);
+            _wagerGuessEven = true;
+
+            ActiveInteraction = RocketInteractionKind.GoldenWagerGuess;
+            InteractionOwnerId = actor.Id;
+            LastMessage = $"{actor.Name} đặt cược {_wageredCards.Count} lá — úp bát lắc 3 xúc xắc! Hãy chọn CHẴN hoặc LẺ!";
+            EmitEvent(RocketAnimEventKind.CardEffect, RocketCardType.VanCuocHoangKim, 0,
+                actor.Id, actor.Id, LastMessage, countValue: 1);
+            return true;
+        }
+
+        public bool ResolveGoldenWagerGuess(int playerId, bool guessEven)
+        {
+            if (ActiveInteraction != RocketInteractionKind.GoldenWagerGuess || InteractionOwnerId != playerId)
+                return false;
+            RocketPlayerState actor = GetPlayer(playerId);
+            if (actor == null || actor.IsEliminated) { ClearInteraction(); return false; }
+
+            _wagerGuessEven = guessEven;
+            ActiveInteraction = RocketInteractionKind.GoldenWagerOpenBowl;
+            InteractionOwnerId = actor.Id;
+            LastMessage = $"{actor.Name} chọn cửa {(guessEven ? "CHẴN" : "LẺ")} — đang tự kéo mở bát soi 3 xúc xắc!";
+            return true;
+        }
+
+        public bool ResolveGoldenWagerReveal(int playerId)
+        {
+            if (ActiveInteraction != RocketInteractionKind.GoldenWagerOpenBowl || InteractionOwnerId != playerId)
+                return false;
+            RocketPlayerState actor = GetPlayer(playerId);
+            if (actor == null || actor.IsEliminated) { ClearInteraction(); return false; }
+
+            int d1 = _wagerDice[0];
+            int d2 = _wagerDice[1];
+            int d3 = _wagerDice[2];
+            int sum = d1 + d2 + d3;
+            bool actualEven = (sum % 2) == 0;
+            bool won = actualEven == _wagerGuessEven;
+            int wagerCount = _wageredCards.Count;
+
+            if (won)
+            {
+                foreach (RocketCard c in _wageredCards)
+                {
+                    actor.Hand.Add(c);
+                    actor.Hand.Add(NewCard(c.Type, c.Variant));
+                }
+                LastMessage = $"CHÚC MỪNG {actor.Name}! {d1}+{d2}+{d3} = {sum} ({(actualEven ? "CHẴN" : "LẺ")}) — ĐOÁN TRÚNG! Nhận thêm {wagerCount} lá đã cược!";
+            }
+            else
+            {
+                foreach (RocketCard c in _wageredCards)
+                    DiscardPile.Add(c);
+                LastMessage = $"TIẾC QUÁ {actor.Name}! {d1}+{d2}+{d3} = {sum} ({(actualEven ? "CHẴN" : "LẺ")}) — ĐOÁN SAI! Mất {wagerCount} lá đã cược!";
+            }
+
+            ClearInteraction();
+            EmitEvent(RocketAnimEventKind.CardEffect, RocketCardType.VanCuocHoangKim, 0,
+                actor.Id, actor.Id, LastMessage,
+                extraTargets: new[] { d1, d2, d3 },
+                randomVariant: won ? 1 : 0,
+                countValue: 2);
             return true;
         }
 
@@ -1607,6 +2238,49 @@ namespace TikTokBattleChaos.Core
 
             RocketCard chosen = target.Hand.FirstOrDefault(c => c.Id == cardId) ?? target.Hand[0];
             TransferStealCard(actor, target, chosen, RocketCardType.MuonTho);
+            return true;
+        }
+
+        public bool ResolveTricksterPickOwn(int actorId, int ownCardId)
+        {
+            if (ActiveInteraction != RocketInteractionKind.TricksterPickOwn || InteractionOwnerId != actorId) return false;
+            RocketPlayerState actor = GetPlayer(actorId);
+            RocketPlayerState target = GetPlayer(_stealTargetId);
+            if (actor == null || target == null || actor.Hand.Count == 0 || target.Hand.Count == 0)
+            {
+                ClearInteraction();
+                return false;
+            }
+            RocketCard own = actor.Hand.FirstOrDefault(c => c.Id == ownCardId);
+            if (own == null) return false;
+
+            _tricksterOwnCardId = own.Id;
+            ActiveInteraction = RocketInteractionKind.TricksterPickTarget;
+            InteractionOwnerId = actor.Id;
+            LastMessage = $"{actor.Name} đã chọn bài để tráo — hãy chọn 1 trong {target.Hand.Count} lá bôi đen của {target.Name}!";
+            return true;
+        }
+
+        public bool ResolveTricksterPickTarget(int actorId, int chosenTargetIndex)
+        {
+            if (ActiveInteraction != RocketInteractionKind.TricksterPickTarget || InteractionOwnerId != actorId) return false;
+            RocketPlayerState actor = GetPlayer(actorId);
+            RocketPlayerState target = GetPlayer(_stealTargetId);
+            int ownId = _tricksterOwnCardId;
+            ClearInteraction();
+            if (actor == null || target == null || actor.Hand.Count == 0 || target.Hand.Count == 0) return false;
+
+            RocketCard give = actor.Hand.FirstOrDefault(c => c.Id == ownId) ?? actor.Hand[0];
+            int idx = Mathf.Clamp(chosenTargetIndex, 0, target.Hand.Count - 1);
+            RocketCard take = target.Hand[idx];
+
+            actor.Hand.Remove(give);
+            target.Hand.RemoveAt(idx);
+            actor.Hand.Add(take);
+            target.Hand.Add(give);
+
+            LastMessage = $"{actor.Name} nhanh tay THẦN BỊP hoán đổi 1 lá bài với {target.Name} trong chớp mắt!";
+            EmitEvent(RocketAnimEventKind.CardEffect, RocketCardType.ThanBip, 0, actor.Id, target.Id, LastMessage, countValue: 2);
             return true;
         }
 
@@ -1694,6 +2368,16 @@ namespace TikTokBattleChaos.Core
                 return true;
             }
 
+            if (actor.IsVisionBlurred)
+            {
+                if (actor.Hand.Count > 0)
+                {
+                    error = "Mắt bạn đang mờ vì [Ngủ 8 tiếng trong 1 tiếng] — hãy đánh mù 1 lá bài xuống để tỉnh táo trước!";
+                    return false;
+                }
+                actor.IsVisionBlurred = false;
+            }
+
             DrawCardInternal(actor, fromBottom: false, endTurnAfterSafe: true);
             return true;
         }
@@ -1704,7 +2388,7 @@ namespace TikTokBattleChaos.Core
             RocketCard drawn = PopTopRaw();
             if (drawn == null) { ShockTargetId = -1; ShockAttackerId = -1; AdvanceTurnOrNextPlayer(actor); return; }
 
-            if (drawn.Type == RocketCardType.DotLua || drawn.Type == RocketCardType.DoDau)
+            if (RocketCardCatalog.IsHazard(drawn.Type))
             {
                 ShockTargetId = -1;
                 ShockAttackerId = -1;
@@ -1738,7 +2422,7 @@ namespace TikTokBattleChaos.Core
                 RocketCard drawn = PopTopRaw();
                 if (drawn == null) break;
 
-                if (drawn.Type == RocketCardType.DotLua || drawn.Type == RocketCardType.DoDau)
+                if (RocketCardCatalog.IsHazard(drawn.Type))
                 {
                     int remaining = count - 1 - i;
                     HandleDrawnHazard(victim, drawn, isForcedMultiDraw: true, remainingForcedDraws: remaining, resumePassFromSeat: passTurnToNextAfterFromSeat);
@@ -1777,7 +2461,7 @@ namespace TikTokBattleChaos.Core
                 return;
             }
 
-            if (drawn.Type == RocketCardType.DotLua || drawn.Type == RocketCardType.DoDau)
+            if (RocketCardCatalog.IsHazard(drawn.Type))
             {
                 HandleDrawnHazard(actor, drawn, isForcedMultiDraw: false);
                 return;
@@ -1795,16 +2479,29 @@ namespace TikTokBattleChaos.Core
         private void HandleDrawnHazard(RocketPlayerState actor, RocketCard drawn, bool isForcedMultiDraw,
             int remainingForcedDraws = 0, int resumePassFromSeat = -1)
         {
+            // Always emit a dramatic hazard CardDraw reveal FIRST so players clearly see the drawn DotLua/DoDau card BEFORE any launch/ignite animation!
+            EmitEvent(RocketAnimEventKind.CardDraw, drawn.Type, drawn.Variant, actor.Id, actor.Id,
+                $"{actor.Name} vừa bốc trúng [{RocketCardCatalog.DisplayName(drawn)}]!", countValue: 1);
+
+            if (drawn.Type == RocketCardType.ChayLan)
+            {
+                HandleDrawnChayLan(actor, drawn, isForcedMultiDraw, remainingForcedDraws, resumePassFromSeat);
+                return;
+            }
+
             if (drawn.Type == RocketCardType.DoDau)
             {
                 DiscardPile.Add(drawn);
-                // CASE 1: Chair is ALREADY burning -> Oil hits fire -> ENTIRE ROCKET ENGULFED -> INSTANT LAUNCH (NO DEFUSE / NO PARACHUTE)!
+                // CASE 1: Chair is ALREADY burning -> Oil hits fire -> ENTIRE ROCKET ENGULFED -> INSTANT LAUNCH (NO DAP LUA; DuCuuSinh rescues!)
                 if (actor.FuseTurns > 0)
                 {
-                    LastMessage = $"{actor.Name} đang cháy lại rút ĐỔ DẦU — BÙNG CHÁY CẢ TÊN LỬA, PHÓNG LUÔN KHÔNG ĐƯỢC DẬP!";
+                    LastMessage = $"{actor.Name} đang cháy lại rút ĐỔ DẦU — BÙNG CHÁY CẢ TÊN LỬA, PHÓNG LUÔN!";
                     TriggerRocketLaunch(actor, "đang cháy dính Đổ Dầu!", isOilCombo: true, isOilAndPersonFire: false);
                     if (!IsFinished && !isForcedMultiDraw && CurrentPlayerId == actor.Id)
-                        AdvanceToNextAliveFrom(actor.SeatSlot);
+                    {
+                        if (actor.IsEliminated) AdvanceToNextAliveFrom(actor.SeatSlot);
+                        else AdvanceTurnOrNextPlayer(actor);
+                    }
                     return;
                 }
 
@@ -1817,25 +2514,46 @@ namespace TikTokBattleChaos.Core
             }
 
             // drawn.Type == RocketCardType.DotLua
-            // CASE 2 (reverse order): Chair was ALREADY OILED -> Fire hits oil -> ROCKET + PERSON BOTH BURN -> INSTANT LAUNCH (NO DEFUSE / NO PARACHUTE)!
-            if (actor.IsOiled)
+            // PASSIVE RELIC: DỪNG THỜI GIAN!
+            // If holding DungThoiGian AND holding 0 DotLua in hand -> freeze time, keep DotLua safely in hand, NO fire & NO launch!
+            // (Strictly max 1 held DotLua and does NOT apply to ChayLan!)
+            if (actor.CountCards(RocketCardType.DungThoiGian) > 0 && actor.CountCards(RocketCardType.DotLua) == 0)
             {
-                DiscardPile.Add(drawn);
-                LastMessage = $"{actor.Name} đang DÍNH DẦU lại rút ĐỐT LỬA — CHÁY CẢ TÊN LỬA LẪN NGƯỜI, KHÔNG THỂ DẬP!";
-                TriggerRocketLaunch(actor, "dính dầu gặp Đốt Lửa!", isOilCombo: true, isOilAndPersonFire: true);
-                if (!IsFinished && !isForcedMultiDraw && CurrentPlayerId == actor.Id)
-                    AdvanceToNextAliveFrom(actor.SeatSlot);
+                RocketCard timeStop = actor.Hand.First(c => c.Type == RocketCardType.DungThoiGian);
+                actor.Hand.Remove(timeStop);
+                DiscardPile.Add(timeStop);
+                actor.Hand.Add(drawn);
+                LastMessage = $"⏱ DỪNG THỜI GIAN! {actor.Name} đóng băng lá [Đốt Lửa] giữ gọn trên tay mà KHÔNG bị cháy!";
+                EmitEvent(RocketAnimEventKind.CardEffect, RocketCardType.DungThoiGian, 0, actor.Id, actor.Id, LastMessage, countValue: 1);
+                if (!isForcedMultiDraw) AdvanceTurnOrNextPlayer(actor);
                 return;
             }
 
-            // Already burning + drew another DotLua -> Instant launch (Parachute CAN still save since it's pure DotLua!)
+            // CASE 2 (reverse order): Chair was ALREADY OILED -> Fire hits oil -> ROCKET + PERSON BOTH BURN -> INSTANT LAUNCH (NO DAP LUA; DuCuuSinh rescues!)
+            if (actor.IsOiled)
+            {
+                DiscardPile.Add(drawn);
+                LastMessage = $"{actor.Name} đang DÍNH DẦU lại rút ĐỐT LỬA — CHÁY CẢ TÊN LỬA LẪN NGƯỜI, PHÓNG LUÔN!";
+                TriggerRocketLaunch(actor, "dính dầu gặp Đốt Lửa!", isOilCombo: true, isOilAndPersonFire: true);
+                if (!IsFinished && !isForcedMultiDraw && CurrentPlayerId == actor.Id)
+                {
+                    if (actor.IsEliminated) AdvanceToNextAliveFrom(actor.SeatSlot);
+                    else AdvanceTurnOrNextPlayer(actor);
+                }
+                return;
+            }
+
+            // Already burning + drew another DotLua -> Instant launch (Parachute CAN still save!)
             if (actor.FuseTurns > 0)
             {
                 DiscardPile.Add(drawn);
                 LastMessage = $"{actor.Name} đang cháy lại rút thêm ĐỐT LỬA — PHÓNG NGAY!";
                 TriggerRocketLaunch(actor, "dính 2 lá Đốt Lửa!", isOilCombo: false);
                 if (!IsFinished && !isForcedMultiDraw && CurrentPlayerId == actor.Id)
-                    AdvanceToNextAliveFrom(actor.SeatSlot);
+                {
+                    if (actor.IsEliminated) AdvanceToNextAliveFrom(actor.SeatSlot);
+                    else AdvanceTurnOrNextPlayer(actor);
+                }
                 return;
             }
 
@@ -1857,7 +2575,7 @@ namespace TikTokBattleChaos.Core
                 else
                 {
                     DiscardPile.Add(drawn);
-                    actor.FuseTurns = actor.MaxFuseMemory;
+                    IgniteFuse(actor);
                     LastMessage = $"{actor.Name} không có Dập Lửa — CHÁY NGÒI ({actor.FuseTurns} vòng)!";
                 }
                 if (!isForcedMultiDraw) AdvanceTurnOrNextPlayer(actor);
@@ -1872,6 +2590,306 @@ namespace TikTokBattleChaos.Core
             _pendingForcedDrawsOwnerId = isForcedMultiDraw ? actor.Id : -1;
             _pendingActActorId = resumePassFromSeat;
             LastMessage = $"{actor.Name} rút trúng ĐỐT LỬA! Dùng Dập Lửa hoặc chịu Cháy Ngòi ({actor.MaxFuseMemory} vòng)!";
+        }
+
+        private void HandleDrawnChayLan(RocketPlayerState actor, RocketCard drawn, bool isForcedMultiDraw,
+            int remainingForcedDraws, int resumePassFromSeat)
+        {
+            RocketPlayerState neighbor = FindNextAliveFrom(actor.SeatSlot);
+            if (neighbor != null && neighbor.Id == actor.Id) neighbor = null;
+
+            string spreadSummary = neighbor != null
+                ? $"CHÁY LAN! Ngọn lửa bùng lên ở ghế {actor.Name} và lan thẳng sang {neighbor.Name}!"
+                : $"CHÁY LAN! Ngọn lửa bùng lên ở ghế {actor.Name}!";
+            EmitEvent(RocketAnimEventKind.CardEffect, RocketCardType.ChayLan, 0, actor.Id,
+                neighbor != null ? neighbor.Id : actor.Id, spreadSummary);
+
+            // Case 1: Drawer is already oiled or already burning -> Drawer launches FIRST, then fire still spreads to neighbor!
+            if (actor.IsOiled || actor.FuseTurns > 0)
+            {
+                DiscardPile.Add(drawn);
+                bool oilCombo = actor.IsOiled;
+                LastMessage = oilCombo
+                    ? $"{actor.Name} đang DÍNH DẦU rút trúng CHÁY LAN — PHÓNG LUÔN và lửa lan sang {neighbor?.Name}!"
+                    : $"{actor.Name} đang cháy rút trúng CHÁY LAN — PHÓNG NGAY và lửa lan sang {neighbor?.Name}!";
+                TriggerRocketLaunch(actor, oilCombo ? "dính dầu gặp Cháy Lan!" : "đang cháy gặp Cháy Lan!",
+                    isOilCombo: oilCombo, isOilAndPersonFire: oilCombo);
+
+                if (!IsFinished && neighbor != null && !neighbor.IsEliminated)
+                    ApplySpreadFireToNeighbor(neighbor);
+
+                if (!IsFinished && !isForcedMultiDraw && CurrentPlayerId == actor.Id)
+                {
+                    if (actor.IsEliminated) AdvanceToNextAliveFrom(actor.SeatSlot);
+                    else AdvanceTurnOrNextPlayer(actor);
+                }
+                return;
+            }
+
+            // Case 2: Drawer is clean -> Neighbor catches the spreading fire immediately, then drawer resolves own fire!
+            string neighborNote = string.Empty;
+            if (neighbor != null && !neighbor.IsEliminated)
+                neighborNote = ApplySpreadFireToNeighbor(neighbor);
+
+            if (IsFinished)
+            {
+                DiscardPile.Add(drawn);
+                return;
+            }
+
+            if (actor.IsBot)
+            {
+                if (actor.CountCards(RocketCardType.DapLua) > 0)
+                {
+                    RocketCard dap = actor.Hand.First(c => c.Type == RocketCardType.DapLua);
+                    actor.Hand.Remove(dap);
+                    DiscardPile.Add(dap);
+                    DrawPile.Insert(_rng.NextInt(DrawPile.Count + 1), drawn);
+                    LastMessage = $"{actor.Name} dùng Dập Lửa cứu mình khỏi CHÁY LAN!{neighborNote}";
+                    EmitEvent(RocketAnimEventKind.CardEffect, RocketCardType.DapLua, 0, actor.Id, actor.Id, LastMessage);
+                }
+                else
+                {
+                    DiscardPile.Add(drawn);
+                    IgniteFuse(actor);
+                    LastMessage = $"CHÁY LAN! {actor.Name} bốc cháy ngòi ({actor.FuseTurns} vòng)!{neighborNote}";
+                }
+                if (!isForcedMultiDraw) AdvanceTurnOrNextPlayer(actor);
+                return;
+            }
+
+            // Human drawer gets FireDefusePrompt to save themselves (neighbor already caught fire!)
+            ActiveInteraction = RocketInteractionKind.FireDefusePrompt;
+            InteractionOwnerId = actor.Id;
+            _pendingFireCard = drawn;
+            _pendingForcedDrawsAfterPrompt = isForcedMultiDraw ? remainingForcedDraws : 0;
+            _pendingForcedDrawsOwnerId = isForcedMultiDraw ? actor.Id : -1;
+            _pendingActActorId = resumePassFromSeat;
+            LastMessage = $"CHÁY LAN! {actor.Name} bốc trúng Cháy Lan!{neighborNote} Dùng Dập Lửa hoặc chịu Cháy Ngòi ({actor.MaxFuseMemory} vòng)!";
+        }
+
+        private string ApplySpreadFireToNeighbor(RocketPlayerState neighbor)
+        {
+            if (neighbor.IsOiled)
+            {
+                TriggerRocketLaunch(neighbor, "dính dầu gặp Cháy Lan!", isOilCombo: true, isOilAndPersonFire: true);
+                return neighbor.IsEliminated
+                    ? $" {neighbor.Name} dính dầu PHÓNG LUÔN!"
+                    : $" {neighbor.Name} dính dầu bung Dù Cứu Sinh!";
+            }
+            if (neighbor.FuseTurns > 0)
+            {
+                TriggerRocketLaunch(neighbor, "đang cháy bị Cháy Lan!", isOilCombo: false);
+                return neighbor.IsEliminated
+                    ? $" {neighbor.Name} đang cháy PHÓNG NGAY!"
+                    : $" {neighbor.Name} đang cháy bung Dù Cứu Sinh!";
+            }
+            IgniteFuse(neighbor);
+            return $" {neighbor.Name} cũng bị CHÁY NGÒI ({neighbor.FuseTurns} vòng)!";
+        }
+
+        public bool PlayColorCombo(int actorId, int[] cardIds, int targetId, out string error)
+        {
+            error = string.Empty;
+            if (!IsPlaying) { error = "Ván đấu chưa bắt đầu."; return false; }
+            if (ActiveInteraction != RocketInteractionKind.None)
+            {
+                error = "Hãy hoàn tất thao tác hiện tại trước!";
+                return false;
+            }
+            if (ShockTargetId == actorId)
+            {
+                error = "Đang bị CHÍCH ĐIỆN! Hãy bốc bài hoặc dùng Chặn / Phản Đòn trước!";
+                return false;
+            }
+            if (actorId != CurrentPlayerId) { error = "Chưa tới lượt bạn."; return false; }
+
+            RocketPlayerState actor = GetPlayer(actorId);
+            if (actor == null || actor.IsEliminated) { error = "Người chơi không hợp lệ."; return false; }
+            if (actor.IsVisionBlurred)
+            {
+                error = "Mắt bạn đang mờ — hãy đánh mù 1 lá bài xuống để tỉnh táo trước!";
+                return false;
+            }
+            if (cardIds == null || cardIds.Length < 2 || cardIds.Length > 4 || cardIds.Distinct().Count() != cardIds.Length)
+            {
+                error = "Hãy chọn từ 2 đến 4 lá màu thường để ghép Combo!";
+                return false;
+            }
+
+            var selected = new List<RocketCard>(cardIds.Length);
+            for (int i = 0; i < cardIds.Length; i++)
+            {
+                RocketCard c = actor.Hand.FirstOrDefault(x => x.Id == cardIds[i]);
+                if (c == null || c.Type != RocketCardType.LaThuong)
+                {
+                    error = "Chỉ ghép được các lá màu thường trên tay bạn!";
+                    return false;
+                }
+                selected.Add(c);
+            }
+
+            if (!RocketCardCatalog.TryEvaluateColorCombo(selected, out RocketColorComboKind comboKind, out string comboTitle, out _, out bool needsTarget))
+            {
+                error = "Bộ màu chưa hợp lệ! Ghép 2 cùng/khác màu, 3 cùng/khác màu, hoặc 4 cùng/đủ 4 màu.";
+                return false;
+            }
+
+            RocketPlayerState target = null;
+            if (needsTarget)
+            {
+                target = GetPlayer(targetId);
+                if (target == null || target.IsEliminated || target.Id == actorId)
+                    target = FirstOtherAlive(actorId);
+                if (target == null)
+                {
+                    error = "Không còn mục tiêu hợp lệ.";
+                    return false;
+                }
+            }
+
+            // Spend all combo cards into DiscardPile
+            for (int i = 0; i < selected.Count; i++)
+            {
+                actor.Hand.Remove(selected[i]);
+                DiscardPile.Add(selected[i]);
+            }
+
+            switch (comboKind)
+            {
+                case RocketColorComboKind.PairSame_Peek3:
+                {
+                    EnsureDrawPilePopulated();
+                    int cnt = Mathf.Min(3, DrawPile.Count);
+                    var top3 = DrawPile.Take(cnt).ToList();
+                    LastMessage = $"{actor.Name} ghép [{comboTitle}] — xem & sắp xếp {cnt} lá đầu chồng bài!";
+                    EmitEvent(RocketAnimEventKind.CardEffect, RocketCardType.TietLoCoDuyen, 0, actor.Id, -1, LastMessage);
+                    if (actor.IsBot)
+                    {
+                        var safeFirst = top3.Where(c => !RocketCardCatalog.IsHazard(c.Type))
+                            .Concat(top3.Where(c => RocketCardCatalog.IsHazard(c.Type))).ToList();
+                        for (int i = 0; i < safeFirst.Count; i++) DrawPile[i] = safeFirst[i];
+                    }
+                    else if (cnt > 0)
+                    {
+                        ActiveInteraction = RocketInteractionKind.ButReorder3;
+                        InteractionOwnerId = actor.Id;
+                        _privateReveal.Clear();
+                        _privateReveal.AddRange(top3);
+                    }
+                    break;
+                }
+
+                case RocketColorComboKind.PairDiff_Steal1:
+                {
+                    if (target.Hand.Count == 0)
+                    {
+                        LastMessage = $"{actor.Name} ghép [{comboTitle}] nhưng {target.Name} không còn lá nào!";
+                        EmitEvent(RocketAnimEventKind.CardEffect, RocketCardType.NhamMatChonBua, 0, actor.Id, target.Id, LastMessage, countValue: 0);
+                        break;
+                    }
+                    if (actor.IsBot)
+                    {
+                        RocketCard stolen = target.Hand[_rng.NextInt(target.Hand.Count)];
+                        target.Hand.Remove(stolen);
+                        actor.Hand.Add(stolen);
+                        LastMessage = $"{actor.Name} ghép [{comboTitle}] — rút mù 1 lá của {target.Name}!";
+                        EmitEvent(RocketAnimEventKind.CardEffect, RocketCardType.NhamMatChonBua, 0, actor.Id, target.Id, LastMessage, countValue: 0);
+                    }
+                    else
+                    {
+                        ActiveInteraction = RocketInteractionKind.BlindPickCard;
+                        InteractionOwnerId = actor.Id;
+                        _pendingActActorId = actor.Id;
+                        _stealTargetId = target.Id;
+                        LastMessage = $"{actor.Name} ghép [{comboTitle}] — chọn bừa 1 lá của {target.Name}!";
+                        EmitEvent(RocketAnimEventKind.CardEffect, RocketCardType.NhamMatChonBua, 0, actor.Id, target.Id, LastMessage, countValue: 1);
+                    }
+                    break;
+                }
+
+                case RocketColorComboKind.TripleSame_Steal2:
+                {
+                    int takeCount = Mathf.Min(2, target.Hand.Count);
+                    for (int i = 0; i < takeCount; i++)
+                    {
+                        RocketCard taken = target.Hand[_rng.NextInt(target.Hand.Count)];
+                        target.Hand.Remove(taken);
+                        actor.Hand.Add(taken);
+                    }
+                    LastMessage = takeCount > 0
+                        ? $"{actor.Name} ghép [{comboTitle}] — cướp liền {takeCount} lá của {target.Name}!"
+                        : $"{actor.Name} ghép [{comboTitle}] nhưng {target.Name} hết bài trên tay!";
+                    EmitEvent(RocketAnimEventKind.CardEffect, RocketCardType.NhamMatChonBua, 0, actor.Id, target.Id, LastMessage, countValue: 0);
+                    break;
+                }
+
+                case RocketColorComboKind.TripleDiff_GuardShield:
+                {
+                    bool washedOil = actor.IsOiled;
+                    bool quenchedFire = actor.FuseTurns > 0;
+                    actor.IsOiled = false;
+                    actor.FuseTurns = 0;
+                    actor.FuseStepsRemaining = 0;
+                    RocketCard bonusCancel = NewCard(RocketCardType.ChanDon, _rng.NextInt(5));
+                    actor.Hand.Add(bonusCancel);
+                    string extraClean = (washedOil || quenchedFire) ? " (đã tắt lửa & rửa sạch dầu!)" : "";
+                    LastMessage = $"{actor.Name} ghép [{comboTitle}] — nhận ngay 1 lá [{RocketCardCatalog.DisplayName(bonusCancel)}]{extraClean}!";
+                    EmitEvent(RocketAnimEventKind.CardEffect, washedOil ? RocketCardType.TamXaPhong : RocketCardType.DapLua,
+                        0, actor.Id, actor.Id, LastMessage);
+                    break;
+                }
+
+                case RocketColorComboKind.QuadSame_SuperSteal:
+                {
+                    RocketCard bonusChute = NewCard(RocketCardType.DuCuuSinh, 0);
+                    actor.Hand.Add(bonusChute);
+                    if (target.Hand.Count == 0)
+                    {
+                        LastMessage = $"{actor.Name} ghép [{comboTitle}] — nhận 1 Dù Cứu Sinh ({target.Name} không còn bài để cướp)!";
+                        EmitEvent(RocketAnimEventKind.CardEffect, RocketCardType.MuonTho, 0, actor.Id, target.Id, LastMessage, countValue: 0);
+                        break;
+                    }
+                    if (actor.IsBot)
+                    {
+                        RocketCard stolen = PickBestCardToSteal(target);
+                        target.Hand.Remove(stolen);
+                        actor.Hand.Add(stolen);
+                        LastMessage = $"{actor.Name} ghép [{comboTitle}] — nhận 1 Dù Cứu Sinh & Mượn Thọ 1 lá của {target.Name}!";
+                        EmitEvent(RocketAnimEventKind.CardEffect, RocketCardType.MuonTho, 0, actor.Id, target.Id, LastMessage, countValue: 0);
+                    }
+                    else
+                    {
+                        ActiveInteraction = RocketInteractionKind.InfinityPickCard;
+                        InteractionOwnerId = actor.Id;
+                        _pendingActActorId = actor.Id;
+                        _stealTargetId = target.Id;
+                        _privateReveal.Clear();
+                        _privateReveal.AddRange(target.Hand);
+                        LastMessage = $"{actor.Name} ghép [{comboTitle}] — nhận 1 Dù Cứu Sinh & chọn lấy 1 lá của {target.Name}!";
+                        EmitEvent(RocketAnimEventKind.CardEffect, RocketCardType.MuonTho, 0, actor.Id, target.Id, LastMessage, countValue: 1);
+                    }
+                    break;
+                }
+
+                case RocketColorComboKind.QuadAll4_ColorStorm:
+                {
+                    int affected = 0;
+                    for (int i = 0; i < Players.Count; i++)
+                    {
+                        RocketPlayerState other = Players[i];
+                        if (other.Id == actor.Id || other.IsEliminated || other.Hand.Count == 0) continue;
+                        RocketCard blown = other.Hand[_rng.NextInt(other.Hand.Count)];
+                        other.Hand.Remove(blown);
+                        DiscardPile.Add(blown);
+                        affected++;
+                    }
+                    LastMessage = $"{actor.Name} ghép [{comboTitle}] — BÃO TỐ thổi bay 1 lá khỏi tay {affected} đối thủ!";
+                    EmitEvent(RocketAnimEventKind.CardEffect, RocketCardType.XaoTronTuongLai, 0, actor.Id, -1, LastMessage);
+                    break;
+                }
+            }
+            return true;
         }
 
         public bool ResolveDotLua(int playerId, bool useDefuse, int insertIndex)
@@ -1900,7 +2918,7 @@ namespace TikTokBattleChaos.Core
             else
             {
                 DiscardPile.Add(fireCard);
-                p.FuseTurns = p.MaxFuseMemory; // Respects non-reset rule!
+                IgniteFuse(p); // Respects non-reset rule & requires a full round before ticking!
                 LastMessage = $"{p.Name} chịu CHÁY NGÒI ({p.FuseTurns} vòng) — chưa phóng ngay!";
             }
 
@@ -1920,22 +2938,31 @@ namespace TikTokBattleChaos.Core
         }
 
         // ============================================================
-        // LAUNCH, PARACHUTE RESCUE & TURN-START FUSE COUNTDOWN
+        // LAUNCH, PARACHUTE RESCUE & FULL-ROUND FUSE COUNTDOWN
         // ============================================================
+        private void IgniteFuse(RocketPlayerState p)
+        {
+            p.FuseTurns = p.MaxFuseMemory;
+            // Fuse ONLY ticks down after 1 full round across all alive players (resists DaoChieu bounce & forced-draw same-turn ticks!)
+            p.FuseStepsRemaining = Mathf.Max(2, AliveCount);
+        }
+
         private void TriggerRocketLaunch(RocketPlayerState p, string reason, bool isOilCombo, bool isOilAndPersonFire = false)
         {
             if (p.IsEliminated) return;
 
-            // DÙ CỨU SINH: auto-triggers ONLY on pure DotLua rocket launch (NOT Oil x Fire combo!)
-            if (!isOilCombo && p.CountCards(RocketCardType.DuCuuSinh) > 0)
+            // DÙ CỨU SINH: auto-triggers on ANY rocket launch (including Oil x Fire combos!), saving the player & resetting chair/oil cleanly!
+            if (p.CountCards(RocketCardType.DuCuuSinh) > 0)
             {
                 RocketCard chute = p.Hand.First(c => c.Type == RocketCardType.DuCuuSinh);
                 p.Hand.Remove(chute);
                 DiscardPile.Add(chute);
-                // Brand new chair & rocket -> FULL RESET!
+                // Brand new chair & rocket -> FULL RESET (clean of both fire and oil)!
                 p.FuseTurns = 0;
+                p.FuseStepsRemaining = 0;
                 p.MaxFuseMemory = DefaultFuseTurns;
                 p.IsOiled = false;
+                p.IsVisionBlurred = false;
                 LastMessage = $"{p.Name} phóng lên ngoài Trái Đất rồi bung DÙ CỨU SINH đáp 'BỊCH!' — nhận ghế & tên lửa mới reset đầy!";
                 EmitEvent(RocketAnimEventKind.ParachuteRescue, RocketCardType.DuCuuSinh, 0, p.Id, p.Id,
                     LastMessage, victimZodiac: p.ZodiacId, victimSeat: p.SeatSlot);
@@ -1950,16 +2977,27 @@ namespace TikTokBattleChaos.Core
             if (p.IsEliminated) return;
             p.IsEliminated = true;
             p.FuseTurns = 0;
+            p.FuseStepsRemaining = 0;
             p.IsOiled = false;
             p.TurnsRemaining = 0;
             p.InNormalAttackChain = false;
             if (ShockTargetId == p.Id) { ShockTargetId = -1; ShockAttackerId = -1; }
+
+            // Clamp remaining round steps for other burning players to the new smaller table size
+            int aliveNow = Mathf.Max(2, AliveCount);
+            foreach (RocketPlayerState other in Players)
+            {
+                if (!other.IsEliminated && other.FuseTurns > 0 && other.FuseStepsRemaining > aliveNow)
+                    other.FuseStepsRemaining = aliveNow;
+            }
 
             LastMessage = $"{p.Name} PHÓNG THẲNG LÊN TRỜI NỔ PHÁO HOA ({reason})!";
             EmitEvent(isOilCombo ? RocketAnimEventKind.OilFireLaunch : RocketAnimEventKind.NormalLaunch,
                 isOilCombo ? RocketCardType.DoDau : RocketCardType.DotLua, 0, p.Id, p.Id,
                 LastMessage, victimZodiac: p.ZodiacId, victimSeat: p.SeatSlot, isOilAndPersonFire: isOilAndPersonFire);
             CheckWinner();
+            if (!IsFinished && ActiveInteraction == RocketInteractionKind.None && CurrentPlayer != null && CurrentPlayer.IsEliminated)
+                AdvanceToNextAliveFrom(CurrentPlayer.SeatSlot);
         }
 
         private void AdvanceTurnOrNextPlayer(RocketPlayerState actor)
@@ -1991,26 +3029,41 @@ namespace TikTokBattleChaos.Core
                 currentSeat = next.SeatSlot;
             }
             CheckWinner();
+            if (!IsFinished && ActiveInteraction == RocketInteractionKind.None && CurrentPlayer != null && CurrentPlayer.IsEliminated)
+                AdvanceToNextAliveFrom(CurrentPlayer.SeatSlot);
         }
 
         private void SwitchTurnTo(RocketPlayerState next, int turns, bool fromNormalAttack, bool tickFuse)
         {
+            bool changedPlayer = CurrentPlayerId != next.Id;
             CurrentPlayerId = next.Id;
             next.TurnsRemaining = turns;
             next.InNormalAttackChain = fromNormalAttack;
 
-            // Fuse counts down ONLY when the turn cycle arrives at this player's turn!
-            if (tickFuse && next.FuseTurns > 0)
+            // Advance round step counter for every burning player whenever turn moves to another player
+            if (changedPlayer)
+            {
+                foreach (RocketPlayerState bp in Players)
+                {
+                    if (!bp.IsEliminated && bp.FuseTurns > 0 && bp.FuseStepsRemaining > 0)
+                        bp.FuseStepsRemaining--;
+                }
+            }
+
+            // Fuse ONLY counts down once a FULL ROUND has passed AND the cycle arrives back at this player!
+            if (tickFuse && next.FuseTurns > 0 && next.FuseStepsRemaining <= 0)
             {
                 next.FuseTurns = Mathf.Max(0, next.FuseTurns - 1);
                 if (next.FuseTurns == 1)
                 {
                     next.MaxFuseMemory = 1; // Permanently shortened unless Parachute resets chair!
+                    next.FuseStepsRemaining = Mathf.Max(2, AliveCount);
                     LastMessage += $" — Ngòi của {next.Name} còn 1 vòng!";
                 }
                 else if (next.FuseTurns == 0)
                 {
-                    // Reached 0 at start of turn -> launch immediately (no draw/play allowed; Parachute may auto-save!)
+                    next.FuseStepsRemaining = 0;
+                    // Reached 0 after completing full round -> launch immediately (Parachute may auto-save!)
                     TriggerRocketLaunch(next, "ngòi cháy hết!", isOilCombo: false);
                 }
             }
@@ -2061,6 +3114,10 @@ namespace TikTokBattleChaos.Core
             _stealTargetId = -1;
             _heavenEyeStep = 0;
             _privateReveal.Clear();
+            _wageredCards.Clear();
+            _wagerDice[0] = _wagerDice[1] = _wagerDice[2] = 0;
+            _wagerGuessEven = false;
+            _tricksterOwnCardId = -1;
             _passedReactionPlayers.Clear();
         }
 
@@ -2114,6 +3171,18 @@ namespace TikTokBattleChaos.Core
                 return;
             }
 
+            // While sleep-blurred ("Ngủ 8 tiếng trong 1 tiếng"): bot MUST blindly play 1 random card!
+            if (bot.IsVisionBlurred)
+            {
+                if (bot.Hand.Count > 0)
+                {
+                    RocketCard blind = bot.Hand[_rng.NextInt(bot.Hand.Count)];
+                    PlayCard(bot.Id, blind.Id, -1, out _);
+                    return;
+                }
+                bot.IsVisionBlurred = false;
+            }
+
             // Priority 1: Wash off Oil immediately!
             if (bot.IsOiled)
             {
@@ -2135,6 +3204,14 @@ namespace TikTokBattleChaos.Core
                 if (fan != null) { PlayCard(bot.Id, fan.Id, -1, out _); return; }
             }
 
+            // Priority 3.5: Play a valid Color Combo (2..4 normal color cards) if bot collected one!
+            if (TryFindBotColorCombo(bot, out int[] comboIds, out bool comboNeedsTarget))
+            {
+                RocketPlayerState tgt = comboNeedsTarget ? PickBestTargetForBot(bot.Id, RocketCardType.NhamMatChonBua) : null;
+                if (PlayColorCombo(bot.Id, comboIds, tgt != null ? tgt.Id : -1, out _))
+                    return;
+            }
+
             // Priority 4: Play tactical action (~55% chance)
             if (_rng.NextInt(100) < 55)
             {
@@ -2142,8 +3219,11 @@ namespace TikTokBattleChaos.Core
                 {
                     RocketCardType.MuonTho,
                     RocketCardType.NhamMatChonBua,
+                    RocketCardType.ThanBip,
                     RocketCardType.AnMay,
                     RocketCardType.PhatSungBatNgo,
+                    RocketCardType.CuongPhong,
+                    RocketCardType.Ngu8TiengTrong1Tieng,
                     RocketCardType.NiemVuiNhanDoi,
                     RocketCardType.ChichDien,
                     RocketCardType.TietLoCoDuyen,
@@ -2153,15 +3233,28 @@ namespace TikTokBattleChaos.Core
                     RocketCardType.DaoChieu,
                     RocketCardType.XaoTronTuongLai,
                     RocketCardType.MoKimDayBe,
+                    RocketCardType.GuongNhanBan,
+                    RocketCardType.MayManHayXuiXeo,
+                    RocketCardType.VanCuocHoangKim,
                     RocketCardType.HoiChieuTroiMua
                 };
                 foreach (RocketCardType t in priority)
                 {
                     RocketCard c = bot.Hand.FirstOrDefault(x => x.Type == t);
                     if (c == null) continue;
-                    // Avoid rain disaster if bot is burning/oiled unless desperate
-                    if (t == RocketCardType.HoiChieuTroiMua && (bot.FuseTurns > 0 || bot.IsOiled)) continue;
-                    RocketPlayerState tgt = PickBestTargetForBot(bot.Id, t);
+                    // Avoid rain disaster or risky coin toss if bot is already burning/oiled
+                    if ((t == RocketCardType.HoiChieuTroiMua || t == RocketCardType.MayManHayXuiXeo) && (bot.FuseTurns > 0 || bot.IsOiled)) continue;
+                    if (t == RocketCardType.VanCuocHoangKim && bot.Hand.Count < 3) continue;
+                    if (t == RocketCardType.ThanBip && bot.Hand.Count < 2) continue;
+                    RocketCardType targetEvalType = t;
+                    if (t == RocketCardType.GuongNhanBan)
+                    {
+                        if (!TryGetLastOpponentCard(bot.Id, out RocketCardType copiedT, out _)) continue;
+                        if ((copiedT == RocketCardType.HoiChieuTroiMua || copiedT == RocketCardType.MayManHayXuiXeo) && (bot.FuseTurns > 0 || bot.IsOiled)) continue;
+                        if ((copiedT == RocketCardType.VanCuocHoangKim || copiedT == RocketCardType.ThanBip) && bot.Hand.Count < 3) continue;
+                        targetEvalType = copiedT;
+                    }
+                    RocketPlayerState tgt = PickBestTargetForBot(bot.Id, targetEvalType);
                     if (PlayCard(bot.Id, c.Id, tgt != null ? tgt.Id : -1, out _))
                         return;
                 }
@@ -2179,15 +3272,74 @@ namespace TikTokBattleChaos.Core
             return others.OrderByDescending(p => p.Hand.Count).First();
         }
 
+        private bool TryFindBotColorCombo(RocketPlayerState bot, out int[] cardIds, out bool needsTarget)
+        {
+            cardIds = null;
+            needsTarget = false;
+            var normals = bot.Hand.Where(c => c.Type == RocketCardType.LaThuong).ToList();
+            if (normals.Count < 2) return false;
+
+            var byColor = normals.GroupBy(c => RocketCardCatalog.NormalizeColorVariant(c.Variant))
+                .OrderByDescending(g => g.Count()).ToList();
+
+            // 1. 4 same color -> Super Steal + Parachute!
+            if (byColor[0].Count() >= 4)
+            {
+                cardIds = byColor[0].Take(4).Select(c => c.Id).ToArray();
+                needsTarget = true;
+                return true;
+            }
+            // 2. 4 distinct colors -> Color Storm!
+            if (byColor.Count >= 4)
+            {
+                cardIds = byColor.Take(4).Select(g => g.First().Id).ToArray();
+                needsTarget = false;
+                return true;
+            }
+            // 3. 3 same color -> Steal 2!
+            if (byColor[0].Count() >= 3)
+            {
+                cardIds = byColor[0].Take(3).Select(c => c.Id).ToArray();
+                needsTarget = true;
+                return true;
+            }
+            // 4. 3 distinct colors -> Guard Shield + Cancel!
+            if (byColor.Count >= 3)
+            {
+                cardIds = byColor.Take(3).Select(g => g.First().Id).ToArray();
+                needsTarget = false;
+                return true;
+            }
+            // 5. 2 same color -> Peek 3!
+            if (byColor[0].Count() >= 2)
+            {
+                cardIds = byColor[0].Take(2).Select(c => c.Id).ToArray();
+                needsTarget = false;
+                return true;
+            }
+            // 6. 2 different colors -> Blind steal 1!
+            if (byColor.Count >= 2 && _rng.NextInt(100) < 65)
+            {
+                cardIds = new[] { byColor[0].First().Id, byColor[1].First().Id };
+                needsTarget = true;
+                return true;
+            }
+            return false;
+        }
+
         private RocketCard PickBotGiftCard(RocketPlayerState bot)
         {
-            var lowVal = bot.Hand.Where(c => c.Type != RocketCardType.DapLua && c.Type != RocketCardType.DuCuuSinh && c.Type != RocketCardType.TamXaPhong).ToList();
+            RocketCard heldFire = bot.Hand.FirstOrDefault(c => c.Type == RocketCardType.DotLua);
+            if (heldFire != null) return heldFire;
+            var plain = bot.Hand.Where(c => c.Type == RocketCardType.LaThuong).ToList();
+            if (plain.Count > 0) return plain[_rng.NextInt(plain.Count)];
+            var lowVal = bot.Hand.Where(c => c.Type != RocketCardType.DapLua && c.Type != RocketCardType.DuCuuSinh && c.Type != RocketCardType.DungThoiGian && c.Type != RocketCardType.TamXaPhong).ToList();
             return lowVal.Count > 0 ? lowVal[_rng.NextInt(lowVal.Count)] : bot.Hand[0];
         }
 
         private RocketCard PickBestCardToSteal(RocketPlayerState target)
         {
-            RocketCardType[] want = { RocketCardType.DuCuuSinh, RocketCardType.DapLua, RocketCardType.TamXaPhong, RocketCardType.PhanDon, RocketCardType.ChanDon };
+            RocketCardType[] want = { RocketCardType.DuCuuSinh, RocketCardType.DungThoiGian, RocketCardType.DapLua, RocketCardType.TamXaPhong, RocketCardType.PhanDon, RocketCardType.ChanDon };
             foreach (RocketCardType t in want)
             {
                 RocketCard found = target.Hand.FirstOrDefault(c => c.Type == t);
@@ -2248,8 +3400,10 @@ namespace TikTokBattleChaos.Core
                     MaxFuseMemory = p.MaxFuseMemory,
                     IsOiled = p.IsOiled,
                     TurnsRemaining = p.TurnsRemaining,
+                    InNormalAttackChain = p.InNormalAttackChain,
                     HandCount = p.Hand.Count,
                     IsShocked = ShockTargetId == p.Id,
+                    IsVisionBlurred = p.IsVisionBlurred,
                     IsCurrentTurn = IsPlaying && CurrentPlayerId == p.Id
                 }).ToArray(),
                 RecentEvents = _eventLog.ToArray()
@@ -2283,6 +3437,11 @@ namespace TikTokBattleChaos.Core
                 }
             }
 
+            int[] exposedDice = (ActiveInteraction == RocketInteractionKind.GoldenWagerOpenBowl && InteractionOwnerId == playerId)
+                ? new[] { _wagerDice[0], _wagerDice[1], _wagerDice[2] }
+                : Array.Empty<int>();
+            bool hasMirrorTarget = TryGetLastOpponentCard(playerId, out RocketCardType mirrorType, out int mirrorVar);
+
             return new RocketPrivateSnapshot
             {
                 PlayerId = playerId,
@@ -2291,8 +3450,40 @@ namespace TikTokBattleChaos.Core
                 CanReactCancel = CanPlayerReactCancel(playerId),
                 CanReactCounter = CanPlayerReactCounter(playerId),
                 CanPlayDuringShock = ShockTargetId == playerId &&
-                    (p.CountCards(RocketCardType.ChanDon) > 0 || p.CountCards(RocketCardType.PhanDon) > 0)
+                    (p.CountCards(RocketCardType.ChanDon) > 0 || p.CountCards(RocketCardType.PhanDon) > 0),
+                WagerDice = exposedDice,
+                WagerGuessEven = _wagerGuessEven,
+                WagerCardCount = InteractionOwnerId == playerId ? _wageredCards.Count : 0,
+                MirrorCopyCardType = hasMirrorTarget ? (int)mirrorType : -1,
+                MirrorCopyCardVariant = hasMirrorTarget ? mirrorVar : 0
             };
+        }
+
+        private void RecordCopyablePlay(int actorId, RocketCardType type, int variant)
+        {
+            if (!RocketCardCatalog.IsMirrorCopyable(type))
+                return;
+
+            _recentPlayedCards.Add((actorId, type, variant));
+            if (_recentPlayedCards.Count > 12)
+                _recentPlayedCards.RemoveAt(0);
+        }
+
+        public bool TryGetLastOpponentCard(int actorId, out RocketCardType cardType, out int variant)
+        {
+            for (int i = _recentPlayedCards.Count - 1; i >= 0; i--)
+            {
+                var entry = _recentPlayedCards[i];
+                if (entry.actorId != actorId)
+                {
+                    cardType = entry.type;
+                    variant = entry.variant;
+                    return true;
+                }
+            }
+            cardType = default;
+            variant = 0;
+            return false;
         }
 
         private static int NormalizeZodiac(int id) => ((id % 12) + 12) % 12;

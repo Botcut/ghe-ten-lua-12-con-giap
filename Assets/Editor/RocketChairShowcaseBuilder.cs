@@ -11,7 +11,7 @@ namespace TikTokBattleChaos.Editor
     {
         private const string ScenePath = "Assets/Scenes/RocketChairShowcase3D.unity";
 
-        [MenuItem("Ghế Tên Lửa/Open Rocket Chair 3D Showcase")]
+        [MenuItem("Bài Nhân Phẩm/Open Rocket Chair 3D Showcase")]
         public static void OpenShowcaseScene()
         {
             Scene scene = BuildSceneInternal(out _);
@@ -66,6 +66,48 @@ namespace TikTokBattleChaos.Editor
             EditorSceneManager.SaveScene(scene, ScenePath);
 
             Debug.Log($"[RocketChairShowcase] Rendered all 5 previews to {outDir}");
+        }
+
+        /// <summary>Renders animated extreme-pose close-ups (BellyAche, Pointing, GoofyDance, BlownBack) to verify zero strap/chair clipping.</summary>
+        public static void RenderStrapPoseAudit()
+        {
+            Scene scene = BuildSceneInternal(out RocketChairShowcaseHost host);
+            Camera cam = Camera.main;
+            string outDir = @"C:\Users\phamd\.gemini\antigravity\brain\8df0db19-a955-46c9-a873-5695b193e71b\scratch";
+            Directory.CreateDirectory(outDir);
+
+            WarmupRender(cam, new Vector3(0f, 2.4f, 7.6f), new Vector3(0f, 1.25f, -0.5f), 38f);
+            host.SetAllSafe();
+
+            // Rebuild chairs with widest/trickiest animals (Mão, Hợi chubby pig, Tỵ snake, Sửu buffalo) in aggressive animations!
+            var chairs = host.GetAllChairs();
+            int[] zodiacs = { 3, 11, 5, 1 };
+            ZodiacPose[] poses = { ZodiacPose.Pointing, ZodiacPose.BellyAche, ZodiacPose.GoofyDance, ZodiacPose.BlownBack };
+            var shared = new ZodiacCharacter3DBuilder();
+            for (int i = 0; i < chairs.Length && i < 4; i++)
+            {
+                chairs[i].Build(zodiacs[i], RocketChairState.Safe, shared);
+                chairs[i].SetPoseOverride(poses[i], 1f, true);
+                for (int step = 0; step < 30; step++)
+                    chairs[i].StepPlushAnimator(0.025f);
+            }
+
+            // Shot A: Front 3/4 wide lineup of all 4 animated chairs
+            RenderView(cam, host, new Vector3(0.4f, 2.35f, 7.6f), new Vector3(0f, 1.25f, -0.5f), 36f,
+                1600, 900, Path.Combine(outDir, "strap_audit_front.png"));
+
+            // Shot B: Side-3/4 close-up on chubby Pig (BellyAche) & Cat (Pointing)
+            Vector3 pigPos = chairs[1].transform.position;
+            RenderView(cam, host, pigPos + new Vector3(2.2f, 1.65f, 2.3f), pigPos + new Vector3(0f, 1.15f, 0f), 36f,
+                1200, 900, Path.Combine(outDir, "strap_audit_closeup_pig.png"));
+
+            // Shot C: Side-3/4 close-up on Buffalo (BlownBack) & Snake (GoofyDance)
+            Vector3 bufPos = chairs[3].transform.position;
+            RenderView(cam, host, bufPos + new Vector3(-2.3f, 1.65f, 2.2f), bufPos + new Vector3(0f, 1.15f, 0f), 36f,
+                1200, 900, Path.Combine(outDir, "strap_audit_closeup_buf.png"));
+
+            shared.Dispose();
+            Debug.Log($"[RocketChairShowcase] Rendered strap pose audit shots to {outDir}");
         }
 
         /// <summary>Batchmode entry point: renders all 4 shots of the Rocket Launch Cinematic + 12-zodiac firework gallery.</summary>

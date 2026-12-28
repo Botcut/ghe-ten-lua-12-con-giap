@@ -21,6 +21,8 @@ namespace TikTokBattleChaos.Presentation
     public sealed class RocketChair3D : MonoBehaviour
     {
         private const float SeatTopY = 0.62f;
+        public const float DefaultCharacterScale = 0.86f;
+        public static readonly Vector3 DefaultCharacterLocalPosition = new Vector3(0f, SeatTopY + 0.055f, 0.08f);
         private const float IgniteEnd = 0.8f;
         private const float LaunchEnd = 1.8f;
         private const float TotalDuration = 2.85f;
@@ -34,6 +36,8 @@ namespace TikTokBattleChaos.Presentation
 
         private Transform _chairAssembly;
         private Transform _characterHolder;
+        private Transform _safetyBeltRoot;
+        private Vector3 _safetyBeltBasePos;
         private Transform _rocketBody;
         private Transform _fuseSparkPivot;
         private Transform _flameOuter;
@@ -112,6 +116,7 @@ namespace TikTokBattleChaos.Presentation
         public void StepPlushAnimator(float dt)
         {
             if (_plushAnimator != null) _plushAnimator.Step(dt);
+            SyncSafetyBeltToCharacter();
         }
 
         private void SyncDefaultPlushPose()
@@ -339,6 +344,47 @@ namespace TikTokBattleChaos.Presentation
                 _badgeRoot.transform.rotation = Quaternion.LookRotation(_badgeRoot.transform.position - Camera.main.transform.position);
         }
 
+        private void LateUpdate()
+        {
+            if (!_built) return;
+            SyncSafetyBeltToCharacter();
+        }
+
+        private void SyncSafetyBeltToCharacter()
+        {
+            if (_safetyBeltRoot == null || _characterHolder == null) return;
+
+            bool charSeated = _characterHolder.gameObject.activeSelf &&
+                              (_characterHolder.localPosition - DefaultCharacterLocalPosition).sqrMagnitude < 0.05f;
+            if (_safetyBeltRoot.gameObject.activeSelf != charSeated)
+                _safetyBeltRoot.gameObject.SetActive(charSeated);
+            if (!charSeated) return;
+
+            // Dynamically stretch the contoured lap belt cleanly forward around its seat-bolt pivot
+            // whenever the plush character leans forward or bounces — ends stay 100% bolted to the chair,
+            // never colliding with armrests and never cutting into the character's belly or paws!
+            float extraZ = 0f;
+            float pitchX = 0f;
+
+            if (_plushAnimator != null && _plushAnimator.BodyPivot != null)
+            {
+                Vector3 bp = _plushAnimator.BodyPivot.localPosition;
+                Vector3 be = _plushAnimator.BodyPivot.localEulerAngles;
+                float pitch = be.x > 180f ? be.x - 360f : be.x; // + = leaning forward, - = leaning back
+                float yawAbs = Mathf.Abs(be.y > 180f ? be.y - 360f : be.y);
+                float rollAbs = Mathf.Abs(be.z > 180f ? be.z - 360f : be.z);
+
+                float forwardPush = Mathf.Max(0f, bp.z) * DefaultCharacterScale + Mathf.Max(0f, pitch) * 0.0038f;
+                float twistPush = (yawAbs * 0.0012f) + (rollAbs * 0.0012f);
+                extraZ = Mathf.Clamp(forwardPush + twistPush, 0f, 0.11f);
+                pitchX = Mathf.Clamp(pitch * 0.18f, -5f, 8f);
+            }
+
+            _safetyBeltRoot.localPosition = _safetyBeltBasePos;
+            _safetyBeltRoot.localRotation = Quaternion.Euler(pitchX, 0f, 0f);
+            _safetyBeltRoot.localScale = new Vector3(1f, 1f, 1f + extraZ * 1.35f);
+        }
+
         public void ApplyGameplayStatus(int fuseTurns, int maxFuseMemory, bool isOiled)
         {
             _maxFuseMemory = Mathf.Clamp(maxFuseMemory, 1, 2);
@@ -362,6 +408,7 @@ namespace TikTokBattleChaos.Presentation
         public void SetCharacterVisible(bool visible)
         {
             if (_characterHolder != null) _characterHolder.gameObject.SetActive(visible);
+            SyncSafetyBeltToCharacter();
         }
 
         private void BuildOilOverlays(Transform parent)
@@ -574,32 +621,66 @@ namespace TikTokBattleChaos.Presentation
         }
 
         // ============================================================
-        // 3. STRAPPED-IN ZODIAC CHARACTER + SAFETY BELTS
+        // 3. STRAPPED-IN ZODIAC CHARACTER + CONTOURED LAP SAFETY BELT
         // ============================================================
         private void BuildCharacterAndStraps(Transform parent, ZodiacCharacter3DBuilder builder, int zodiacId)
         {
             _characterHolder = new GameObject("SeatedZodiac").transform;
             _characterHolder.SetParent(parent, false);
-            _characterHolder.localPosition = new Vector3(0f, SeatTopY + 0.03f, 0.04f);
-            _characterHolder.localScale = Vector3.one * 0.88f;
+            _characterHolder.localPosition = DefaultCharacterLocalPosition;
+            _characterHolder.localScale = Vector3.one * DefaultCharacterScale;
             GameObject builtChar = builder.BuildCharacter(zodiacId, _characterHolder);
             _plushAnimator = builtChar != null ? builtChar.GetComponent<ZodiacPlushAnimator>() : null;
             _poseOverrideActive = false;
 
-            // Cartoon belt straps around waist hugging the backrest + shiny golden buckle!
-            Color strap = new Color(0.24f, 0.26f, 0.31f);
+            Color strap = new Color(0.24f, 0.26f, 0.32f);
             Color buckle = new Color(0.96f, 0.78f, 0.24f);
-            AddTorusMeshObj(parent, "SafetyStrapWaist", new Vector3(0f, SeatTopY + 0.43f, -0.02f),
-                Quaternion.identity, 0.40f, 0.048f, strap, 0.28f);
-            // Two sleek diagonal shoulder harnesses hugging cleanly over the backrest (zero side clipping!)
+
+            // Flush backrest harness anchors cleanly behind the character (z = -0.355 -> ZERO shoulder/arm clipping!)
             for (int s = -1; s <= 1; s += 2)
-                AddBox(parent, "ShoulderStrap_" + s, new Vector3(s * 0.30f, SeatTopY + 0.54f, -0.14f),
-                    new Vector3(0.08f, 0.44f, 0.34f), strap, 0.28f, Quaternion.Euler(20f, s * -10f, s * 8f));
-            // Front shiny buckle clasp
-            AddBox(parent, "BeltBuckle", new Vector3(0f, SeatTopY + 0.43f, 0.40f),
-                new Vector3(0.18f, 0.14f, 0.06f), buckle, 0.82f);
-            AddBox(parent, "BeltBuckleIn", new Vector3(0f, SeatTopY + 0.43f, 0.425f),
-                new Vector3(0.10f, 0.08f, 0.03f), strap, 0.3f);
+            {
+                AddBox(parent, "BackHarnessAnchor_" + s, new Vector3(s * 0.34f, SeatTopY + 0.56f, -0.355f),
+                    new Vector3(0.085f, 0.44f, 0.045f), strap, 0.26f);
+                AddBox(parent, "BackHarnessRing_" + s, new Vector3(s * 0.34f, SeatTopY + 0.76f, -0.345f),
+                    new Vector3(0.105f, 0.065f, 0.055f), buckle, 0.80f);
+                // Side seat-belt anchor brackets bolted cleanly inside the seat frame (clear of wooden arm posts!)
+                AddBox(parent, "BeltSideBolt_" + s, new Vector3(s * 0.465f, SeatTopY + 0.27f, 0.02f),
+                    new Vector3(0.055f, 0.095f, 0.105f), buckle, 0.78f);
+            }
+
+            // Contoured low-slung front-arc LAP SAFETY BELT pivoted directly on the side bolt axis (z = 0.02)
+            // so elastic Z-stretch keeps both ends locked to the bolts while clearing belly & arms cleanly!
+            _safetyBeltRoot = new GameObject("SafetyBeltRoot").transform;
+            _safetyBeltRoot.SetParent(parent, false);
+            _safetyBeltBasePos = new Vector3(0f, SeatTopY + 0.27f, 0.02f);
+            _safetyBeltRoot.localPosition = _safetyBeltBasePos;
+
+            Vector3[] lapArc =
+            {
+                new Vector3(-0.455f, 0.00f, 0.00f),
+                new Vector3(-0.440f, 0.01f, 0.20f),
+                new Vector3(-0.305f, 0.02f, 0.37f),
+                new Vector3( 0.000f, 0.025f, 0.435f),
+                new Vector3( 0.305f, 0.02f, 0.37f),
+                new Vector3( 0.440f, 0.01f, 0.20f),
+                new Vector3( 0.455f, 0.00f, 0.00f)
+            };
+            for (int i = 0; i < lapArc.Length - 1; i++)
+            {
+                Vector3 a = lapArc[i];
+                Vector3 b = lapArc[i + 1];
+                Vector3 mid = (a + b) * 0.5f;
+                Vector3 dir = b - a;
+                Quaternion rot = Quaternion.LookRotation(dir.normalized, Vector3.up);
+                AddBox(_safetyBeltRoot, "LapStrapSeg_" + i, mid,
+                    new Vector3(0.036f, 0.082f, dir.magnitude + 0.032f), strap, 0.26f, rot);
+            }
+
+            // Shiny golden front clasp centered cleanly on the front lap strap
+            AddBox(_safetyBeltRoot, "BeltBuckle", new Vector3(0f, 0.025f, 0.455f),
+                new Vector3(0.155f, 0.115f, 0.044f), buckle, 0.84f);
+            AddBox(_safetyBeltRoot, "BeltBuckleIn", new Vector3(0f, 0.025f, 0.472f),
+                new Vector3(0.085f, 0.064f, 0.022f), strap, 0.30f);
         }
 
         // ============================================================

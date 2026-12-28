@@ -351,12 +351,12 @@ namespace TikTokBattleChaos.Presentation
                 }
                 case ZodiacPose.FanningBehind:
                 {
-                    // Twists torso & head back over right shoulder, arm reaches behind to fan the rocket dry!
+                    // Twists torso & head back over right shoulder, arm reaches behind to fan the rocket dry (clean of backrest!)
                     float flap = Mathf.Sin(pt * 24f);
-                    tBodyEuler = new Vector3(4f, 44f, -6f);
-                    tHeadEuler = new Vector3(6f, 32f, -8f);
-                    tArmREuler = new Vector3(-52f + flap * 26f, 52f + flap * 18f, -44f + flap * 16f);
-                    tArmLEuler = new Vector3(-32f, 24f, 18f);
+                    tBodyEuler = new Vector3(4f, 28f, -5f);
+                    tHeadEuler = new Vector3(6f, 38f, -7f);
+                    tArmREuler = new Vector3(-56f + flap * 24f, 44f + flap * 16f, -40f + flap * 14f);
+                    tArmLEuler = new Vector3(-28f, 20f, 16f);
                     tTailEuler = new Vector3(12f, Mathf.Sin(pt * 10f) * 26f, 0f);
                     limbBlendSpeed = 22f;
                     break;
@@ -365,10 +365,10 @@ namespace TikTokBattleChaos.Presentation
                 {
                     // Drenched plush squish! Hunched shoulders, trembling head, drooping wet ears!
                     float sh = Mathf.Sin(pt * 44f);
-                    tBodyPos = new Vector3(sh * 0.015f, -0.055f, 0f);
-                    tBodyScale = new Vector3(1.07f, 0.89f, 1.07f);
-                    tBodyEuler = new Vector3(12f, sh * 3.5f, sh * 3f);
-                    tHeadEuler = new Vector3(16f, sh * 6f, sh * 4f);
+                    tBodyPos = new Vector3(sh * 0.015f, -0.025f, 0f);
+                    tBodyScale = new Vector3(1.06f, 0.91f, 1.05f);
+                    tBodyEuler = new Vector3(10f, sh * 3.5f, sh * 3f);
+                    tHeadEuler = new Vector3(15f, sh * 6f, sh * 4f);
                     tEarLEuler = new Vector3(28f, 0f, 38f);
                     tEarREuler = new Vector3(28f, 0f, -38f);
                     tArmLEuler = new Vector3(-36f, 28f, -12f);
@@ -418,11 +418,11 @@ namespace TikTokBattleChaos.Presentation
                 }
                 case ZodiacPose.CowerFear:
                 {
-                    // Both plush paws shielding face, body shrunk back, wide terrified eyes, trembling!
+                    // Both plush paws shielding face, body pulled tightly in seat (clear of backrest!), wide terrified eyes!
                     float sh = Mathf.Sin(pt * 52f) * amp;
-                    tBodyPos = new Vector3(sh * 0.025f, -0.04f, -0.06f);
-                    tBodyScale = new Vector3(1.04f, 0.92f, 1.04f);
-                    tBodyEuler = new Vector3(-10f * amp, sh * 4f, sh * 3f);
+                    tBodyPos = new Vector3(sh * 0.022f, -0.02f, -0.01f);
+                    tBodyScale = new Vector3(1.04f, 0.93f, 1.03f);
+                    tBodyEuler = new Vector3(-6f * amp, sh * 4f, sh * 3f);
                     tHeadEuler = new Vector3(-12f * amp, sh * 7f, sh * 5f);
                     tEarLEuler = new Vector3(-28f, 0f, 36f);
                     tEarREuler = new Vector3(-28f, 0f, -36f);
@@ -434,18 +434,18 @@ namespace TikTokBattleChaos.Presentation
                 }
                 case ZodiacPose.BlownBack:
                 {
-                    // Explosive knockback recoil: head snaps back, arms flung wide, legs kick up!
+                    // Explosive knockback recoil: head snaps back, arms flung wide, legs kick up (clear of chair backrest!)
                     float k = Mathf.Clamp01(amp);
-                    tBodyPos = new Vector3(0f, 0.05f * k, -0.14f * k);
-                    tBodyScale = new Vector3(1f + 0.08f * k, 1f - 0.07f * k, 1f + 0.06f * k);
-                    tBodyEuler = new Vector3(-26f * k, Mathf.Sin(pt * 34f) * 8f * k, Mathf.Cos(pt * 28f) * 9f * k);
-                    tHeadEuler = new Vector3(-30f * k, Mathf.Sin(pt * 30f) * 12f * k, 0f);
+                    tBodyPos = new Vector3(0f, 0.06f * k, -0.02f * k);
+                    tBodyScale = new Vector3(1f + 0.07f * k, 1f - 0.06f * k, 1f + 0.05f * k);
+                    tBodyEuler = new Vector3(-16f * k, Mathf.Sin(pt * 34f) * 8f * k, Mathf.Cos(pt * 28f) * 8f * k);
+                    tHeadEuler = new Vector3(-26f * k, Mathf.Sin(pt * 30f) * 12f * k, 0f);
                     tEarLEuler = new Vector3(-38f * k, 0f, 28f * k);
                     tEarREuler = new Vector3(-38f * k, 0f, -28f * k);
                     tArmLEuler = new Vector3(-90f * k, -35f * k, 58f * k);
                     tArmREuler = new Vector3(-90f * k, 35f * k, -58f * k);
-                    tLegLEuler = new Vector3(-36f * k, 0f, 12f * k);
-                    tLegREuler = new Vector3(-36f * k, 0f, -12f * k);
+                    tLegLEuler = new Vector3(-32f * k, 0f, 12f * k);
+                    tLegREuler = new Vector3(-32f * k, 0f, -12f * k);
                     eyeScaleY = 1.30f;
                     headSpringFreq = 22f;
                     limbBlendSpeed = 24f;
@@ -471,9 +471,9 @@ namespace TikTokBattleChaos.Presentation
                     // Violent high-voltage convulsion: limbs jittering out, head thrown back, rapid ear/tail buzz!
                     float s1 = Mathf.Sin(pt * 88f);
                     float s2 = Mathf.Cos(pt * 76f);
-                    tBodyPos = new Vector3(s1 * 0.055f, Mathf.Abs(s2) * 0.05f, s2 * 0.04f);
-                    tBodyEuler = new Vector3(-14f + s1 * 12f, s2 * 16f, s1 * 14f);
-                    tHeadEuler = new Vector3(-24f + s2 * 14f, s1 * 22f, s2 * 16f);
+                    tBodyPos = new Vector3(s1 * 0.042f, Mathf.Abs(s2) * 0.05f, s2 * 0.02f);
+                    tBodyEuler = new Vector3(-8f + s1 * 8f, s2 * 14f, s1 * 12f);
+                    tHeadEuler = new Vector3(-22f + s2 * 14f, s1 * 22f, s2 * 16f);
                     tEarLEuler = new Vector3(-34f, 0f, -28f + s1 * 24f);
                     tEarREuler = new Vector3(-34f, 0f, 28f - s1 * 24f);
                     tArmLEuler = new Vector3(-115f + s1 * 34f, -24f, 54f + s2 * 22f);
@@ -543,9 +543,9 @@ namespace TikTokBattleChaos.Presentation
                 {
                     // Clutching belly tightly with both paws, doubled over trembling!
                     float cramp = Mathf.Sin(pt * 28f);
-                    tBodyPos = new Vector3(0f, -0.05f, 0.04f);
-                    tBodyScale = new Vector3(1.06f, 0.90f, 1.06f);
-                    tBodyEuler = new Vector3(26f, cramp * 5f, cramp * 4f);
+                    tBodyPos = new Vector3(0f, -0.02f, 0.02f);
+                    tBodyScale = new Vector3(1.05f, 0.92f, 1.04f);
+                    tBodyEuler = new Vector3(19f, cramp * 5f, cramp * 4f);
                     tHeadEuler = new Vector3(16f, cramp * 8f, 8f);
                     tEarLEuler = new Vector3(24f, 0f, 30f);
                     tEarREuler = new Vector3(24f, 0f, -30f);

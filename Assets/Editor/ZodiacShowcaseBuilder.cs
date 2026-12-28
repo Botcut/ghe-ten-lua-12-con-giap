@@ -11,7 +11,7 @@ namespace TikTokBattleChaos.Editor
     {
         private const string ScenePath = "Assets/Scenes/ZodiacShowcase3D.unity";
 
-        [MenuItem("Ghế Tên Lửa/Open 3D Zodiac Showcase")]
+        [MenuItem("Bài Nhân Phẩm/Open 3D Zodiac Showcase")]
         public static void OpenShowcaseScene()
         {
             Scene scene = BuildSceneInternal();

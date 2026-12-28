@@ -150,6 +150,14 @@ namespace TikTokBattleChaos.Presentation
                 case RocketCardType.ThienNhan: Play("eye_scan", 0.95f); break;
                 case RocketCardType.TietLoCoDuyen: Play("magic_but", 0.95f); break;
                 case RocketCardType.ChonVuiKhoBau: Play("chest_dig", 0.95f); break;
+                case RocketCardType.ChayLan: Play("fuse_ignite", 0.98f); break;
+                case RocketCardType.CuongPhong: Play("wind_fan", 1.0f); break;
+                case RocketCardType.MayManHayXuiXeo: Play("coin_plate", 0.96f); break;
+                case RocketCardType.VanCuocHoangKim: Play("coin_plate", 0.96f); break;
+                case RocketCardType.ThanBip: Play("card_shuffle", 0.98f); break;
+                case RocketCardType.DungThoiGian: Play("time_rewind", 0.98f); break;
+                case RocketCardType.GuongNhanBan: Play("water_ripple_mirror", 0.96f); break;
+                case RocketCardType.Ngu8TiengTrong1Tieng: Play("clock_tick_fast", 0.96f); break;
             }
         }
 
