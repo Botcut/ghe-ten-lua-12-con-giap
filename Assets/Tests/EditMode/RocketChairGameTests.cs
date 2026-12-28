@@ -1740,5 +1740,481 @@ namespace TikTokBattleChaos.Tests.EditMode
                 }
             }
         }
+
+        [Test]
+        public void VoiceAmplifier_BoostsQuietMicWithSoftLimiter_AndPerPlayerVolumeControlsWorkInMixerUI()
+        {
+            // 1. Quiet microphone signal (0.04 amplitude) + DC offset -> amplified cleanly by ApplyMicAmplifier!
+            float[] quiet = new float[RocketVoiceCodec.FrameSamples];
+            for (int i = 0; i < quiet.Length; i++)
+                quiet[i] = 0.25f + Mathf.Sin(i * 0.22f) * 0.04f; // +0.25 DC bias + soft voice
+
+            float dc = 0.25f;
+            float agc = 1.0f;
+            float rms1x = RocketVoiceCodec.ApplyMicAmplifier((float[])quiet.Clone(), 0, quiet.Length, 1.0f, false, ref dc, ref agc);
+
+            float dcBoost = 0.25f;
+            float agcBoost = 1.0f;
+            float[] boostedBuf = (float[])quiet.Clone();
+            float rmsBoosted = RocketVoiceCodec.ApplyMicAmplifier(boostedBuf, 0, boostedBuf.Length, 3.5f, true, ref dcBoost, ref agcBoost);
+
+            Assert.Greater(rmsBoosted, rms1x * 3.0f, "350% Mic Amplifier + AutoBoost must make quiet mic >3x louder!");
+            Assert.IsTrue(boostedBuf.All(s => !float.IsNaN(s) && s >= -0.97f && s <= 0.97f),
+                "Soft tanh limiter must prevent digital clipping/NaN!");
+
+            // 2. Loud shout at 450% max gain stays smoothly bounded (no harsh >1.0 clipping)
+            float[] shout = new float[RocketVoiceCodec.FrameSamples];
+            for (int i = 0; i < shout.Length; i++) shout[i] = Mathf.Sin(i * 0.18f) * 0.92f;
+            float dcS = 0f, agcS = 1f;
+            RocketVoiceCodec.ApplyMicAmplifier(shout, 0, shout.Length, RocketVoiceCodec.MaxMicGain, true, ref dcS, ref agcS);
+            Assert.IsTrue(shout.All(s => s >= -0.97f && s <= 0.97f), "Loud shout at 450% gain must stay smoothly soft-limited!");
+
+            // 3. Per-player playback boost (200%) boosts quiet remote audio safely without clipping
+            float[] remotePcm = new float[RocketVoiceCodec.FrameSamples];
+            for (int i = 0; i < remotePcm.Length; i++) remotePcm[i] = Mathf.Sin(i * 0.25f) * 0.20f;
+            float remoteBefore = RocketVoiceCodec.ComputeRms(remotePcm, 0, remotePcm.Length);
+            RocketVoiceCodec.ApplyPlaybackGain(remotePcm, 2.0f);
+            float remoteAfter = RocketVoiceCodec.ComputeRms(remotePcm, 0, remotePcm.Length);
+            Assert.Greater(remoteAfter, remoteBefore * 1.65f, "200% per-player volume boost must significantly amplify quiet teammate!");
+            Assert.IsTrue(remotePcm.All(s => s >= -0.99f && s <= 0.99f));
+
+            // 4. Live GheTenLuaGameView Voice Mixer Modal + RocketOnlineSession per-player volume isolation
+            GameObject hostGo = new GameObject("TestVoiceMixerHost");
+            try
+            {
+                var view = hostGo.AddComponent<GheTenLuaGameView>();
+                view.InitializeAll();
+                view.StartOfflineMatch("Minh", 3, botCount: 2, seed: 901);
+
+                var session = hostGo.GetComponent<RocketOnlineSession>();
+                var engine = session.HostEngine;
+                // Mark P1 & P2 as remote human teammates so they populate the Per-Player Volume Mixer!
+                engine.Players[1].IsBot = false;
+                engine.Players[1].Name = "Bạn A";
+                engine.Players[2].IsBot = false;
+                engine.Players[2].Name = "Bạn B";
+                session.BroadcastAll();
+
+                view.OpenVoiceMixerModal();
+                Transform modalTr = hostGo.transform.Find("GheTenLuaCanvas/VoiceMixerModal");
+                Assert.IsNotNull(modalTr, "VoiceMixerModal must be built in Canvas!");
+                Assert.IsTrue(modalTr.gameObject.activeSelf, "VoiceMixerModal must open cleanly!");
+
+                // Adjust Mic Gain via UI Slider -> updates session.MicGain!
+                var micSlider = modalTr.GetComponentsInChildren<UnityEngine.UI.Slider>(true)
+                    .First(s => s.name == "MicGainSlider");
+                micSlider.value = 3.75f;
+                Assert.AreEqual(3.75f, session.MicGain, 0.01f, "Mic Gain slider must update RocketOnlineSession.MicGain!");
+
+                // Toggle Auto-Boost via UI Button
+                var agcBtn = modalTr.GetComponentsInChildren<UnityEngine.UI.Button>(true)
+                    .First(b => b.name == "VmAgcBtn");
+                Assert.IsTrue(session.AutoBoostEnabled);
+                agcBtn.onClick.Invoke();
+                Assert.IsFalse(session.AutoBoostEnabled, "AGC button must toggle AutoBoostEnabled off!");
+
+                // Adjust P1 to 180% and Mute P2 independently via their individual UI controls!
+                var p1Slider = modalTr.GetComponentsInChildren<UnityEngine.UI.Slider>(true)
+                    .First(s => s.name == "VolSlider_1");
+                var p2MuteBtn = modalTr.GetComponentsInChildren<UnityEngine.UI.Button>(true)
+                    .First(b => b.name == "MuteBtn_2");
+                p1Slider.value = 1.80f;
+                p2MuteBtn.onClick.Invoke();
+
+                Assert.AreEqual(1.80f, session.GetPlayerVoiceVolume(1), 0.01f, "P1 volume must be boosted to 180%!");
+                Assert.AreEqual(1.80f, session.GetEffectivePlayerVoiceVolume(1), 0.01f);
+                Assert.IsTrue(session.IsPlayerVoiceMuted(2), "P2 must be muted independently!");
+                Assert.AreEqual(0f, session.GetEffectivePlayerVoiceVolume(2), 0.001f);
+
+                // Reset button restores defaults across Mic Gain, AGC, and all players!
+                var resetBtn = modalTr.GetComponentsInChildren<UnityEngine.UI.Button>(true)
+                    .First(b => b.name == "VmResetBtn");
+                resetBtn.onClick.Invoke();
+                Assert.AreEqual(RocketVoiceCodec.DefaultMicGain, session.MicGain, 0.01f);
+                Assert.IsTrue(session.AutoBoostEnabled);
+                Assert.AreEqual(RocketVoiceCodec.DefaultPlayerVolume, session.GetEffectivePlayerVoiceVolume(1), 0.01f);
+                Assert.IsFalse(session.IsPlayerVoiceMuted(2));
+                Assert.AreEqual(RocketVoiceCodec.DefaultPlayerVolume, session.GetEffectivePlayerVoiceVolume(2), 0.01f);
+            }
+            finally
+            {
+                Object.DestroyImmediate(hostGo);
+            }
+        }
+
+        [Test]
+        public void TurnTimer_AutoDrawsAndAutoResolvesBlurredAndPendingPrompts()
+        {
+            var eng = new RocketChairGameEngine();
+            eng.SetRoomRules(new RocketRoomRules { TurnTimerSeconds = 20f });
+            eng.StartNewOfflineMatch("Minh", 0, botCount: 2, deterministicSeed: 404);
+
+            Assert.AreEqual(20f, eng.RoomRules.TurnTimerSeconds, 0.01f);
+            Assert.AreEqual(20f, eng.TurnSecondsLeft, 0.01f);
+            Assert.AreEqual(0, eng.CurrentPlayer.Id);
+
+            // Guarantee safe top draw so timeout auto-draws cleanly and passes turn to P1
+            eng.DrawPile.Clear();
+            eng.DrawPile.Add(new RocketCard(9901, RocketCardType.AiBietGiDau, 0));
+            eng.DrawPile.Add(new RocketCard(9902, RocketCardType.AiBietGiDau, 0));
+
+            Assert.IsFalse(eng.TickTurnTimer(10f));
+            Assert.AreEqual(10f, eng.TurnSecondsLeft, 0.01f);
+            Assert.IsTrue(eng.TickTurnTimer(10.5f), "Turn timer reaching 0 must auto-resolve!");
+            Assert.AreEqual(1, eng.CurrentPlayer.Id, "Auto-draw on timeout must advance turn to next player!");
+            Assert.AreEqual(20f, eng.TurnSecondsLeft, 0.01f, "Turn timer must reset for next player!");
+
+            // Also test blurred player timeout: must auto-play 1 blind card and clear blur!
+            var p1 = eng.Players[1];
+            p1.Hand.Clear();
+            p1.Hand.Add(new RocketCard(9910, RocketCardType.DapLua, 0));
+            p1.Hand.Add(new RocketCard(9911, RocketCardType.DapLua, 0));
+            p1.IsVisionBlurred = true;
+            int handBefore = p1.Hand.Count;
+            Assert.IsTrue(eng.TickTurnTimer(21f));
+            Assert.IsFalse(p1.IsVisionBlurred, "Timeout while vision-blurred must auto-play blind card and restore vision!");
+            Assert.AreEqual(handBefore - 1, p1.Hand.Count);
+
+            // Also test interactive prompt timeout (FireDefusePrompt -> auto takes fuse so match never stalls!)
+            p1.IsBot = false;
+            eng.DrawPile.Clear();
+            eng.DrawPile.Add(new RocketCard(9920, RocketCardType.DotLua, 0));
+            Assert.IsTrue(eng.DrawCard(1, out _));
+            Assert.AreEqual(RocketInteractionKind.FireDefusePrompt, eng.ActiveInteraction);
+            Assert.IsTrue(eng.TickTurnTimer(21f));
+            Assert.AreEqual(RocketInteractionKind.None, eng.ActiveInteraction, "Prompt timeout must auto-resolve FireDefusePrompt!");
+        }
+
+        [Test]
+        public void OnlineReconnect_EnablesAiTakeoverAfterGrace_AndReclaimsHandOnRejoin()
+        {
+            var eng = new RocketChairGameEngine();
+            eng.AddLobbyPlayer("host_0", "Chủ Phòng", 0, isBot: false);
+            eng.AddLobbyPlayer("client_1", "Hùng", 2, isBot: false);
+            eng.AddLobbyPlayer("bot_2", "AI 1", 4, isBot: true);
+            Assert.IsTrue(eng.StartMatchFromLobby(deterministicSeed: 505));
+
+            var hung = eng.GetPlayerByClientKey("client_1");
+            Assert.IsNotNull(hung);
+            int[] savedCardIds = hung.Hand.Select(c => c.Id).ToArray();
+
+            // 1. Disconnect during live match -> seat kept alive, 15s grace timer starts!
+            Assert.IsTrue(eng.MarkPlayerDisconnected("client_1"));
+            Assert.IsTrue(hung.IsDisconnected);
+            Assert.IsFalse(hung.AiTakeoverActive);
+            Assert.IsTrue(eng.HasDisconnectedHumanSeat());
+
+            // 2. After 15s grace -> Temporary AI Takeover activates and plays Hùng's turn!
+            Assert.IsFalse(eng.TickReconnectGrace(5f));
+            Assert.IsTrue(eng.TickReconnectGrace(11f));
+            Assert.IsTrue(hung.AiTakeoverActive, "AI Takeover must activate after 15s grace period!");
+
+            // 3. Reconnect with new client key & same display name -> reclaims seat & hand!
+            var rejoined = eng.TryReconnectPlayer("client_99", "Hùng");
+            Assert.IsNotNull(rejoined);
+            Assert.AreEqual(hung.Id, rejoined.Id);
+            Assert.AreEqual("client_99", rejoined.ClientKey);
+            Assert.IsFalse(rejoined.IsDisconnected);
+            Assert.IsFalse(rejoined.AiTakeoverActive);
+            CollectionAssert.AreEquivalent(savedCardIds, rejoined.Hand.Select(c => c.Id).ToArray());
+        }
+
+        [Test]
+        public void RoomRules_QuickMode_HellMode_AndSingleFuseApplyCleanly()
+        {
+            // Standard mode baseline
+            var stdEng = new RocketChairGameEngine();
+            stdEng.SetRoomRules(RocketRoomRules.Default());
+            stdEng.StartNewOfflineMatch("Std", 0, botCount: 3, deterministicSeed: 606);
+            int stdHazards = stdEng.DrawPile.Count(c => c.Type == RocketCardType.DotLua || c.Type == RocketCardType.DoDau);
+            int stdHand = stdEng.Players[0].Hand.Count;
+
+            // Quick + Hell mode
+            var hellEng = new RocketChairGameEngine();
+            hellEng.SetRoomRules(new RocketRoomRules
+            {
+                StartingFuseTurns = 1,
+                HellHazardMode = true,
+                QuickMode = true,
+                TurnTimerSeconds = 20f
+            });
+            hellEng.StartNewOfflineMatch("Hell", 0, botCount: 3, deterministicSeed: 606);
+            int hellHazards = hellEng.DrawPile.Count(c => c.Type == RocketCardType.DotLua || c.Type == RocketCardType.DoDau);
+            int hellHand = hellEng.Players[0].Hand.Count;
+
+            Assert.Less(hellHand, stdHand, "QuickMode must deal fewer starting cards (4 non-defuse + 1 defuse vs 5+1)!");
+            Assert.Greater(hellHazards, stdHazards, "HellHazardMode must pack significantly more Fire/Oil hazards into deck!");
+
+            // Drawing DotLua in Fuse=1 room sets FuseTurns=1 immediately (not 2!)
+            hellEng.DrawPile.Clear();
+            hellEng.DrawPile.Add(new RocketCard(8801, RocketCardType.DotLua, 0));
+            hellEng.Players[0].Hand.RemoveAll(c => c.Type == RocketCardType.DungThoiGian);
+            Assert.IsTrue(hellEng.DrawCard(0, out _));
+            Assert.IsTrue(hellEng.ResolveDotLua(0, useDefuse: false, insertIndex: 0));
+            Assert.AreEqual(1, hellEng.Players[0].FuseTurns, "StartingFuseTurns=1 must set burning fuse directly to 1 round!");
+
+            var pub = hellEng.CreatePublicSnapshot("HELL");
+            Assert.AreEqual(1, pub.RuleFuseTurns);
+            Assert.IsTrue(pub.RuleHellMode);
+            Assert.IsTrue(pub.RuleQuickMode);
+            Assert.AreEqual(20f, pub.TurnTimerLimit, 0.01f);
+        }
+
+        [Test]
+        public void ActionHistoryAndEndOfMatchAwards_TrackStatsAndPopulateWinnerBoard()
+        {
+            var eng = new RocketChairGameEngine();
+            eng.StartNewOfflineMatch("Minh", 0, botCount: 2, deterministicSeed: 707);
+
+            // Seed stats across players
+            eng.Players[0].CardsPlayed = 7;
+            eng.Players[0].ParachutesUsed = 2;
+            eng.Players[1].TimesShocked = 3;
+            eng.Players[2].AttacksDealt = 4;
+
+            // Eliminate P1 & P2 -> match finishes & computes MatchAwards!
+            eng.Players[1].IsEliminated = true;
+            eng.Players[2].IsEliminated = true;
+            // Trigger win check via a safe play/draw
+            eng.DrawPile.Add(new RocketCard(7701, RocketCardType.AiBietGiDau, 0));
+            Assert.IsTrue(eng.DrawCard(0, out _));
+
+            var pub = eng.CreatePublicSnapshot("AWARD");
+            Assert.AreEqual((int)RocketGamePhase.Finished, pub.Phase);
+            Assert.IsNotNull(pub.ActionHistory);
+            Assert.Greater(pub.ActionHistory.Length, 0, "ActionHistory must record match actions!");
+            Assert.IsNotNull(pub.MatchAwards);
+            Assert.GreaterOrEqual(pub.MatchAwards.Length, 3, "End-of-match awards must include MVP, Parachute, Shock & Attacker badges!");
+            Assert.IsTrue(pub.MatchAwards.Any(a => a.BadgeTitle.Contains("VUA NHÂN PHẨM")));
+            Assert.IsTrue(pub.MatchAwards.Any(a => a.BadgeTitle.Contains("NHẢY DÙ")));
+            Assert.IsTrue(pub.MatchAwards.Any(a => a.BadgeTitle.Contains("CHÍCH ĐIỆN")));
+        }
+
+        [Test]
+        public void VoiceLoopback_NoiseGate_3DSpeakingRing_RulesEncyclopedia_Emotes_Haptics_AndDynamicBgm_WorkEndToEnd()
+        {
+            // 1. Noise Gate silences steady low-RMS room hum while passing clear speech!
+            float[] roomHum = new float[RocketVoiceCodec.FrameSamples];
+            for (int i = 0; i < roomHum.Length; i++) roomHum[i] = Mathf.Sin(i * 0.17f) * 0.008f; // ~0.0056 RMS hum
+            float dc = 0f, agc = 1f;
+            float gatedRms = RocketVoiceCodec.ApplyMicAmplifier(roomHum, 0, roomHum.Length, 3.0f, true, ref dc, ref agc, noiseGate: 0.45f);
+            Assert.AreEqual(0f, gatedRms, 0.0001f, "Noise Gate must cleanly silence low-level background fan/keyboard hum!");
+
+            float[] speech = new float[RocketVoiceCodec.FrameSamples];
+            for (int i = 0; i < speech.Length; i++) speech[i] = Mathf.Sin(i * 0.21f) * 0.12f; // clear speech
+            float speechRms = RocketVoiceCodec.ApplyMicAmplifier(speech, 0, speech.Length, 2.5f, true, ref dc, ref agc, noiseGate: 0.45f);
+            Assert.Greater(speechRms, 0.20f, "Noise Gate must pass real speech through at full amplified loudness!");
+
+            // 2. Haptics enable/disable toggle tracks safely in EditMode without throwing
+            RocketHaptics.ResetTriggerCountForTests();
+            RocketHaptics.SetEnabled(true);
+            RocketHaptics.CardPlay();
+            RocketHaptics.ShockBuzz();
+            Assert.AreEqual(2, RocketHaptics.TriggerCount);
+            RocketHaptics.SetEnabled(false);
+            RocketHaptics.LaunchExplosion();
+            Assert.AreEqual(2, RocketHaptics.TriggerCount, "Disabled haptics must not fire!");
+            RocketHaptics.SetEnabled(true);
+
+            // 3. Full GameView integration check: 3D Voice Ring, Rules 31-Card Modal, Emotes, Audio BGM/SFX sliders, Loopback & Noise Gate
+            GameObject hostGo = new GameObject("TestAll11Host");
+            try
+            {
+                var view = hostGo.AddComponent<GheTenLuaGameView>();
+                view.InitializeAll();
+                view.StartOfflineMatch("Minh", 3, botCount: 3, seed: 808);
+
+                var session = hostGo.GetComponent<RocketOnlineSession>();
+                var audio = hostGo.GetComponent<RocketAudioManager>();
+
+                // 3a. 3D Voice Speaking Ring on RocketChair3D
+                var chair0 = view.GetChair(0);
+                Assert.IsNotNull(chair0);
+                chair0.SetVoiceSpeaking(true);
+                Assert.IsTrue(chair0.IsVoiceSpeaking);
+                Assert.IsTrue(chair0.transform.Find("ChairAssembly/VoiceSpeakingRing").gameObject.activeSelf);
+                chair0.SetVoiceSpeaking(false);
+                Assert.IsFalse(chair0.IsVoiceSpeaking);
+
+                // 3b. Dynamic BGM Tension & Independent BGM / SFX Volume Sliders
+                audio.SetBgmVolume(0.55f);
+                audio.SetSfxVolume(0.75f);
+                Assert.AreEqual(0.55f, audio.BgmVolume, 0.01f);
+                Assert.AreEqual(0.75f, audio.SfxVolume, 0.01f);
+                audio.SetBgmMode(true, 1.0f);
+                Assert.AreEqual(1.0f, audio.CurrentBgmTension, 0.01f);
+
+                // 3c. Voice Mixer Modal: Noise Gate slider + Mic Loopback + BGM/SFX sliders + auto-stop loopback on close!
+                view.OpenVoiceMixerModal();
+                Transform vm = hostGo.transform.Find("GheTenLuaCanvas/VoiceMixerModal");
+                var gateSlider = vm.GetComponentsInChildren<UnityEngine.UI.Slider>(true).First(s => s.name == "NoiseGateSlider");
+                gateSlider.value = 0.50f;
+                Assert.AreEqual(0.50f, session.NoiseGate, 0.01f);
+
+                var loopBtn = vm.GetComponentsInChildren<UnityEngine.UI.Button>(true).First(b => b.name == "VmLoopbackBtn");
+                loopBtn.onClick.Invoke();
+                Assert.IsTrue(session.MicTestLoopbackEnabled, "Loopback button must enable Mic Test Loopback!");
+                view.CloseVoiceMixerModal();
+                Assert.IsFalse(session.MicTestLoopbackEnabled, "Closing Voice Mixer must automatically disable Loopback!");
+
+                // 3d. ? LUẬT 3-Tab Encyclopedia Modal contains ALL 31 card types (0..30)!
+                view.OpenRulesGuideModal(2);
+                Transform rulesTr = hostGo.transform.Find("GheTenLuaCanvas/RulesGuideModal");
+                Assert.IsNotNull(rulesTr);
+                Assert.IsTrue(rulesTr.gameObject.activeSelf);
+                for (int ci = 0; ci <= 30; ci++)
+                {
+                    var cardEntry = rulesTr.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == "EncCard_" + ci);
+                    Assert.IsNotNull(cardEntry, $"Rules encyclopedia missing card #{ci} ({(RocketCardType)ci})!");
+                }
+
+                // 3e. Quick Emotes fire EmoteReceived cleanly!
+                int receivedEmoteId = -1;
+                session.EmoteReceived += m => receivedEmoteId = m.EmoteId;
+                session.SendEmote(4);
+                Assert.AreEqual(4, receivedEmoteId, "SendEmote must dispatch EmoteReceived with exact EmoteId!");
+            }
+            finally
+            {
+                Object.DestroyImmediate(hostGo);
+            }
+        }
+
+        [Test]
+        public void SmartDeltaPatcher_ReconstructsShiftedBinaryAndRejectsWrongBaseSha256()
+        {
+            string tmpDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "gtl_rpatch_test_" + System.Guid.NewGuid().ToString("N").Substring(0, 8));
+            System.IO.Directory.CreateDirectory(tmpDir);
+            try
+            {
+                // Build a realistic 1.2 MB pseudo-APK binary where 95% of bytes are unchanged
+                // but shifted by +3713 bytes when a code block in the middle grows!
+                var rng = new System.Random(12345);
+                byte[] baseData = new byte[1200 * 1024];
+                rng.NextBytes(baseData);
+
+                byte[] insertedCode = new byte[24 * 1024];
+                rng.NextBytes(insertedCode);
+
+                int splitPos = 400 * 1024;
+                int replacedOldLen = 20 * 1024 + 287; // odd shift offset!
+                var newBuf = new List<byte>(baseData.Length + 4096);
+                newBuf.AddRange(baseData.Take(splitPos));
+                newBuf.AddRange(insertedCode);
+                newBuf.AddRange(baseData.Skip(splitPos + replacedOldLen));
+                byte[] targetData = newBuf.ToArray();
+
+                string oldPath = System.IO.Path.Combine(tmpDir, "old.apk");
+                string newPath = System.IO.Path.Combine(tmpDir, "new.apk");
+                string patchPath = System.IO.Path.Combine(tmpDir, "delta.rpatch");
+                string outPath = System.IO.Path.Combine(tmpDir, "rebuilt.apk");
+                string wrongBasePath = System.IO.Path.Combine(tmpDir, "wrong.apk");
+
+                System.IO.File.WriteAllBytes(oldPath, baseData);
+                System.IO.File.WriteAllBytes(newPath, targetData);
+
+                long patchBytes = RocketDeltaPatcher.CreatePatch(oldPath, newPath, patchPath);
+                Assert.IsTrue(RocketDeltaPatcher.IsValidPatchHeader(patchPath));
+                Assert.Less(patchBytes, targetData.Length / 10,
+                    $"Delta patch ({patchBytes} bytes) must be >90% smaller than full file ({targetData.Length} bytes) even with shifted offsets!");
+
+                // Reconstruct target bit-for-bit and verify exact SHA-256!
+                bool applied = RocketDeltaPatcher.ApplyPatch(oldPath, patchPath, outPath, out string err);
+                Assert.IsTrue(applied, "ApplyPatch must succeed cleanly: " + err);
+                Assert.AreEqual(
+                    RocketDeltaPatcher.ComputeFileSha256Hex(newPath),
+                    RocketDeltaPatcher.ComputeFileSha256Hex(outPath),
+                    "Reconstructed APK must be 100% bit-for-bit identical (preserving APK signature)!");
+
+                // Wrong base file must be cleanly rejected so updater automatically falls back to Full APK!
+                byte[] corruptedBase = (byte[])baseData.Clone();
+                corruptedBase[1024] ^= 0xFF;
+                System.IO.File.WriteAllBytes(wrongBasePath, corruptedBase);
+                bool wrongApplied = RocketDeltaPatcher.ApplyPatch(wrongBasePath, patchPath, outPath, out string wrongErr);
+                Assert.IsFalse(wrongApplied, "Mismatched base SHA-256 must fail safely to trigger Full fallback!");
+                Assert.IsFalse(string.IsNullOrEmpty(wrongErr));
+
+                // Real-world benchmark if local v2.4.1 & v2.4.2 APKs exist in Builds/!
+                string realOldApk = @"d:\tiktik\Builds\BaiNhanPham_Mobile_v2.4.1.apk";
+                string realNewApk = @"d:\tiktik\Builds\BaiNhanPham_Mobile_v2.4.2.apk";
+                if (System.IO.File.Exists(realOldApk) && System.IO.File.Exists(realNewApk))
+                {
+                    string realPatch = System.IO.Path.Combine(tmpDir, "real_v241_v242.rpatch");
+                    string realRebuilt = System.IO.Path.Combine(tmpDir, "real_rebuilt.apk");
+                    long fullApkBytes = new System.IO.FileInfo(realNewApk).Length;
+                    long realPatchBytes = RocketDeltaPatcher.CreatePatch(realOldApk, realNewApk, realPatch);
+                    Assert.Less(realPatchBytes, (long)(fullApkBytes * 0.45),
+                        $"Real Android APK delta ({realPatchBytes / (1024 * 1024.0):F2} MB) must save >55% vs full APK ({fullApkBytes / (1024 * 1024.0):F2} MB)!");
+                    Assert.IsTrue(RocketDeltaPatcher.ApplyPatch(realOldApk, realPatch, realRebuilt, out string realErr), realErr);
+                    Assert.AreEqual(
+                        RocketDeltaPatcher.ComputeFileSha256Hex(realNewApk),
+                        RocketDeltaPatcher.ComputeFileSha256Hex(realRebuilt),
+                        "Real reconstructed Android APK must be 100% bit-for-bit identical to signed APK!");
+                    Debug.Log($"[RPATCH BENCHMARK] Real Android APK v2.4.1->v2.4.2: Full={fullApkBytes / (1024 * 1024.0):F2} MB -> Patch={realPatchBytes / (1024 * 1024.0):F2} MB (Saved {(1.0 - (double)realPatchBytes / fullApkBytes) * 100.0:F1}%)");
+                }
+            }
+            finally
+            {
+                try { System.IO.Directory.Delete(tmpDir, true); } catch { }
+            }
+        }
+
+        [Test]
+        public void UpdateLogic_SelectsMatchingSmartPatchForBothWindowsAndAndroid_AndShowsSavingsInModal()
+        {
+            const string mockJson = @"{
+                ""tag_name"": ""v2.5.0"",
+                ""name"": ""Bài Nhân Phẩm v2.5.0"",
+                ""body"": ""• Bản cập nhật lớn 11 tính năng mới!"",
+                ""html_url"": ""https://github.com/Botcut/ghe-ten-lua-12-con-giap/releases/tag/v2.5.0"",
+                ""draft"": false,
+                ""prerelease"": false,
+                ""assets"": [
+                    { ""name"": ""BaiNhanPham_Windows_v2.5.0.zip"", ""browser_download_url"": ""https://example.com/win_full.zip"", ""size"": 81382069 },
+                    { ""name"": ""BaiNhanPham_Windows_Patch_from_v2.4.2_to_v2.5.0.zip"", ""browser_download_url"": ""https://example.com/win_patch.zip"", ""size"": 620000 },
+                    { ""name"": ""BaiNhanPham_Mobile_v2.5.0.apk"", ""browser_download_url"": ""https://example.com/and_full.apk"", ""size"": 62205986 },
+                    { ""name"": ""BaiNhanPham_Mobile_Patch_from_v2.4.2_to_v2.5.0.rpatch"", ""browser_download_url"": ""https://example.com/and_patch.rpatch"", ""size"": 18800000 }
+                ]
+            }";
+
+            // 1. Windows player on v2.4.2 -> selects 0.6 MB Windows Smart Patch (99% saved) while keeping Full fallback!
+            var winInfo = RocketUpdateLogic.ParseGitHubReleaseJson(mockJson, "2.4.2", isAndroid: false);
+            Assert.IsTrue(winInfo.IsNewer);
+            Assert.IsTrue(winInfo.HasSmartPatch);
+            Assert.AreEqual("https://example.com/win_patch.zip", winInfo.PatchDownloadUrl);
+            Assert.AreEqual("https://example.com/win_full.zip", winInfo.DownloadUrl);
+            Assert.GreaterOrEqual(winInfo.SavedPercent, 98);
+
+            // 2. Android player on v2.4.2 -> selects 18.8 MB Android Binary Delta (.rpatch) (~70% saved) + keeps Full APK fallback!
+            var andInfo = RocketUpdateLogic.ParseGitHubReleaseJson(mockJson, "2.4.2", isAndroid: true);
+            Assert.IsTrue(andInfo.IsNewer);
+            Assert.IsTrue(andInfo.HasSmartPatch);
+            Assert.AreEqual("https://example.com/and_patch.rpatch", andInfo.PatchDownloadUrl);
+            Assert.AreEqual("https://example.com/and_full.apk", andInfo.DownloadUrl);
+            Assert.GreaterOrEqual(andInfo.SavedPercent, 65);
+
+            // 3. Older player on v2.4.0 (no matching from_v2.4.0 patch) -> cleanly falls back to Full package!
+            var oldAndInfo = RocketUpdateLogic.ParseGitHubReleaseJson(mockJson, "2.4.0", isAndroid: true);
+            Assert.IsTrue(oldAndInfo.IsNewer);
+            Assert.IsFalse(oldAndInfo.HasSmartPatch);
+            Assert.AreEqual("https://example.com/and_full.apk", oldAndInfo.DownloadUrl);
+
+            // 4. Update Modal displays Smart Patch fast-update button & savings!
+            GameObject go = new GameObject("TestUpdateModalHost");
+            try
+            {
+                var view = go.AddComponent<GheTenLuaGameView>();
+                view.InitializeAll();
+                view.OpenUpdateModal(andInfo);
+                Transform modal = go.transform.Find("GheTenLuaCanvas/UpdateModalOverlay");
+                var dlBtnTxt = modal.GetComponentsInChildren<UnityEngine.UI.Button>(true)
+                    .First(b => b.name == "UpdDownloadBtn").GetComponentInChildren<UnityEngine.UI.Text>().text;
+                Assert.IsTrue(dlBtnTxt.Contains("VÁ NHANH"), "Update modal must display fast-patch button text: " + dlBtnTxt);
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+            }
+        }
     }
 }

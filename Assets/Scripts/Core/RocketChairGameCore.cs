@@ -538,6 +538,38 @@ namespace TikTokBattleChaos.Core
     }
 
     [Serializable]
+    public sealed class RocketRoomRules
+    {
+        public int StartingFuseTurns = 2;       // 1 = Căng thẳng, 2 = Chuẩn
+        public bool HellHazardMode = false;     // x2 mật độ Lửa / Dầu / Cháy Lan
+        public bool QuickMode = false;          // Tốc Chiến: 4 lá khởi đầu, ngòi 1 vòng, nổ siêu nhanh!
+        public float TurnTimerSeconds = 25f;    // 0 = Tắt, 15..45s tự rút/đánh khi AFK
+
+        public static RocketRoomRules Default() => new RocketRoomRules();
+
+        public RocketRoomRules Clone() => new RocketRoomRules
+        {
+            StartingFuseTurns = Mathf.Clamp(StartingFuseTurns, 1, 2),
+            HellHazardMode = HellHazardMode,
+            QuickMode = QuickMode,
+            TurnTimerSeconds = TurnTimerSeconds <= 0.1f ? 0f : Mathf.Clamp(TurnTimerSeconds, 10f, 60f)
+        };
+
+        public int EffectiveStartingFuse => QuickMode ? 1 : Mathf.Clamp(StartingFuseTurns, 1, 2);
+        public int StartingNonDefuseCards => QuickMode ? 3 : 5; // +1 DapLua = 4 (Quick) or 6 (Normal)
+        public float HazardDensityMultiplier => (HellHazardMode ? 1.85f : 1f) * (QuickMode ? 1.35f : 1f);
+    }
+
+    [Serializable]
+    public sealed class RocketMatchAward
+    {
+        public string BadgeTitle;
+        public string PlayerName;
+        public int ZodiacId;
+        public string Detail;
+    }
+
+    [Serializable]
     public sealed class RocketPlayerPublicSnapshot
     {
         public int Id;
@@ -546,6 +578,8 @@ namespace TikTokBattleChaos.Core
         public int ZodiacId;
         public int SeatSlot;
         public bool IsBot;
+        public bool IsDisconnected;
+        public bool AiTakeoverActive;
         public bool IsEliminated;
         public int FuseTurns;
         public int MaxFuseMemory;
@@ -556,6 +590,10 @@ namespace TikTokBattleChaos.Core
         public bool IsShocked;
         public bool IsVisionBlurred;
         public bool IsCurrentTurn;
+        public int CardsPlayed;
+        public int ParachutesUsed;
+        public int TimesShocked;
+        public int AttacksDealt;
     }
 
     [Serializable]
@@ -582,12 +620,19 @@ namespace TikTokBattleChaos.Core
         public int PendingTargetHandCount;
         public int PendingHeavenEyeStep;
         public float ReactionSecondsLeft;
+        public float TurnSecondsLeft;
+        public float TurnTimerLimit;
+        public int RuleFuseTurns;
+        public bool RuleHellMode;
+        public bool RuleQuickMode;
         public int WinnerId;
         public string WinnerName;
         public int WinnerZodiacId;
         public string LastMessage;
         public RocketPlayerPublicSnapshot[] Players;
         public RocketAnimEvent[] RecentEvents;
+        public string[] ActionHistory;
+        public RocketMatchAward[] MatchAwards;
     }
 
     [Serializable]
@@ -614,6 +659,9 @@ namespace TikTokBattleChaos.Core
         public int ZodiacId;
         public int SeatSlot;
         public bool IsBot;
+        public bool IsDisconnected;
+        public bool AiTakeoverActive;
+        public float ReconnectGraceSeconds;
         public bool IsEliminated;
         public int FuseTurns;
         public int FuseStepsRemaining; // Number of player-turn transitions needed to complete 1 full round before fuse ticks!
@@ -622,6 +670,13 @@ namespace TikTokBattleChaos.Core
         public bool IsVisionBlurred;
         public int TurnsRemaining = 1;
         public bool InNormalAttackChain;
+        public int CardsPlayed;
+        public int AttacksDealt;
+        public int ParachutesUsed;
+        public int TimesShocked;
+        public int TimesBlurred;
+        public int TimesIgnited;
+        public int TurnsSurvived;
         public readonly List<RocketCard> Hand = new List<RocketCard>();
 
         public int CountCards(RocketCardType type) => Hand.Count(c => c.Type == type);
@@ -641,12 +696,26 @@ namespace TikTokBattleChaos.Core
         public const int MaxSupportedPlayers = 10;
         public const int DefaultFuseTurns = 2;
         public const float DefaultReactionWindowSeconds = 5.0f;
+        public const float ReconnectGraceDurationSeconds = 15.0f;
 
         private int _maxRoomPlayers = MaxSupportedPlayers;
         public int MaxRoomPlayers
         {
             get => _maxRoomPlayers;
             set => _maxRoomPlayers = Mathf.Clamp(value, MinSupportedPlayers, MaxSupportedPlayers);
+        }
+
+        public RocketRoomRules RoomRules { get; private set; } = new RocketRoomRules();
+        private float _turnTimer;
+        private readonly List<string> _actionHistory = new List<string>();
+        private int _actionSeqCounter;
+        public IReadOnlyList<string> ActionHistory => _actionHistory;
+        public float TurnSecondsLeft => Mathf.Max(0f, _turnTimer);
+
+        public void SetRoomRules(RocketRoomRules rules)
+        {
+            if (rules == null) return;
+            RoomRules = rules.Clone();
         }
 
         public readonly List<RocketPlayerState> Players = new List<RocketPlayerState>();
@@ -729,6 +798,9 @@ namespace TikTokBattleChaos.Core
             DrawPile.Clear();
             DiscardPile.Clear();
             _eventLog.Clear();
+            _actionHistory.Clear();
+            _actionSeqCounter = 0;
+            _turnTimer = 0f;
             ClearInteraction();
             ShockTargetId = -1;
             ShockAttackerId = -1;
@@ -843,6 +915,77 @@ namespace TikTokBattleChaos.Core
             return true;
         }
 
+        /// <summary>
+        /// Marks an online human player as disconnected mid-match instead of instantly killing them:
+        /// keeps their seat alive for 15s reconnect window and lets temporary AI play their turns smoothly!
+        /// </summary>
+        public bool MarkPlayerDisconnected(string clientKey)
+        {
+            RocketPlayerState p = GetPlayerByClientKey(clientKey);
+            if (p == null) return false;
+            if (Phase != RocketGamePhase.Playing)
+                return RemovePlayerByClientKey(clientKey);
+            if (p.IsEliminated) return true;
+
+            p.IsDisconnected = true;
+            p.AiTakeoverActive = false;
+            p.ReconnectGraceSeconds = ReconnectGraceDurationSeconds;
+            LastMessage = $"📡 {p.Name} mất kết nối! Chờ 15s trước khi AI đánh hộ (có thể vào lại bằng tên cũ).";
+            RecordActionLog(LastMessage);
+            return true;
+        }
+
+        public bool HasDisconnectedHumanSeat()
+            => IsPlaying && Players.Any(p => !p.IsBot && !p.IsEliminated && p.IsDisconnected);
+
+        /// <summary>
+        /// Reconnects a returning online player into their disconnected seat (matching DisplayName or sole open disconnected seat).
+        /// </summary>
+        public RocketPlayerState TryReconnectPlayer(string newClientKey, string displayName)
+        {
+            if (!IsPlaying || string.IsNullOrEmpty(newClientKey)) return null;
+            string cleaned = CleanName(displayName);
+            RocketPlayerState match = Players.FirstOrDefault(p =>
+                !p.IsBot && !p.IsEliminated && p.IsDisconnected &&
+                string.Equals(p.Name, cleaned, StringComparison.OrdinalIgnoreCase));
+
+            if (match == null)
+            {
+                var disconnected = Players.Where(p => !p.IsBot && !p.IsEliminated && p.IsDisconnected).ToList();
+                if (disconnected.Count == 1) match = disconnected[0];
+            }
+            if (match == null) return null;
+
+            match.ClientKey = newClientKey;
+            match.IsDisconnected = false;
+            match.AiTakeoverActive = false;
+            match.ReconnectGraceSeconds = 0f;
+            LastMessage = $"✅ {match.Name} đã kết nối lại phòng và tiếp tục cầm bài!";
+            RecordActionLog(LastMessage);
+            return match;
+        }
+
+        public bool TickReconnectGrace(float dt)
+        {
+            if (!IsPlaying) return false;
+            bool changed = false;
+            foreach (RocketPlayerState p in Players)
+            {
+                if (p.IsDisconnected && !p.IsEliminated && !p.AiTakeoverActive)
+                {
+                    p.ReconnectGraceSeconds = Mathf.Max(0f, p.ReconnectGraceSeconds - dt);
+                    if (p.ReconnectGraceSeconds <= 0f)
+                    {
+                        p.AiTakeoverActive = true;
+                        LastMessage = $"🤖 AI đã tạm thời tiếp quản ghế của {p.Name} (vẫn có thể vào lại bất kỳ lúc nào)!";
+                        RecordActionLog(LastMessage);
+                        changed = true;
+                    }
+                }
+            }
+            return changed;
+        }
+
         public void StartNewOfflineMatch(string humanName, int humanZodiacId, int botCount = 3, int? deterministicSeed = null)
         {
             ResetToLobby();
@@ -870,6 +1013,8 @@ namespace TikTokBattleChaos.Core
             DrawPile.Clear();
             DiscardPile.Clear();
             _eventLog.Clear();
+            _actionHistory.Clear();
+            _actionSeqCounter = 0;
             _recentPlayedCards.Clear();
             ClearInteraction();
             ShockTargetId = -1;
@@ -880,26 +1025,40 @@ namespace TikTokBattleChaos.Core
             PlayDirection = 1;
             WinnerId = -1;
 
+            int startFuse = RoomRules != null ? RoomRules.EffectiveStartingFuse : DefaultFuseTurns;
+            int nonDefuseDeal = RoomRules != null ? RoomRules.StartingNonDefuseCards : 5;
+            float hazardMult = RoomRules != null ? RoomRules.HazardDensityMultiplier : 1f;
+
             for (int i = 0; i < Players.Count; i++)
             {
                 RocketPlayerState p = Players[i];
                 p.Id = i;
                 p.SeatSlot = i;
+                p.IsDisconnected = false;
+                p.AiTakeoverActive = false;
+                p.ReconnectGraceSeconds = 0f;
                 p.IsEliminated = false;
                 p.FuseTurns = 0;
                 p.FuseStepsRemaining = 0;
-                p.MaxFuseMemory = DefaultFuseTurns;
+                p.MaxFuseMemory = startFuse;
                 p.IsOiled = false;
                 p.IsVisionBlurred = false;
                 p.TurnsRemaining = 1;
                 p.InNormalAttackChain = false;
+                p.CardsPlayed = 0;
+                p.AttacksDealt = 0;
+                p.ParachutesUsed = 0;
+                p.TimesShocked = 0;
+                p.TimesBlurred = 0;
+                p.TimesIgnited = 0;
+                p.TurnsSurvived = 0;
                 p.Hand.Clear();
             }
 
             BuildBalancedActionDeck(forRefill: false);
             _rng.Shuffle(DrawPile);
 
-            // Deal 1 DapLua + 5 random action cards to every player
+            // Deal 1 DapLua + 5 (or 3 in QuickMode) random action cards to every player
             foreach (RocketPlayerState p in Players)
             {
                 int dapIdx = DrawPile.FindIndex(c => c.Type == RocketCardType.DapLua);
@@ -908,7 +1067,7 @@ namespace TikTokBattleChaos.Core
                     p.Hand.Add(DrawPile[dapIdx]);
                     DrawPile.RemoveAt(dapIdx);
                 }
-                for (int k = 0; k < 5; k++)
+                for (int k = 0; k < nonDefuseDeal; k++)
                 {
                     RocketCard c = PopTopRaw();
                     if (c != null) p.Hand.Add(c);
@@ -916,19 +1075,23 @@ namespace TikTokBattleChaos.Core
             }
 
             // Insert Fire, Oil & Cháy Lan hazards and CSPRNG shuffle!
-            // Keep hazard density consistent (~13%) across 4-player and 5..10-player scaled decks!
             int spreadMult = Players.Count <= 4 ? 1 : (Players.Count <= 7 ? 2 : 3);
-            int hazardCount = Players.Count <= 4 ? Mathf.Max(Players.Count + 2, 4) : (6 * spreadMult);
+            int baseHaz = Players.Count <= 4 ? Mathf.Max(Players.Count + 2, 4) : (6 * spreadMult);
+            int hazardCount = Mathf.Max(baseHaz, Mathf.RoundToInt(baseHaz * hazardMult));
+            int spreadCount = Mathf.Max(3 * spreadMult, Mathf.RoundToInt(3 * spreadMult * hazardMult));
             AddCards(RocketCardType.DotLua, hazardCount);
             AddCards(RocketCardType.DoDau, hazardCount);
-            AddCards(RocketCardType.ChayLan, 3 * spreadMult);
+            AddCards(RocketCardType.ChayLan, spreadCount);
             _rng.Shuffle(DrawPile);
 
             // Randomize starting player fairly in online/real games (deterministic seed keeps 0 for predictable tests)
             CurrentPlayerId = deterministicSeed.HasValue ? 0 : _rng.NextInt(Players.Count);
             Players[CurrentPlayerId].TurnsRemaining = 1;
+            ResetTurnTimer();
             Phase = RocketGamePhase.Playing;
-            LastMessage = $"Ván bắt đầu! {CurrentPlayer.Name} đi lượt đầu tiên ({DrawPile.Count} lá trong chồng rút).";
+            string modeTag = (RoomRules != null && RoomRules.QuickMode) ? " [TỐC CHIẾN]" : ((RoomRules != null && RoomRules.HellHazardMode) ? " [ĐỊA NGỤC]" : "");
+            LastMessage = $"Ván bắt đầu{modeTag}! {CurrentPlayer.Name} đi lượt đầu tiên ({DrawPile.Count} lá trong chồng rút).";
+            RecordActionLog(LastMessage);
             return true;
         }
 
@@ -1055,6 +1218,88 @@ namespace TikTokBattleChaos.Core
             return false;
         }
 
+        private void ResetTurnTimer()
+        {
+            _turnTimer = (RoomRules != null && RoomRules.TurnTimerSeconds > 0.1f)
+                ? RoomRules.TurnTimerSeconds
+                : 0f;
+        }
+
+        /// <summary>
+        /// Ticks the anti-AFK turn countdown. When it reaches 0 for a human player (or pending prompt),
+        /// automatically resolves the prompt / plays a blind card / draws a card so Online rooms never stall!
+        /// Returns true if an automatic action was performed.
+        /// </summary>
+        public bool TickTurnTimer(float dt)
+        {
+            if (!IsPlaying || RoomRules == null || RoomRules.TurnTimerSeconds <= 0.1f) return false;
+            if (ActiveInteraction == RocketInteractionKind.ReactionWindow) return false;
+
+            if (_turnTimer <= 0f) _turnTimer = RoomRules.TurnTimerSeconds;
+            _turnTimer -= dt;
+            if (_turnTimer > 0f) return false;
+
+            return AutoResolveTimedOutAction();
+        }
+
+        public bool AutoResolveTimedOutAction()
+        {
+            if (!IsPlaying) return false;
+            ResetTurnTimer();
+
+            if (ActiveInteraction != RocketInteractionKind.None && ActiveInteraction != RocketInteractionKind.ReactionWindow)
+            {
+                int ownerId = InteractionOwnerId;
+                RocketPlayerState owner = GetPlayer(ownerId);
+                string ownerName = owner != null ? owner.Name : "Người chơi";
+                RecordActionLog($"⏰ Hết giờ! Hệ thống tự xử lý lựa chọn của {ownerName}.");
+                switch (ActiveInteraction)
+                {
+                    case RocketInteractionKind.FireDefusePrompt:
+                        return ResolveDotLua(ownerId, useDefuse: false, insertIndex: 0);
+                    case RocketInteractionKind.BegGiveCard:
+                        if (owner != null && owner.Hand.Count > 0)
+                            return ResolveBegGiveCard(ownerId, PickBotGiftCard(owner).Id);
+                        ClearInteraction(); return true;
+                    case RocketInteractionKind.BlindPickCard:
+                        return ResolveBlindPick(ownerId, 0);
+                    case RocketInteractionKind.InfinityPickCard:
+                        return ResolveInfinityPick(ownerId, _privateReveal.Count > 0 ? _privateReveal[0].Id : -1);
+                    case RocketInteractionKind.HeavenEyeStep:
+                        ClearInteraction(); return true;
+                    case RocketInteractionKind.ButReorder3:
+                        return ResolveButReorder(ownerId, _privateReveal.Select(c => c.Id).ToArray());
+                    case RocketInteractionKind.TreasureBury3:
+                        return ResolveTreasureBury(ownerId, 0);
+                    case RocketInteractionKind.GoldenWagerSelect:
+                        if (owner != null && owner.Hand.Count > 0)
+                            return ResolveGoldenWagerCards(ownerId, new[] { PickBotGiftCard(owner).Id }, out _);
+                        ClearInteraction(); return true;
+                    case RocketInteractionKind.GoldenWagerGuess:
+                        return ResolveGoldenWagerGuess(ownerId, _rng.CoinFlip50());
+                    case RocketInteractionKind.GoldenWagerOpenBowl:
+                        return ResolveGoldenWagerReveal(ownerId);
+                    case RocketInteractionKind.TricksterPickOwn:
+                        if (owner != null && owner.Hand.Count > 0)
+                            return ResolveTricksterPickOwn(ownerId, PickBotGiftCard(owner).Id);
+                        ClearInteraction(); return true;
+                    case RocketInteractionKind.TricksterPickTarget:
+                        return ResolveTricksterPickTarget(ownerId, 0);
+                }
+            }
+
+            RocketPlayerState cur = CurrentPlayer;
+            if (cur == null || cur.IsEliminated) return false;
+            RecordActionLog($"⏰ Hết giờ lượt của {cur.Name} — tự động hành động!");
+
+            if (cur.IsVisionBlurred && cur.Hand.Count > 0 && ShockTargetId != cur.Id)
+            {
+                RocketCard blind = cur.Hand[_rng.NextInt(cur.Hand.Count)];
+                return PlayCard(cur.Id, blind.Id, -1, out _);
+            }
+            return DrawCard(cur.Id, out _);
+        }
+
         // ============================================================
         // PLAYING CARDS & PRIORITY REACTIONS
         // ============================================================
@@ -1171,7 +1416,10 @@ namespace TikTokBattleChaos.Core
                 {
                     actor.Hand.Remove(card);
                     DiscardPile.Add(card);
+                    actor.CardsPlayed++;
+                    ResetTurnTimer();
                     LastMessage = $"😴 {actor.Name} mắt nhắm mắt mở đánh mù trúng [{RocketCardCatalog.DisplayName(card)}] — không có gì xảy ra và mất luôn lá đó! (Đã tỉnh táo!)";
+                    RecordActionLog(LastMessage);
                     if (card.Type == RocketCardType.DungThoiGian)
                         CheckThawedFrozenFire(actor, "đánh mù mất Dừng Thời Gian");
                     return true;
@@ -1318,6 +1566,9 @@ namespace TikTokBattleChaos.Core
 
             actor.Hand.Remove(card);
             DiscardPile.Add(card);
+            actor.CardsPlayed++;
+            if (RocketCardCatalog.Group(card.Type) == RocketCardGroup.Attack) actor.AttacksDealt++;
+            ResetTurnTimer();
             RecordCopyablePlay(actorId, card.Type, card.Variant);
 
             // Check if ANY rival can react (ChanDon or PhanDon) BEFORE animation fires!
@@ -1762,6 +2013,7 @@ namespace TikTokBattleChaos.Core
                     if (effectiveVictim == null) { AdvanceTurnOrNextPlayer(actor); break; }
                     ShockTargetId = effectiveVictim.Id;
                     ShockAttackerId = wasCounterSwapped ? (target != null ? target.Id : actor.Id) : actor.Id;
+                    effectiveVictim.TimesShocked++;
                     LastMessage = wasCounterSwapped
                         ? $"HOÁN ĐỔI THÂN PHẬN! 2 bóng đen quay sang CHÍCH ĐIỆN chính {actor.Name} (50% bốc tiếp)!"
                         : $"2 bóng đen đứng 2 bên ghế CHÍCH ĐIỆN {effectiveVictim.Name} — phải bốc từng lá (50% giật tiếp)!";
@@ -1807,6 +2059,7 @@ namespace TikTokBattleChaos.Core
                     if (sleepVictim == null || sleepVictim.IsEliminated) break;
                     int evTargetId = target != null ? target.Id : sleepVictim.Id;
                     sleepVictim.IsVisionBlurred = true;
+                    sleepVictim.TimesBlurred++;
                     LastMessage = wasCounterSwapped
                         ? $"HOÁN ĐỔI THÂN PHẬN! NGỦ 8 TIẾNG TRONG 1 TIẾNG quay ngược làm {actor.Name} MỜ MẮT — phải đánh mù 1 lá mới tỉnh!"
                         : $"😴 {actor.Name} tung NGỦ 8 TIẾNG TRONG 1 TIẾNG làm {sleepVictim.Name} MỜ TẦM NHÌN — phải đánh mù 1 lá mới hết mờ!";
@@ -2835,6 +3088,8 @@ namespace TikTokBattleChaos.Core
             }
 
             // Spend all combo cards into DiscardPile
+            actor.CardsPlayed += selected.Count;
+            ResetTurnTimer();
             for (int i = 0; i < selected.Count; i++)
             {
                 actor.Hand.Remove(selected[i]);
@@ -3047,6 +3302,7 @@ namespace TikTokBattleChaos.Core
         private void IgniteFuse(RocketPlayerState p)
         {
             p.FuseTurns = p.MaxFuseMemory;
+            p.TimesIgnited++;
             // Fuse ONLY ticks down after 1 full round across all alive players (resists DaoChieu bounce & forced-draw same-turn ticks!)
             p.FuseStepsRemaining = Mathf.Max(2, AliveCount);
         }
@@ -3059,10 +3315,11 @@ namespace TikTokBattleChaos.Core
 
             p.Hand.Remove(chute);
             DiscardPile.Add(chute);
+            p.ParachutesUsed++;
             // Brand new chair & rocket -> FULL RESET (clean of fire, oil, shock & sleep-blur)!
             p.FuseTurns = 0;
             p.FuseStepsRemaining = 0;
-            p.MaxFuseMemory = DefaultFuseTurns;
+            p.MaxFuseMemory = RoomRules != null ? RoomRules.EffectiveStartingFuse : DefaultFuseTurns;
             p.IsOiled = false;
             p.IsVisionBlurred = false;
             if (ShockTargetId == p.Id) { ShockTargetId = -1; ShockAttackerId = -1; }
@@ -3154,6 +3411,8 @@ namespace TikTokBattleChaos.Core
             CurrentPlayerId = next.Id;
             next.TurnsRemaining = turns;
             next.InNormalAttackChain = fromNormalAttack;
+            next.TurnsSurvived++;
+            ResetTurnTimer();
 
             // Advance round step counter for every burning player whenever turn moves to another player
             if (changedPlayer)
@@ -3236,10 +3495,21 @@ namespace TikTokBattleChaos.Core
             _passedReactionPlayers.Clear();
         }
 
+        private void RecordActionLog(string entry)
+        {
+            if (string.IsNullOrWhiteSpace(entry)) return;
+            _actionSeqCounter++;
+            _actionHistory.Add($"#{_actionSeqCounter}  {entry}");
+            if (_actionHistory.Count > 20)
+                _actionHistory.RemoveAt(0);
+        }
+
         private void EmitEvent(RocketAnimEventKind kind, RocketCardType cardType, int cardVariant, int actorId, int targetId,
             string summary, int[] extraTargets = null, int victimZodiac = -1, int victimSeat = -1,
             int randomVariant = 0, int countValue = 0, bool isOilAndPersonFire = false)
         {
+            if (!string.IsNullOrWhiteSpace(summary) && !(kind == RocketAnimEventKind.CardDraw && countValue == 0))
+                RecordActionLog(summary);
             _eventLog.Add(new RocketAnimEvent
             {
                 SeqId = _nextEventSeq++,
@@ -3270,10 +3540,16 @@ namespace TikTokBattleChaos.Core
                 TickReactionTimer(DefaultReactionWindowSeconds);
                 return;
             }
-            if (ActiveInteraction != RocketInteractionKind.None) return;
+            if (ActiveInteraction != RocketInteractionKind.None)
+            {
+                RocketPlayerState owner = GetPlayer(InteractionOwnerId);
+                if (owner != null && (owner.IsBot || owner.AiTakeoverActive))
+                    AutoResolveTimedOutAction();
+                return;
+            }
 
             RocketPlayerState bot = CurrentPlayer;
-            if (bot == null || !bot.IsBot || bot.IsEliminated) return;
+            if (bot == null || (!bot.IsBot && !bot.AiTakeoverActive) || bot.IsEliminated) return;
 
             // During Electric Shock: escape with Cancel/Counter if holding one!
             if (ShockTargetId == bot.Id)
@@ -3498,6 +3774,11 @@ namespace TikTokBattleChaos.Core
                 PendingTargetHandCount = targetHandCount,
                 PendingHeavenEyeStep = _heavenEyeStep,
                 ReactionSecondsLeft = Mathf.Max(0f, _reactionTimer),
+                TurnSecondsLeft = Mathf.Max(0f, _turnTimer),
+                TurnTimerLimit = RoomRules != null ? RoomRules.TurnTimerSeconds : 0f,
+                RuleFuseTurns = RoomRules != null ? RoomRules.EffectiveStartingFuse : DefaultFuseTurns,
+                RuleHellMode = RoomRules != null && RoomRules.HellHazardMode,
+                RuleQuickMode = RoomRules != null && RoomRules.QuickMode,
                 WinnerId = WinnerId,
                 WinnerName = Winner != null ? Winner.Name : string.Empty,
                 WinnerZodiacId = Winner != null ? Winner.ZodiacId : 0,
@@ -3510,6 +3791,8 @@ namespace TikTokBattleChaos.Core
                     ZodiacId = p.ZodiacId,
                     SeatSlot = p.SeatSlot,
                     IsBot = p.IsBot,
+                    IsDisconnected = p.IsDisconnected,
+                    AiTakeoverActive = p.AiTakeoverActive,
                     IsEliminated = p.IsEliminated,
                     FuseTurns = p.FuseTurns,
                     MaxFuseMemory = p.MaxFuseMemory,
@@ -3519,10 +3802,110 @@ namespace TikTokBattleChaos.Core
                     HandCount = p.Hand.Count,
                     IsShocked = ShockTargetId == p.Id,
                     IsVisionBlurred = p.IsVisionBlurred,
-                    IsCurrentTurn = IsPlaying && CurrentPlayerId == p.Id
+                    IsCurrentTurn = IsPlaying && CurrentPlayerId == p.Id,
+                    CardsPlayed = p.CardsPlayed,
+                    ParachutesUsed = p.ParachutesUsed,
+                    TimesShocked = p.TimesShocked,
+                    AttacksDealt = p.AttacksDealt
                 }).ToArray(),
-                RecentEvents = _eventLog.ToArray()
+                RecentEvents = _eventLog.ToArray(),
+                ActionHistory = _actionHistory.ToArray(),
+                MatchAwards = Phase == RocketGamePhase.Finished ? ComputeMatchAwards() : Array.Empty<RocketMatchAward>()
             };
+        }
+
+        public RocketMatchAward[] ComputeMatchAwards()
+        {
+            var awards = new List<RocketMatchAward>();
+            if (Players.Count == 0) return Array.Empty<RocketMatchAward>();
+
+            if (Winner != null)
+            {
+                awards.Add(new RocketMatchAward
+                {
+                    BadgeTitle = "🏆 VUA NHÂN PHẨM",
+                    PlayerName = Winner.Name,
+                    ZodiacId = Winner.ZodiacId,
+                    Detail = $"Sống sót cuối cùng · Đánh {Winner.CardsPlayed} lá · Bung dù {Winner.ParachutesUsed} lần"
+                });
+            }
+
+            RocketPlayerState topChute = Players.OrderByDescending(p => p.ParachutesUsed).FirstOrDefault();
+            if (topChute != null && topChute.ParachutesUsed > 0)
+            {
+                awards.Add(new RocketMatchAward
+                {
+                    BadgeTitle = "🪂 THÁNH NHẢY DÙ",
+                    PlayerName = topChute.Name,
+                    ZodiacId = topChute.ZodiacId,
+                    Detail = $"Thoát chết trên không {topChute.ParachutesUsed} lần bằng Dù Cứu Sinh"
+                });
+            }
+
+            RocketPlayerState topShock = Players.OrderByDescending(p => p.TimesShocked).FirstOrDefault();
+            if (topShock != null && topShock.TimesShocked > 0)
+            {
+                awards.Add(new RocketMatchAward
+                {
+                    BadgeTitle = "⚡ CHÚA NHỌ CHÍCH ĐIỆN",
+                    PlayerName = topShock.Name,
+                    ZodiacId = topShock.ZodiacId,
+                    Detail = $"Bị 2 bóng đen giật điện {topShock.TimesShocked} lần"
+                });
+            }
+
+            RocketPlayerState topAtk = Players.OrderByDescending(p => p.AttacksDealt).FirstOrDefault();
+            if (topAtk != null && topAtk.AttacksDealt > 0)
+            {
+                awards.Add(new RocketMatchAward
+                {
+                    BadgeTitle = "😈 KẺ HỦY DIỆT",
+                    PlayerName = topAtk.Name,
+                    ZodiacId = topAtk.ZodiacId,
+                    Detail = $"Tung {topAtk.AttacksDealt} đòn tấn công vào đối thủ"
+                });
+            }
+
+            RocketPlayerState topIgnite = Players.OrderByDescending(p => p.TimesIgnited).FirstOrDefault();
+            if (topIgnite != null && topIgnite.TimesIgnited > 0 && awards.Count < 4)
+            {
+                awards.Add(new RocketMatchAward
+                {
+                    BadgeTitle = "🔥 TRÙM CHÁY NGÒI",
+                    PlayerName = topIgnite.Name,
+                    ZodiacId = topIgnite.ZodiacId,
+                    Detail = $"Bị châm lửa {topIgnite.TimesIgnited} lần trong ván"
+                });
+            }
+
+            RocketPlayerState topBlur = Players.OrderByDescending(p => p.TimesBlurred).FirstOrDefault();
+            if (topBlur != null && topBlur.TimesBlurred > 0 && awards.Count < 4)
+            {
+                awards.Add(new RocketMatchAward
+                {
+                    BadgeTitle = "😴 NGỦ QUÊN LỐI VỀ",
+                    PlayerName = topBlur.Name,
+                    ZodiacId = topBlur.ZodiacId,
+                    Detail = $"Bị mờ mắt {topBlur.TimesBlurred} lần"
+                });
+            }
+
+            if (awards.Count < 2)
+            {
+                RocketPlayerState topCards = Players.OrderByDescending(p => p.CardsPlayed).FirstOrDefault();
+                if (topCards != null)
+                {
+                    awards.Add(new RocketMatchAward
+                    {
+                        BadgeTitle = "🃏 TAY CHƠI HỆ BÀI",
+                        PlayerName = topCards.Name,
+                        ZodiacId = topCards.ZodiacId,
+                        Detail = $"Chơi tổng cộng {topCards.CardsPlayed} lá bài"
+                    });
+                }
+            }
+
+            return awards.ToArray();
         }
 
         public RocketPrivateSnapshot CreatePrivateSnapshot(int playerId)

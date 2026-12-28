@@ -13,6 +13,138 @@ namespace TikTokBattleChaos.Core
         public const int SampleRate = 12000;
         public const int FrameSamples = 720; // 60ms @ 12kHz
 
+        public const float MinMicGain = 0.5f;
+        public const float MaxMicGain = 4.5f;
+        public const float DefaultMicGain = 2.2f;
+
+        public const float MinPlayerVolume = 0f;
+        public const float MaxPlayerVolume = 2.0f;
+        public const float DefaultPlayerVolume = 1.0f;
+
+        public const float MinNoiseGate = 0f;
+        public const float MaxNoiseGate = 1.0f;
+        public const float DefaultNoiseGate = 0.18f;
+
+        private const float AgcTargetRms = 0.24f;
+        private const float AgcSpeechFloorRms = 0.005f;
+        private const float AgcMaxAutoMultiplier = 2.5f;
+
+        public static float ClampMicGain(float gain) => Mathf.Clamp(gain, MinMicGain, MaxMicGain);
+        public static float ClampPlayerVolume(float volume) => Mathf.Clamp(volume, MinPlayerVolume, MaxPlayerVolume);
+        public static float ClampNoiseGate(float gate) => Mathf.Clamp(gate, MinNoiseGate, MaxNoiseGate);
+
+        /// <summary>
+        /// Broadcast-style microphone preamp DSP:
+        /// 1. High-pass DC offset removal (prevents DC hum/clicks at high boost).
+        /// 2. Optional smooth Automatic Gain Control (AGC) that lifts quiet phone/laptop mics up to ~2.5x.
+        /// 3. User-configurable Mic Gain amplifier (0.5x .. 4.5x).
+        /// 4. Smooth hyperbolic-tangent (tanh) soft-knee limiter so shouting never harshly clips or crackles.
+        /// Returns the post-amplification RMS level (0..1) for VAD and live level meter UI.
+        /// </summary>
+        public static float ApplyMicAmplifier(
+            float[] samples,
+            int offset,
+            int count,
+            float micGain,
+            bool autoBoostEnabled,
+            ref float dcOffset,
+            ref float agcEnvelopeGain,
+            float noiseGate = 0f)
+        {
+            if (samples == null || count <= 0) return 0f;
+            int end = Math.Min(samples.Length, offset + count);
+            if (end <= offset) return 0f;
+
+            float userGain = ClampMicGain(micGain);
+            float clampedGate = ClampNoiseGate(noiseGate);
+            if (agcEnvelopeGain <= 0.1f || float.IsNaN(agcEnvelopeGain))
+                agcEnvelopeGain = 1.0f;
+
+            // 1. Remove DC bias first & measure raw centered speech RMS
+            double rawSumSq = 0.0;
+            int n = end - offset;
+            for (int i = offset; i < end; i++)
+            {
+                float s = samples[i];
+                dcOffset = dcOffset * 0.995f + s * 0.005f;
+                float centered = s - dcOffset;
+                samples[i] = centered;
+                rawSumSq += (double)centered * centered;
+            }
+            float rawRms = (float)Math.Sqrt(rawSumSq / n);
+
+            // 1b. Noise Gate: cleanly suppresses steady background fan / keyboard hum before AGC & gain!
+            float gateFloor = clampedGate * 0.055f;
+            float gateAttenuation = 1.0f;
+            if (gateFloor > 0.0001f && rawRms < gateFloor)
+            {
+                if (rawRms <= gateFloor * 0.65f)
+                {
+                    for (int i = offset; i < end; i++)
+                        samples[i] = 0f;
+                    agcEnvelopeGain = Mathf.Lerp(agcEnvelopeGain, 1.0f, 0.12f);
+                    return 0f;
+                }
+                float t = Mathf.InverseLerp(gateFloor * 0.65f, gateFloor, rawRms);
+                gateAttenuation = t * t;
+            }
+
+            // 2. Smooth Automatic Gain Control (only ramps up during real speech so silence noise doesn't pump)
+            float autoMult = 1.0f;
+            if (autoBoostEnabled)
+            {
+                if (rawRms >= Math.Max(AgcSpeechFloorRms, gateFloor))
+                {
+                    float desiredTotal = AgcTargetRms / rawRms;
+                    float desiredAuto = Mathf.Clamp(desiredTotal / userGain, 1.0f, AgcMaxAutoMultiplier);
+                    // Fast attack when voice gets loud (prevents blast), gentle lift when quiet
+                    float rate = desiredAuto < agcEnvelopeGain ? 0.35f : 0.18f;
+                    agcEnvelopeGain = Mathf.Lerp(agcEnvelopeGain, desiredAuto, rate);
+                }
+                else
+                {
+                    // Gently relax toward neutral 1.15x during silence
+                    agcEnvelopeGain = Mathf.Lerp(agcEnvelopeGain, 1.15f, 0.06f);
+                }
+                autoMult = Mathf.Clamp(agcEnvelopeGain, 1.0f, AgcMaxAutoMultiplier);
+            }
+            else
+            {
+                agcEnvelopeGain = 1.0f;
+            }
+
+            // Cap combined linear gain before soft-limiter so extreme quiet noise isn't overblown
+            float totalGain = Mathf.Clamp(userGain * autoMult, MinMicGain, 7.5f) * gateAttenuation;
+
+            // 3. Amplify + smooth tanh soft-knee limiter (warm broadcast loudness, zero harsh digital clipping!)
+            double outSumSq = 0.0;
+            for (int i = offset; i < end; i++)
+            {
+                float boosted = samples[i] * totalGain;
+                float limited = (float)Math.Tanh(boosted * 1.12f) * 0.96f;
+                samples[i] = limited;
+                outSumSq += (double)limited * limited;
+            }
+
+            return (float)Math.Sqrt(outSumSq / n);
+        }
+
+        /// <summary>
+        /// Applies per-player playback volume scaling.
+        /// Unity's AudioSource.volume clamps at 1.0, so any boost above 100% (1.0 .. 2.0) is applied
+        /// cleanly in PCM space with a smooth tanh soft limiter so quiet teammates sound up to 2x louder!
+        /// </summary>
+        public static void ApplyPlaybackGain(float[] samples, float digitalBoost)
+        {
+            if (samples == null || samples.Length == 0) return;
+            if (digitalBoost <= 1.001f) return;
+            float boost = Mathf.Clamp(digitalBoost, 1.0f, MaxPlayerVolume);
+            for (int i = 0; i < samples.Length; i++)
+            {
+                samples[i] = (float)Math.Tanh(samples[i] * boost) * 0.98f;
+            }
+        }
+
         private static readonly int[] IndexTable =
         {
             -1, -1, -1, -1, 2, 4, 6, 8,

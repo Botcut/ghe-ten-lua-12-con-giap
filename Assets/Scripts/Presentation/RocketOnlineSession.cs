@@ -26,6 +26,52 @@ namespace TikTokBattleChaos.Presentation
         public string Text;
     }
 
+    [Serializable]
+    public sealed class RocketEmoteMessage
+    {
+        public int SenderPlayerId = -1;
+        public string SenderName;
+        public int ZodiacId;
+        public int EmoteId;
+    }
+
+    public readonly struct RocketEmoteDef
+    {
+        public readonly int Id;
+        public readonly string ButtonLabel;
+        public readonly string BubbleText;
+        public readonly ZodiacPose Pose;
+        public readonly Color AccentColor;
+
+        public RocketEmoteDef(int id, string buttonLabel, string bubbleText, ZodiacPose pose, Color accentColor)
+        {
+            Id = id;
+            ButtonLabel = buttonLabel;
+            BubbleText = bubbleText;
+            Pose = pose;
+            AccentColor = accentColor;
+        }
+    }
+
+    public static class RocketEmoteCatalog
+    {
+        public static readonly RocketEmoteDef[] All =
+        {
+            new RocketEmoteDef(0, "Haha!", "Haha! Cà khịa nhẹ thôi!", ZodiacPose.GoofyDance, new Color(0.98f, 0.78f, 0.18f)),
+            new RocketEmoteDef(1, "Dễ ợt", "Tưởng thế nào, dễ ợt!", ZodiacPose.PeaceSign, new Color(0.24f, 0.86f, 0.62f)),
+            new RocketEmoteDef(2, "Xin tha", "Xin tha đi mà, đừng đánh tui!", ZodiacPose.Begging, new Color(0.42f, 0.74f, 0.98f)),
+            new RocketEmoteDef(3, "Cay quá", "Cay thế nhờ, nhớ mặt đó!", ZodiacPose.AngryScowl, new Color(0.96f, 0.34f, 0.28f)),
+            new RocketEmoteDef(4, "Gáy sớm", "Nhân phẩm đỉnh cao!", ZodiacPose.HappyJump, new Color(0.98f, 0.56f, 0.18f)),
+            new RocketEmoteDef(5, "Hú hồn", "Hú hồn chim én, suýt bay màu!", ZodiacPose.CowerFear, new Color(0.76f, 0.48f, 0.98f))
+        };
+
+        public static RocketEmoteDef Get(int emoteId)
+        {
+            int idx = Mathf.Clamp(emoteId, 0, All.Length - 1);
+            return All[idx];
+        }
+    }
+
     /// <summary>
     /// Unified Online + LAN Direct IP + Offline AI session layer for "Ghế Tên Lửa — 12 Con Giáp" v2.0.
     /// - Host runs RocketChairGameEngine authoritatively.
@@ -42,12 +88,15 @@ namespace TikTokBattleChaos.Presentation
         private const string MsgPrivate = "gtl_priv_v2";
         private const string MsgError = "gtl_err_v2";
         private const string MsgChat = "gtl_chat_v2";
+        private const string MsgEmote = "gtl_emote_v2";
         private const string MsgPing = "gtl_ping_v2";
         private const string MsgVoice = "gtl_voice_v2";
         public const int MaxPlayers = RocketChairGameEngine.MaxSupportedPlayers;
         private const ushort DefaultLanPort = 7779;
         private int _roomMaxPlayers = 4;
+        private RocketRoomRules _pendingRules = RocketRoomRules.Default();
         public int RoomMaxPlayers => _engine != null ? _engine.MaxRoomPlayers : _roomMaxPlayers;
+        public RocketRoomRules ActiveRoomRules => _engine != null ? _engine.RoomRules : _pendingRules;
 
         [Serializable]
         private sealed class StateBundlePayload
@@ -76,7 +125,8 @@ namespace TikTokBattleChaos.Presentation
             GoldenWagerGuess,
             GoldenWagerReveal,
             TricksterPickOwn,
-            TricksterPickTarget
+            TricksterPickTarget,
+            SetRoomRules
         }
 
         [Serializable]
@@ -121,14 +171,22 @@ namespace TikTokBattleChaos.Presentation
         public event Action<RocketPrivateSnapshot> PrivateSnapshotReceived;
         public event Action<string> StatusChanged;
         public event Action<RocketChatMessage> ChatReceived;
+        public event Action<RocketEmoteMessage> EmoteReceived;
         public event Action<bool, string> VoiceChanged;
         public event Action<bool, string> VoiceSpeakingChanged;
+        public event Action VoiceSettingsChanged;
 
         public bool IsHost => _host;
         public bool IsOffline => _offline;
         public bool IsConnected => _offline || (_nm != null && _nm.IsListening);
         public string RoomCode => _roomCode;
         public bool IsMicEnabled => _micEnabled;
+        public bool IsLocalSpeaking => _voice != null && _voice.IsLocalSpeaking;
+        public float MicGain => _voice != null ? _voice.MicGain : RocketVoiceCodec.DefaultMicGain;
+        public bool AutoBoostEnabled => _voice == null || _voice.AutoBoostEnabled;
+        public float NoiseGate => _voice != null ? _voice.NoiseGate : RocketVoiceCodec.DefaultNoiseGate;
+        public bool MicTestLoopbackEnabled => _voice != null && _voice.MicTestLoopbackEnabled;
+        public float LocalMicLevel => _voice != null ? _voice.LocalMicLevel : 0f;
         public RocketChairGameEngine HostEngine => _host ? _engine : null;
         public int LocalPlayerId { get; private set; } = 0;
 
@@ -252,12 +310,14 @@ namespace TikTokBattleChaos.Presentation
             if (_engine == null) _engine = new RocketChairGameEngine();
             if (UnityEngine.Application.isPlaying && _nm == null)
                 ConfigureNetwork();
-            if (UnityEngine.Application.isPlaying && _voice == null)
+            if (_voice == null)
             {
                 _voice = gameObject.GetComponent<RocketVoiceChat>() ?? gameObject.AddComponent<RocketVoiceChat>();
+                _voice.LoadAudioPreferences();
                 _voice.EncodedFrameReady += OnLocalVoiceFrameReady;
                 _voice.MicStateChanged += OnLocalMicStateChanged;
                 _voice.SpeakingStateChanged += OnVoiceSpeakingStateChanged;
+                _voice.VoiceSettingsChanged += OnVoiceSettingsChanged;
             }
         }
 
@@ -276,14 +336,16 @@ namespace TikTokBattleChaos.Presentation
 
             if (!_host || _engine == null || !_engine.IsPlaying) return;
 
+            // Tick 15s disconnect grace -> automatic AI takeover!
+            if (_engine.TickReconnectGrace(Time.deltaTime))
+                BroadcastAll();
+
             if (_engine.ActiveInteraction == RocketInteractionKind.ReactionWindow)
             {
                 if (_engine.TickReactionTimer(Time.deltaTime))
                     BroadcastAll();
                 return;
             }
-
-            if (_engine.ActiveInteraction != RocketInteractionKind.None) return;
 
             if (PauseHostBots)
             {
@@ -297,7 +359,27 @@ namespace TikTokBattleChaos.Presentation
                 _pauseBotGuardTimer = 0f;
             }
 
-            if (_engine.CurrentPlayer != null && _engine.CurrentPlayer.IsBot)
+            // Tick turn/interaction timeout timer (auto-draws or auto-resolves AFK player)
+            if (_engine.TickTurnTimer(Time.deltaTime))
+            {
+                _botThinkTimer = 0.72f;
+                BroadcastAll();
+                return;
+            }
+
+            // Drive Bots AND Disconnected Players under Temporary AI Takeover!
+            bool shouldBotAct = false;
+            if (_engine.ActiveInteraction != RocketInteractionKind.None)
+            {
+                RocketPlayerState owner = _engine.GetPlayer(_engine.InteractionOwnerId);
+                shouldBotAct = owner != null && (owner.IsBot || owner.AiTakeoverActive);
+            }
+            else if (_engine.CurrentPlayer != null)
+            {
+                shouldBotAct = _engine.CurrentPlayer.IsBot || _engine.CurrentPlayer.AiTakeoverActive;
+            }
+
+            if (shouldBotAct)
             {
                 _botThinkTimer -= Time.deltaTime;
                 if (_botThinkTimer <= 0f)
@@ -312,7 +394,7 @@ namespace TikTokBattleChaos.Presentation
         // ============================================================
         // SESSION START / JOIN / LEAVE
         // ============================================================
-        public void StartOfflineWithAI(string playerName, int zodiacId, int botCount = 3, int? seed = null)
+        public void StartOfflineWithAI(string playerName, int zodiacId, int botCount = 3, int? seed = null, RocketRoomRules rules = null)
         {
             EnsureInitialized();
             LeaveRoomInternal(silent: true);
@@ -322,6 +404,16 @@ namespace TikTokBattleChaos.Presentation
             _localZodiacId = ((zodiacId % 12) + 12) % 12;
             _roomCode = "OFFLINE";
             _engine = new RocketChairGameEngine();
+            RocketRoomRules applied = rules != null
+                ? rules.Clone()
+                : new RocketRoomRules
+                {
+                    StartingFuseTurns = _pendingRules.StartingFuseTurns,
+                    HellHazardMode = _pendingRules.HellHazardMode,
+                    QuickMode = _pendingRules.QuickMode,
+                    TurnTimerSeconds = 0f
+                };
+            _engine.SetRoomRules(applied);
             _engine.StartNewOfflineMatch(_localName, _localZodiacId, botCount, seed);
             LocalPlayerId = 0;
             _botThinkTimer = 1.0f;
@@ -329,7 +421,7 @@ namespace TikTokBattleChaos.Presentation
             BroadcastAll();
         }
 
-        public async void CreateOnlineRoom(string playerName, int zodiacId, int maxPlayers = 4)
+        public async void CreateOnlineRoom(string playerName, int zodiacId, int maxPlayers = 4, RocketRoomRules rules = null)
         {
             EnsureInitialized();
             if (_busy) return;
@@ -338,6 +430,7 @@ namespace TikTokBattleChaos.Presentation
             _localName = CleanName(playerName);
             _localZodiacId = ((zodiacId % 12) + 12) % 12;
             _roomMaxPlayers = Mathf.Clamp(maxPlayers, RocketChairGameEngine.MinSupportedPlayers, MaxPlayers);
+            if (rules != null) _pendingRules = rules.Clone();
             _busy = true;
             StatusChanged?.Invoke($"Đang tạo phòng Online ({_roomMaxPlayers} người) qua Unity Relay...");
             try
@@ -354,6 +447,7 @@ namespace TikTokBattleChaos.Presentation
                 if (!_nm.StartHost()) throw new InvalidOperationException("Không khởi động được Host.");
                 RegisterMessages();
                 _engine = new RocketChairGameEngine { MaxRoomPlayers = _roomMaxPlayers };
+                _engine.SetRoomRules(_pendingRules);
                 RocketPlayerState p = _engine.AddLobbyPlayer(_nm.LocalClientId.ToString(), _localName, _localZodiacId, false);
                 LocalPlayerId = p != null ? p.Id : 0;
                 string regInfo = string.IsNullOrEmpty(RelayRegion) ? "" : $" [{RelayRegion}]";
@@ -418,7 +512,7 @@ namespace TikTokBattleChaos.Presentation
             finally { _busy = false; }
         }
 
-        public async void CreateLanRoom(string playerName, int zodiacId, int maxPlayers = 4)
+        public async void CreateLanRoom(string playerName, int zodiacId, int maxPlayers = 4, RocketRoomRules rules = null)
         {
             EnsureInitialized();
             if (_busy) return;
@@ -427,6 +521,7 @@ namespace TikTokBattleChaos.Presentation
             _localName = CleanName(playerName);
             _localZodiacId = ((zodiacId % 12) + 12) % 12;
             _roomMaxPlayers = Mathf.Clamp(maxPlayers, RocketChairGameEngine.MinSupportedPlayers, MaxPlayers);
+            if (rules != null) _pendingRules = rules.Clone();
             _transport.SetConnectionData("127.0.0.1", DefaultLanPort, "0.0.0.0");
             _host = true;
             _offline = false;
@@ -440,6 +535,7 @@ namespace TikTokBattleChaos.Presentation
             string lanIp = DetectLocalLanIpv4();
             _roomCode = $"{lanIp}:{DefaultLanPort}";
             _engine = new RocketChairGameEngine { MaxRoomPlayers = _roomMaxPlayers };
+            _engine.SetRoomRules(_pendingRules);
             RocketPlayerState p = _engine.AddLobbyPlayer(_nm.LocalClientId.ToString(), _localName, _localZodiacId, false);
             LocalPlayerId = p != null ? p.Id : 0;
             StatusChanged?.Invoke($"Đã mở phòng LAN ({_roomMaxPlayers} chỗ)! Bạn cùng Wi-Fi nhập [{lanIp}] (cùng máy nhập 127.0.0.1) để vào!");
@@ -498,6 +594,19 @@ namespace TikTokBattleChaos.Presentation
             _engine.MaxRoomPlayers = clamped;
             StatusChanged?.Invoke($"Chủ phòng đã chỉnh giới hạn phòng thành {clamped} người!");
             BroadcastAll();
+            return true;
+        }
+
+        public bool SetRoomRules(RocketRoomRules rules)
+        {
+            if (rules == null) return false;
+            _pendingRules = rules.Clone();
+            if (_host && _engine != null && _engine.Phase == RocketGamePhase.Lobby)
+            {
+                _engine.SetRoomRules(_pendingRules);
+                BroadcastAll();
+                return true;
+            }
             return true;
         }
 
@@ -587,6 +696,29 @@ namespace TikTokBattleChaos.Presentation
             else SendToServer(MsgChat, JsonUtility.ToJson(msg));
         }
 
+        public void SendEmote(int emoteId)
+        {
+            int clamped = Mathf.Clamp(emoteId, 0, RocketEmoteCatalog.All.Length - 1);
+            string senderName = _localName;
+            int senderZodiac = _localZodiacId;
+            if (_host && _engine != null)
+            {
+                RocketPlayerState lp = _engine.GetPlayer(LocalPlayerId);
+                if (lp != null) { senderName = lp.Name; senderZodiac = lp.ZodiacId; }
+            }
+            var msg = new RocketEmoteMessage
+            {
+                SenderPlayerId = LocalPlayerId,
+                SenderName = senderName,
+                ZodiacId = senderZodiac,
+                EmoteId = clamped
+            };
+            if (_offline) { EmoteReceived?.Invoke(msg); return; }
+            if (_nm == null || !_nm.IsListening) return;
+            if (_host) BroadcastEmote(msg);
+            else SendToServer(MsgEmote, JsonUtility.ToJson(msg));
+        }
+
         public void ToggleMic()
         {
             EnsureInitialized();
@@ -596,6 +728,77 @@ namespace TikTokBattleChaos.Presentation
                 return;
             }
             _voice.ToggleMic();
+        }
+
+        public void SetMicGain(float gain)
+        {
+            EnsureInitialized();
+            _voice?.SetMicGain(gain);
+        }
+
+        public void SetAutoBoost(bool enabled)
+        {
+            EnsureInitialized();
+            _voice?.SetAutoBoost(enabled);
+        }
+
+        public void SetNoiseGate(float gate)
+        {
+            EnsureInitialized();
+            _voice?.SetNoiseGate(gate);
+        }
+
+        public void SetMicTestLoopback(bool enabled)
+        {
+            EnsureInitialized();
+            _voice?.SetMicTestLoopback(enabled);
+        }
+
+        public float GetPlayerVoiceVolume(int playerId)
+        {
+            EnsureInitialized();
+            return _voice != null ? _voice.GetPlayerVolume(playerId) : RocketVoiceCodec.DefaultPlayerVolume;
+        }
+
+        public bool IsPlayerVoiceMuted(int playerId)
+        {
+            EnsureInitialized();
+            return _voice != null && _voice.IsPlayerMuted(playerId);
+        }
+
+        public float GetEffectivePlayerVoiceVolume(int playerId)
+        {
+            EnsureInitialized();
+            return _voice != null ? _voice.GetEffectivePlayerVolume(playerId) : RocketVoiceCodec.DefaultPlayerVolume;
+        }
+
+        public void SetPlayerVoiceVolume(int playerId, float volume)
+        {
+            EnsureInitialized();
+            _voice?.SetPlayerVolume(playerId, volume);
+        }
+
+        public void SetPlayerVoiceMuted(int playerId, bool muted)
+        {
+            EnsureInitialized();
+            _voice?.SetPlayerMuted(playerId, muted);
+        }
+
+        public bool IsPlayerVoiceSpeaking(int playerId)
+            => _voice != null && _voice.IsPlayerSpeaking(playerId);
+
+        public float GetPlayerVoiceLevel(int playerId)
+            => _voice != null ? _voice.GetPlayerVoiceLevel(playerId) : 0f;
+
+        public void ResetVoiceMixerSettings()
+        {
+            EnsureInitialized();
+            _voice?.ResetAllAudioSettings();
+        }
+
+        private void OnVoiceSettingsChanged()
+        {
+            VoiceSettingsChanged?.Invoke();
         }
 
         private void OnLocalMicStateChanged(bool on, string status)
@@ -740,6 +943,7 @@ namespace TikTokBattleChaos.Presentation
             cm.RegisterNamedMessageHandler(MsgPrivate, OnClientPrivateMsg);
             cm.RegisterNamedMessageHandler(MsgError, OnClientErrorMsg);
             cm.RegisterNamedMessageHandler(MsgChat, OnChatMsg);
+            cm.RegisterNamedMessageHandler(MsgEmote, OnEmoteMsg);
             cm.RegisterNamedMessageHandler(MsgPing, OnPingMsg);
             cm.RegisterNamedMessageHandler(MsgVoice, OnVoiceMsg);
             _messagesRegistered = true;
@@ -757,6 +961,7 @@ namespace TikTokBattleChaos.Presentation
             cm.UnregisterNamedMessageHandler(MsgPrivate);
             cm.UnregisterNamedMessageHandler(MsgError);
             cm.UnregisterNamedMessageHandler(MsgChat);
+            cm.UnregisterNamedMessageHandler(MsgEmote);
             cm.UnregisterNamedMessageHandler(MsgPing);
             cm.UnregisterNamedMessageHandler(MsgVoice);
         }
@@ -766,6 +971,13 @@ namespace TikTokBattleChaos.Presentation
             if (_host)
             {
                 if (clientId == _nm.LocalClientId) return;
+                // Allow reconnect during an active match if a disconnected human seat exists!
+                if (_engine.Phase == RocketGamePhase.Playing)
+                {
+                    if (!_engine.HasDisconnectedHumanSeat())
+                        _nm.DisconnectClient(clientId);
+                    return;
+                }
                 if (_engine.Phase != RocketGamePhase.Lobby || _engine.Players.Count >= _engine.MaxRoomPlayers)
                 {
                     _nm.DisconnectClient(clientId);
@@ -787,13 +999,16 @@ namespace TikTokBattleChaos.Presentation
         {
             if (_host)
             {
-                _engine.RemovePlayerByClientKey(clientId.ToString());
+                if (_engine != null && _engine.IsPlaying)
+                    _engine.MarkPlayerDisconnected(clientId.ToString());
+                else
+                    _engine?.RemovePlayerByClientKey(clientId.ToString());
                 BroadcastAll();
             }
             else if (clientId == NetworkManager.ServerClientId || clientId == _nm.LocalClientId)
             {
                 _messagesRegistered = false;
-                StatusChanged?.Invoke("Mất kết nối với chủ phòng (hoặc sai mã phòng / bị chặn tường lửa).");
+                StatusChanged?.Invoke("Mất kết nối với chủ phòng! Nhập lại mã phòng với CÙNG TÊN để nối lại ghế.");
             }
         }
 
@@ -827,8 +1042,22 @@ namespace TikTokBattleChaos.Presentation
             switch ((CmdKind)cmd.Kind)
             {
                 case CmdKind.Hello:
-                    ok = _engine.AddLobbyPlayer(clientKey, cmd.DisplayName, cmd.ZodiacId, false) != null;
-                    if (!ok) error = "Phòng đã đầy hoặc ván đã bắt đầu.";
+                    if (_engine.IsPlaying)
+                    {
+                        RocketPlayerState rejoined = _engine.TryReconnectPlayer(clientKey, cmd.DisplayName);
+                        ok = rejoined != null;
+                        if (!ok)
+                        {
+                            error = "Ván đã bắt đầu và không tìm thấy ghế rớt mạng nào để nối lại!";
+                            if (_nm != null && senderNetId != 0 && senderNetId != _nm.LocalClientId)
+                                _nm.DisconnectClient(senderNetId);
+                        }
+                    }
+                    else
+                    {
+                        ok = _engine.AddLobbyPlayer(clientKey, cmd.DisplayName, cmd.ZodiacId, false) != null;
+                        if (!ok) error = "Phòng đã đầy hoặc ván đã bắt đầu.";
+                    }
                     break;
                 case CmdKind.Rename:
                     ok = _engine.RenamePlayer(clientKey, cmd.DisplayName, out error);
@@ -958,6 +1187,40 @@ namespace TikTokBattleChaos.Presentation
             string json = JsonUtility.ToJson(msg);
             foreach (ulong cid in _nm.ConnectedClientsIds)
                 if (cid != _nm.LocalClientId) SendToClient(cid, MsgChat, json);
+        }
+
+        private void BroadcastEmote(RocketEmoteMessage msg)
+        {
+            EmoteReceived?.Invoke(msg);
+            if (_nm == null || !_nm.IsListening || !_host) return;
+            string json = JsonUtility.ToJson(msg);
+            foreach (ulong cid in _nm.ConnectedClientsIds)
+                if (cid != _nm.LocalClientId) SendToClient(cid, MsgEmote, json);
+        }
+
+        private void OnEmoteMsg(ulong senderId, FastBufferReader reader)
+        {
+            reader.ReadValueSafe(out string json);
+            RocketEmoteMessage msg = JsonUtility.FromJson<RocketEmoteMessage>(json);
+            if (msg == null) return;
+            if (_host)
+            {
+                if (_engine != null)
+                {
+                    RocketPlayerState sp = _engine.GetPlayerByClientKey(senderId.ToString());
+                    if (sp != null)
+                    {
+                        msg.SenderPlayerId = sp.Id;
+                        msg.SenderName = sp.Name;
+                        msg.ZodiacId = sp.ZodiacId;
+                    }
+                }
+                BroadcastEmote(msg);
+            }
+            else
+            {
+                EmoteReceived?.Invoke(msg);
+            }
         }
 
         private void OnChatMsg(ulong senderId, FastBufferReader reader)
@@ -1103,6 +1366,7 @@ namespace TikTokBattleChaos.Presentation
                 _voice.EncodedFrameReady -= OnLocalVoiceFrameReady;
                 _voice.MicStateChanged -= OnLocalMicStateChanged;
                 _voice.SpeakingStateChanged -= OnVoiceSpeakingStateChanged;
+                _voice.VoiceSettingsChanged -= OnVoiceSettingsChanged;
             }
             LeaveRoomInternal(silent: true);
             if (_nm != null)

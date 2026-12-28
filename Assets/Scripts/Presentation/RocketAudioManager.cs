@@ -10,25 +10,155 @@ namespace TikTokBattleChaos.Presentation
     /// </summary>
     public sealed class RocketAudioManager : MonoBehaviour
     {
+        private const string PrefBgmVolume = "gtl_audio_bgm_vol_v1";
+        private const string PrefSfxVolume = "gtl_audio_sfx_vol_v1";
+        public const float DefaultBgmVolume = 0.34f;
+        public const float DefaultSfxVolume = 0.90f;
+
         private readonly Dictionary<string, AudioClip> _cache = new Dictionary<string, AudioClip>();
         private AudioSource _sfxSource;
         private AudioSource _foleySource;
         private AudioSource _cinematicSource;
         private AudioSource _ambientSource;
+        private AudioSource _bgmChillSource;
+        private AudioSource _bgmTenseSource;
+        private AudioClip _bgmChillClip;
+        private AudioClip _bgmTenseClip;
+        private bool _prefsLoaded;
+        private float _bgmVolume = DefaultBgmVolume;
+        private float _sfxVolume = DefaultSfxVolume;
+        private bool _bgmDesiredPlaying;
+        private float _bgmTargetTension;
+        private float _bgmCurrentTension;
+        private float _bgmFadeFactor;
+
         public bool IsMuted { get; private set; }
+        public float BgmVolume { get { LoadVolumePrefs(); return _bgmVolume; } }
+        public float SfxVolume { get { LoadVolumePrefs(); return _sfxVolume; } }
+        public float CurrentBgmTension => _bgmCurrentTension;
+        public bool IsBgmPlaying => _bgmDesiredPlaying && !IsMuted && _bgmVolume > 0.001f;
         public System.Action<string, float> OnClipTriggered;
 
-        private void Awake() => EnsureSources();
+        private void Awake()
+        {
+            LoadVolumePrefs();
+            EnsureSources();
+        }
+
+        private void LoadVolumePrefs()
+        {
+            if (_prefsLoaded) return;
+            _prefsLoaded = true;
+            if (UnityEngine.Application.isPlaying)
+            {
+                _bgmVolume = Mathf.Clamp01(PlayerPrefs.GetFloat(PrefBgmVolume, DefaultBgmVolume));
+                _sfxVolume = Mathf.Clamp01(PlayerPrefs.GetFloat(PrefSfxVolume, DefaultSfxVolume));
+            }
+            else
+            {
+                _bgmVolume = DefaultBgmVolume;
+                _sfxVolume = DefaultSfxVolume;
+            }
+        }
+
+        public void SetBgmVolume(float volume)
+        {
+            LoadVolumePrefs();
+            _bgmVolume = Mathf.Clamp01(volume);
+            if (UnityEngine.Application.isPlaying)
+            {
+                PlayerPrefs.SetFloat(PrefBgmVolume, _bgmVolume);
+                PlayerPrefs.Save();
+            }
+            ApplyBgmSourceVolumes();
+        }
+
+        public void SetSfxVolume(float volume)
+        {
+            LoadVolumePrefs();
+            _sfxVolume = Mathf.Clamp01(volume);
+            if (UnityEngine.Application.isPlaying)
+            {
+                PlayerPrefs.SetFloat(PrefSfxVolume, _sfxVolume);
+                PlayerPrefs.Save();
+            }
+            ApplySfxSourceVolumes();
+        }
+
+        private void ApplySfxSourceVolumes()
+        {
+            if (_sfxSource != null) _sfxSource.volume = 0.88f * _sfxVolume;
+            if (_foleySource != null) _foleySource.volume = 0.90f * _sfxVolume;
+            if (_cinematicSource != null) _cinematicSource.volume = 0.92f * _sfxVolume;
+            if (_ambientSource != null) _ambientSource.volume = 0.78f * _sfxVolume;
+        }
+
+        private void ApplyBgmSourceVolumes()
+        {
+            float master = IsMuted ? 0f : _bgmVolume * _bgmFadeFactor;
+            if (_bgmChillSource != null)
+                _bgmChillSource.volume = master * (1f - _bgmCurrentTension) * 0.65f;
+            if (_bgmTenseSource != null)
+                _bgmTenseSource.volume = master * _bgmCurrentTension * 0.72f;
+        }
+
+        /// <summary>
+        /// Controls dynamic 2-layer party BGM (0.0 = Chill Groove, 1.0 = High-Tension Finale).
+        /// Cross-fades smoothly in Update() without audio clicks.
+        /// </summary>
+        public void SetBgmMode(bool playing, float tension01)
+        {
+            LoadVolumePrefs();
+            _bgmDesiredPlaying = playing;
+            _bgmTargetTension = Mathf.Clamp01(tension01);
+            if (!UnityEngine.Application.isPlaying)
+            {
+                _bgmCurrentTension = _bgmTargetTension;
+                _bgmFadeFactor = playing ? 1f : 0f;
+                return;
+            }
+
+            EnsureSources();
+            if (playing && !IsMuted && _bgmVolume > 0.001f)
+            {
+                EnsureBgmClips();
+                if (_bgmChillSource != null && !_bgmChillSource.isPlaying) _bgmChillSource.Play();
+                if (_bgmTenseSource != null && !_bgmTenseSource.isPlaying) _bgmTenseSource.Play();
+            }
+            ApplyBgmSourceVolumes();
+        }
+
+        private void Update()
+        {
+            if (!UnityEngine.Application.isPlaying) return;
+            float dt = Time.unscaledDeltaTime;
+            float targetFade = (_bgmDesiredPlaying && !IsMuted && _bgmVolume > 0.001f) ? 1f : 0f;
+            _bgmFadeFactor = Mathf.MoveTowards(_bgmFadeFactor, targetFade, dt * 1.4f);
+            _bgmCurrentTension = Mathf.MoveTowards(_bgmCurrentTension, _bgmTargetTension, dt * 0.85f);
+            ApplyBgmSourceVolumes();
+
+            if (_bgmFadeFactor <= 0.001f)
+            {
+                if (_bgmChillSource != null && _bgmChillSource.isPlaying) _bgmChillSource.Pause();
+                if (_bgmTenseSource != null && _bgmTenseSource.isPlaying) _bgmTenseSource.Pause();
+            }
+            else if (_bgmDesiredPlaying && !IsMuted && _bgmVolume > 0.001f)
+            {
+                EnsureBgmClips();
+                if (_bgmChillSource != null && !_bgmChillSource.isPlaying) _bgmChillSource.Play();
+                if (_bgmTenseSource != null && !_bgmTenseSource.isPlaying) _bgmTenseSource.Play();
+            }
+        }
 
         public void EnsureSources()
         {
+            LoadVolumePrefs();
             if (_sfxSource == null)
             {
                 _sfxSource = gameObject.AddComponent<AudioSource>();
                 _sfxSource.playOnAwake = false;
                 _sfxSource.loop = false;
                 _sfxSource.spatialBlend = 0f;
-                _sfxSource.volume = 0.88f;
             }
             if (_foleySource == null)
             {
@@ -36,7 +166,6 @@ namespace TikTokBattleChaos.Presentation
                 _foleySource.playOnAwake = false;
                 _foleySource.loop = false;
                 _foleySource.spatialBlend = 0f;
-                _foleySource.volume = 0.90f;
             }
             if (_cinematicSource == null)
             {
@@ -44,7 +173,6 @@ namespace TikTokBattleChaos.Presentation
                 _cinematicSource.playOnAwake = false;
                 _cinematicSource.loop = false;
                 _cinematicSource.spatialBlend = 0f;
-                _cinematicSource.volume = 0.92f;
             }
             if (_ambientSource == null)
             {
@@ -52,8 +180,111 @@ namespace TikTokBattleChaos.Presentation
                 _ambientSource.playOnAwake = false;
                 _ambientSource.loop = false;
                 _ambientSource.spatialBlend = 0f;
-                _ambientSource.volume = 0.78f;
             }
+            if (_bgmChillSource == null)
+            {
+                _bgmChillSource = gameObject.AddComponent<AudioSource>();
+                _bgmChillSource.playOnAwake = false;
+                _bgmChillSource.loop = true;
+                _bgmChillSource.spatialBlend = 0f;
+                _bgmChillSource.priority = 180;
+                _bgmChillSource.volume = 0f;
+            }
+            if (_bgmTenseSource == null)
+            {
+                _bgmTenseSource = gameObject.AddComponent<AudioSource>();
+                _bgmTenseSource.playOnAwake = false;
+                _bgmTenseSource.loop = true;
+                _bgmTenseSource.spatialBlend = 0f;
+                _bgmTenseSource.priority = 180;
+                _bgmTenseSource.volume = 0f;
+            }
+            ApplySfxSourceVolumes();
+            ApplyBgmSourceVolumes();
+        }
+
+        private void EnsureBgmClips()
+        {
+            if (_bgmChillClip == null)
+            {
+                _bgmChillClip = BuildPartyBgmClip(tense: false);
+                if (_bgmChillSource != null) _bgmChillSource.clip = _bgmChillClip;
+            }
+            if (_bgmTenseClip == null)
+            {
+                _bgmTenseClip = BuildPartyBgmClip(tense: true);
+                if (_bgmTenseSource != null) _bgmTenseSource.clip = _bgmTenseClip;
+            }
+        }
+
+        private static AudioClip BuildPartyBgmClip(bool tense)
+        {
+            const int sr = 22050;
+            float bpm = tense ? 136f : 112f;
+            int beats = 16; // 4 bars, seamless harmonic loop
+            float duration = beats * (60f / bpm);
+            int totalSamples = Mathf.RoundToInt(sr * duration);
+            float[] data = new float[totalSamples];
+
+            // Warm C-major / A-minor party progression vs D-minor tension progression
+            float[] bassHz = tense
+                ? new[] { 146.83f, 146.83f, 130.81f, 116.54f } // Dm -> Dm -> C -> Bb
+                : new[] { 130.81f, 164.81f, 174.61f, 196.00f }; // C -> E -> F -> G
+            float[] arpHz = tense
+                ? new[] { 293.66f, 349.23f, 440.00f, 523.25f, 440.00f, 349.23f, 329.63f, 293.66f }
+                : new[] { 261.63f, 329.63f, 392.00f, 523.25f, 392.00f, 329.63f, 293.66f, 392.00f };
+
+            float beatLen = 60f / bpm;
+            float eighthLen = beatLen * 0.5f;
+            uint rng = tense ? 918273u : 412345u;
+
+            for (int i = 0; i < totalSamples; i++)
+            {
+                float t = (float)i / sr;
+                int bar = Mathf.Min(3, (int)(t / (beatLen * 4f)));
+                float beatPos = (t % beatLen) / beatLen;
+                float eighthPos = (t % eighthLen) / eighthLen;
+                int eighthIdx = (int)(t / eighthLen) % arpHz.Length;
+
+                // Soft warm bass pulse
+                float bassEnv = Mathf.Exp(-beatPos * (tense ? 4.8f : 3.2f));
+                float bFreq = bassHz[bar];
+                float bass = (Mathf.Sin(2f * Mathf.PI * bFreq * t) * 0.72f +
+                              Mathf.Sin(2f * Mathf.PI * bFreq * 2f * t) * 0.22f) * bassEnv * (tense ? 0.34f : 0.26f);
+
+                // Playful marimba / plucky synth lead
+                float noteEnv = Mathf.Exp(-eighthPos * (tense ? 7.0f : 5.5f)) * Mathf.Clamp01(eighthPos * 28f);
+                float aFreq = arpHz[eighthIdx] * (tense && (bar == 3) ? 1.0595f : 1f);
+                float lead = (Mathf.Sin(2f * Mathf.PI * aFreq * t) * 0.78f +
+                              Mathf.Sin(2f * Mathf.PI * aFreq * 3f * t) * (tense ? 0.16f : 0.08f)) * noteEnv * (tense ? 0.20f : 0.17f);
+
+                // Subtle soft kick on beats 0, 2 (or every beat in tense mode)
+                float kick = 0f;
+                int beatNum = (int)(t / beatLen);
+                if (tense || (beatNum % 2 == 0))
+                {
+                    float kEnv = Mathf.Exp(-beatPos * 16f);
+                    float kFreq = Mathf.Lerp(115f, 44f, Mathf.Clamp01(beatPos * 6f));
+                    kick = Mathf.Sin(2f * Mathf.PI * kFreq * beatPos * beatLen) * kEnv * (tense ? 0.24f : 0.14f);
+                }
+
+                // Soft hi-hat tick on off-beats
+                rng = rng * 1664525u + 1013904223u;
+                float white = ((rng & 0xFFFF) / 32768f) - 1f;
+                float hatEnv = Mathf.Exp(-eighthPos * 26f);
+                float hat = white * hatEnv * (tense ? 0.055f : 0.025f);
+
+                // Seamless loop fade at extreme edges (20ms)
+                float edgeFade = 1f;
+                if (i < 440) edgeFade = i / 440f;
+                else if (i > totalSamples - 440) edgeFade = (totalSamples - i) / 440f;
+
+                data[i] = Mathf.Clamp((bass + lead + kick + hat) * edgeFade, -0.85f, 0.85f);
+            }
+
+            AudioClip clip = AudioClip.Create(tense ? "PartyBgm_Tense" : "PartyBgm_Chill", totalSamples, 1, sr, false);
+            clip.SetData(data, 0);
+            return clip;
         }
 
         public void SetMuted(bool muted)
@@ -65,7 +296,10 @@ namespace TikTokBattleChaos.Presentation
                 if (_foleySource != null) _foleySource.Stop();
                 if (_cinematicSource != null) _cinematicSource.Stop();
                 if (_ambientSource != null) _ambientSource.Stop();
+                if (_bgmChillSource != null) _bgmChillSource.Pause();
+                if (_bgmTenseSource != null) _bgmTenseSource.Pause();
             }
+            ApplyBgmSourceVolumes();
         }
 
         /// <summary>Plays a micro-detail YouTube foley layer on a dedicated channel so multi-stage SFX overlap naturally without cutting off main SFX.</summary>
@@ -158,6 +392,19 @@ namespace TikTokBattleChaos.Presentation
                 case RocketCardType.DungThoiGian: Play("time_rewind", 0.98f); break;
                 case RocketCardType.GuongNhanBan: Play("water_ripple_mirror", 0.96f); break;
                 case RocketCardType.Ngu8TiengTrong1Tieng: Play("clock_tick_fast", 0.96f); break;
+            }
+        }
+
+        public void PlayEmoteSfx(int emoteId)
+        {
+            switch (emoteId)
+            {
+                case 0: Play("goofy_boing", 0.85f, 1.06f); break;     // Haha / Cà khịa
+                case 1: Play("whistle_skip", 0.85f, 1.02f); break;    // Tưởng thế nào / Khinh bỉ
+                case 2: Play("cartoon_run", 0.88f, 1.0f); break;      // Run quá / Xin tha
+                case 3: Play("electric_zap", 0.82f, 1.15f); break;    // Cay cú / Tức
+                case 4: Play("peek_chime", 0.88f, 1.08f); break;      // Gáy sớm / Đỉnh cao
+                default: Play("fuse_ignite", 0.82f, 1.12f); break;    // Hú hồn / Cháy quá!
             }
         }
 

@@ -50,6 +50,11 @@ namespace TikTokBattleChaos.Presentation
         private GameObject _badgeRoot;
         private TextMesh _nameTag;
         private GameObject _nameTagRoot;
+        private Transform _voiceRingRoot;
+        private GameObject _voiceWaveBadgeRoot;
+        private TextMesh _voiceWaveBadge;
+        private bool _isVoiceSpeaking;
+        private float _voicePulseTime;
 
         private Vector3[] _fusePath;
         private readonly List<Transform> _fuseSegments = new List<Transform>();
@@ -85,6 +90,7 @@ namespace TikTokBattleChaos.Presentation
         public Transform RocketPack => _rocketBody;
         public ZodiacPlushAnimator PlushAnimator => _plushAnimator;
         public Vector3 FuseTipWorldPosition => _fuseSparkPivot != null ? _fuseSparkPivot.position : transform.position + Vector3.up;
+        public bool IsVoiceSpeaking => _isVoiceSpeaking;
 
         public void SetPoseOverride(ZodiacPose pose, float intensity = 1f, bool resetTime = false)
         {
@@ -342,6 +348,25 @@ namespace TikTokBattleChaos.Presentation
 
             if (_badgeRoot != null && _badgeRoot.activeSelf && Camera.main != null)
                 _badgeRoot.transform.rotation = Quaternion.LookRotation(_badgeRoot.transform.position - Camera.main.transform.position);
+
+            if (_isVoiceSpeaking)
+            {
+                _voicePulseTime += Time.unscaledDeltaTime;
+                float wave = 0.5f + 0.5f * Mathf.Sin(_voicePulseTime * 11f);
+                if (_voiceRingRoot != null && _voiceRingRoot.gameObject.activeSelf)
+                {
+                    float s = Mathf.Lerp(0.94f, 1.18f, wave);
+                    _voiceRingRoot.localScale = new Vector3(s, 1f, s);
+                    _voiceRingRoot.localRotation = Quaternion.Euler(0f, _voicePulseTime * 95f, 0f);
+                }
+                if (_voiceWaveBadgeRoot != null && _voiceWaveBadgeRoot.activeSelf)
+                {
+                    float bs = Mathf.Lerp(0.95f, 1.16f, wave);
+                    _voiceWaveBadgeRoot.transform.localScale = Vector3.one * bs;
+                    if (Camera.main != null)
+                        _voiceWaveBadgeRoot.transform.rotation = Quaternion.LookRotation(_voiceWaveBadgeRoot.transform.position - Camera.main.transform.position);
+                }
+            }
         }
 
         private void LateUpdate()
@@ -461,6 +486,8 @@ namespace TikTokBattleChaos.Presentation
                 _badgeRoot.transform.rotation = Quaternion.LookRotation(_badgeRoot.transform.position - cam.transform.position);
             if (_nameTagRoot != null)
                 _nameTagRoot.transform.rotation = Quaternion.LookRotation(_nameTagRoot.transform.position - cam.transform.position);
+            if (_voiceWaveBadgeRoot != null)
+                _voiceWaveBadgeRoot.transform.rotation = Quaternion.LookRotation(_voiceWaveBadgeRoot.transform.position - cam.transform.position);
         }
 
         public void Clear()
@@ -764,6 +791,44 @@ namespace TikTokBattleChaos.Presentation
             _nameTag.fontStyle = FontStyle.Bold;
             _nameTag.color = new Color(1f, 0.96f, 0.86f);
             _nameTagRoot.SetActive(false);
+
+            // 3D Glowing Voice Speaking Halo + Floating Sound-Wave Badge above nameplate!
+            _voiceRingRoot = new GameObject("VoiceSpeakingRing").transform;
+            _voiceRingRoot.SetParent(parent, false);
+            _voiceRingRoot.localPosition = new Vector3(0f, 2.32f, 0.10f);
+            Mesh haloMesh = CreateTorusMesh(0.54f, 0.045f, 28, 10);
+            _meshes.Add(haloMesh);
+            GameObject haloObj = new GameObject("HaloTorus");
+            haloObj.transform.SetParent(_voiceRingRoot, false);
+            haloObj.AddComponent<MeshFilter>().sharedMesh = haloMesh;
+            haloObj.AddComponent<MeshRenderer>().sharedMaterial = GetMat(new Color(0.18f, 0.96f, 0.56f), 0f, unlit: true);
+            _voiceRingRoot.gameObject.SetActive(false);
+
+            _voiceWaveBadgeRoot = new GameObject("VoiceWaveBadge");
+            _voiceWaveBadgeRoot.transform.SetParent(parent, false);
+            _voiceWaveBadgeRoot.transform.localPosition = new Vector3(0f, 2.88f, 0.16f);
+            _voiceWaveBadge = _voiceWaveBadgeRoot.AddComponent<TextMesh>();
+            _voiceWaveBadge.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            _voiceWaveBadge.fontSize = 44;
+            _voiceWaveBadge.characterSize = 0.028f;
+            _voiceWaveBadge.anchor = TextAnchor.MiddleCenter;
+            _voiceWaveBadge.alignment = TextAlignment.Center;
+            _voiceWaveBadge.fontStyle = FontStyle.Bold;
+            _voiceWaveBadge.color = new Color(0.24f, 0.98f, 0.60f);
+            _voiceWaveBadge.text = "(( MIC ))";
+            _voiceWaveBadgeRoot.SetActive(false);
+        }
+
+        public void SetVoiceSpeaking(bool speaking)
+        {
+            if (_isVoiceSpeaking == speaking &&
+                (_voiceRingRoot == null || _voiceRingRoot.gameObject.activeSelf == speaking))
+                return;
+            _isVoiceSpeaking = speaking;
+            if (!speaking) _voicePulseTime = 0f;
+            if (_voiceRingRoot != null) _voiceRingRoot.gameObject.SetActive(speaking);
+            if (_voiceWaveBadgeRoot != null) _voiceWaveBadgeRoot.gameObject.SetActive(speaking);
+            if (speaking && Camera.main != null) FaceBadgeToward(Camera.main);
         }
 
         public void SetPlayerNameTag(string playerName, bool visible, bool highlightTurn = false)

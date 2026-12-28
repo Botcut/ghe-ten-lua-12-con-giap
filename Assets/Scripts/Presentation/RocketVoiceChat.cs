@@ -20,9 +20,13 @@ namespace TikTokBattleChaos.Presentation
         private const int PlaybackRingSec = 2;
         private const int PlaybackRingSamples = SampleRate * PlaybackRingSec;
         private const int JitterLeadSamples = FrameSamples * 2; // 120ms smooth jitter buffer
-        private const float VadThresholdRms = 0.011f;
-        private const float VadHangoverSeconds = 0.34f;
+        private const float VadThresholdRms = 0.014f;
+        private const float VadHangoverSeconds = 0.36f;
         private const float RemoteIdleStopSeconds = 0.85f;
+        private const string PrefMicGain = "gtl_voice_mic_gain_v1";
+        private const string PrefAutoBoost = "gtl_voice_auto_boost_v1";
+        private const string PrefNoiseGate = "gtl_voice_noise_gate_v1";
+        private const int LoopbackSpeakerId = -999;
 
         private sealed class RemoteSpeaker
         {
@@ -35,15 +39,22 @@ namespace TikTokBattleChaos.Presentation
             public int LastClearPos;
             public float LastPacketTime;
             public float LastVoiceTime;
+            public float CurrentLevel;
         }
 
         public event Action<byte[]> EncodedFrameReady;
         public event Action<bool, string> MicStateChanged;
         public event Action<bool, string> SpeakingStateChanged; // (localSpeaking, activeSpeakerLabel)
+        public event Action VoiceSettingsChanged;
 
         public bool IsMicEnabled => _micActive;
         public bool IsLocalSpeaking => _localSpeaking;
         public string ActiveSpeakerLabel => _activeSpeakerLabel;
+        public float MicGain => _micGain;
+        public bool AutoBoostEnabled => _autoBoostEnabled;
+        public float NoiseGate => _noiseGate;
+        public bool MicTestLoopbackEnabled => _micTestLoopbackEnabled;
+        public float LocalMicLevel => _localMicLevel;
 
         private AudioClip _micClip;
         private string _micDevice;
@@ -53,10 +64,183 @@ namespace TikTokBattleChaos.Presentation
         private float _vadHangoverTimer;
         private bool _localSpeaking;
         private float _dcOffset;
+        private float _agcEnvelopeGain = 1.0f;
+        private float _micGain = RocketVoiceCodec.DefaultMicGain;
+        private bool _autoBoostEnabled = true;
+        private float _noiseGate = RocketVoiceCodec.DefaultNoiseGate;
+        private bool _micTestLoopbackEnabled;
+        private float _localMicLevel;
+        private bool _prefsLoaded;
         private string _activeSpeakerLabel = string.Empty;
         private readonly float[] _readBuf = new float[FrameSamples];
         private readonly float[] _zeroBuf = new float[2048];
         private readonly Dictionary<int, RemoteSpeaker> _speakers = new Dictionary<int, RemoteSpeaker>();
+        private readonly Dictionary<int, float> _playerVolumes = new Dictionary<int, float>();
+        private readonly HashSet<int> _mutedPlayers = new HashSet<int>();
+
+        private void Awake()
+        {
+            LoadAudioPreferences();
+        }
+
+        public void LoadAudioPreferences()
+        {
+            if (_prefsLoaded) return;
+            _prefsLoaded = true;
+            if (UnityEngine.Application.isPlaying)
+            {
+                _micGain = RocketVoiceCodec.ClampMicGain(PlayerPrefs.GetFloat(PrefMicGain, RocketVoiceCodec.DefaultMicGain));
+                _autoBoostEnabled = PlayerPrefs.GetInt(PrefAutoBoost, 1) != 0;
+                _noiseGate = RocketVoiceCodec.ClampNoiseGate(PlayerPrefs.GetFloat(PrefNoiseGate, RocketVoiceCodec.DefaultNoiseGate));
+            }
+            else
+            {
+                _micGain = RocketVoiceCodec.DefaultMicGain;
+                _autoBoostEnabled = true;
+                _noiseGate = RocketVoiceCodec.DefaultNoiseGate;
+            }
+        }
+
+        public void SetMicGain(float gain)
+        {
+            LoadAudioPreferences();
+            float clamped = RocketVoiceCodec.ClampMicGain(gain);
+            if (Mathf.Approximately(_micGain, clamped)) return;
+            _micGain = clamped;
+            if (UnityEngine.Application.isPlaying)
+            {
+                PlayerPrefs.SetFloat(PrefMicGain, _micGain);
+                PlayerPrefs.Save();
+            }
+            VoiceSettingsChanged?.Invoke();
+        }
+
+        public void SetAutoBoost(bool enabled)
+        {
+            LoadAudioPreferences();
+            if (_autoBoostEnabled == enabled) return;
+            _autoBoostEnabled = enabled;
+            if (!enabled) _agcEnvelopeGain = 1.0f;
+            if (UnityEngine.Application.isPlaying)
+            {
+                PlayerPrefs.SetInt(PrefAutoBoost, _autoBoostEnabled ? 1 : 0);
+                PlayerPrefs.Save();
+            }
+            VoiceSettingsChanged?.Invoke();
+        }
+
+        public void SetNoiseGate(float gate)
+        {
+            LoadAudioPreferences();
+            float clamped = RocketVoiceCodec.ClampNoiseGate(gate);
+            if (Mathf.Approximately(_noiseGate, clamped)) return;
+            _noiseGate = clamped;
+            if (UnityEngine.Application.isPlaying)
+            {
+                PlayerPrefs.SetFloat(PrefNoiseGate, _noiseGate);
+                PlayerPrefs.Save();
+            }
+            VoiceSettingsChanged?.Invoke();
+        }
+
+        public void SetMicTestLoopback(bool enabled)
+        {
+            if (_micTestLoopbackEnabled == enabled) return;
+            _micTestLoopbackEnabled = enabled;
+            if (enabled)
+            {
+                if (!_micActive && !_awaitingPermission && UnityEngine.Application.isPlaying)
+                    StartMic();
+            }
+            else
+            {
+                StopLoopbackSpeaker();
+            }
+            VoiceSettingsChanged?.Invoke();
+        }
+
+        private void StopLoopbackSpeaker()
+        {
+            if (_speakers.TryGetValue(LoopbackSpeakerId, out RemoteSpeaker sp))
+            {
+                if (sp.Source != null) sp.Source.Stop();
+            }
+        }
+
+        public float GetPlayerVolume(int speakerId)
+        {
+            return _playerVolumes.TryGetValue(speakerId, out float v)
+                ? RocketVoiceCodec.ClampPlayerVolume(v)
+                : RocketVoiceCodec.DefaultPlayerVolume;
+        }
+
+        public bool IsPlayerMuted(int speakerId) => _mutedPlayers.Contains(speakerId);
+
+        public float GetEffectivePlayerVolume(int speakerId)
+            => _mutedPlayers.Contains(speakerId) ? 0f : GetPlayerVolume(speakerId);
+
+        public void SetPlayerVolume(int speakerId, float volume)
+        {
+            float clamped = RocketVoiceCodec.ClampPlayerVolume(volume);
+            _playerVolumes[speakerId] = clamped;
+            if (clamped > 0.001f && _mutedPlayers.Contains(speakerId))
+                _mutedPlayers.Remove(speakerId);
+            ApplySpeakerAudioSourceVolume(speakerId);
+            VoiceSettingsChanged?.Invoke();
+        }
+
+        public void SetPlayerMuted(int speakerId, bool muted)
+        {
+            if (muted) _mutedPlayers.Add(speakerId);
+            else _mutedPlayers.Remove(speakerId);
+            ApplySpeakerAudioSourceVolume(speakerId);
+            VoiceSettingsChanged?.Invoke();
+        }
+
+        public bool IsPlayerSpeaking(int speakerId)
+        {
+            if (_speakers.TryGetValue(speakerId, out RemoteSpeaker sp) && sp.Source != null)
+                return sp.Source.isPlaying && (Time.unscaledTime - sp.LastVoiceTime) < 0.65f;
+            return false;
+        }
+
+        public float GetPlayerVoiceLevel(int speakerId)
+        {
+            if (_speakers.TryGetValue(speakerId, out RemoteSpeaker sp))
+                return IsPlayerSpeaking(speakerId) ? sp.CurrentLevel : 0f;
+            return 0f;
+        }
+
+        public void ResetAllAudioSettings()
+        {
+            _micGain = RocketVoiceCodec.DefaultMicGain;
+            _autoBoostEnabled = true;
+            _noiseGate = RocketVoiceCodec.DefaultNoiseGate;
+            _micTestLoopbackEnabled = false;
+            StopLoopbackSpeaker();
+            _agcEnvelopeGain = 1.0f;
+            _playerVolumes.Clear();
+            _mutedPlayers.Clear();
+            foreach (var kv in _speakers)
+                ApplySpeakerAudioSourceVolume(kv.Key);
+            if (UnityEngine.Application.isPlaying)
+            {
+                PlayerPrefs.SetFloat(PrefMicGain, _micGain);
+                PlayerPrefs.SetInt(PrefAutoBoost, 1);
+                PlayerPrefs.SetFloat(PrefNoiseGate, _noiseGate);
+                PlayerPrefs.Save();
+            }
+            VoiceSettingsChanged?.Invoke();
+        }
+
+        private void ApplySpeakerAudioSourceVolume(int speakerId)
+        {
+            if (_speakers.TryGetValue(speakerId, out RemoteSpeaker sp) && sp.Source != null)
+            {
+                float eff = GetEffectivePlayerVolume(speakerId);
+                sp.Source.volume = Mathf.Clamp01(eff);
+            }
+        }
 
         public void ToggleMic()
         {
@@ -128,8 +312,11 @@ namespace TikTokBattleChaos.Presentation
                 _micLastReadPos = 0;
                 _vadHangoverTimer = 0f;
                 _dcOffset = 0f;
+                _agcEnvelopeGain = 1.0f;
+                _localMicLevel = 0f;
+                LoadAudioPreferences();
                 _micActive = true;
-                MicStateChanged?.Invoke(true, "Mic: BẬT (đang sẵn sàng nói)");
+                MicStateChanged?.Invoke(true, $"Mic: BẬT (Khuếch đại {Mathf.RoundToInt(_micGain * 100f)}%)");
             }
             catch (Exception ex)
             {
@@ -144,8 +331,11 @@ namespace TikTokBattleChaos.Presentation
             _awaitingPermission = false;
             bool wasActive = _micActive;
             _micActive = false;
+            _micTestLoopbackEnabled = false;
+            StopLoopbackSpeaker();
             _localSpeaking = false;
             _vadHangoverTimer = 0f;
+            _localMicLevel = 0f;
             try
             {
                 if (!string.IsNullOrEmpty(_micDevice) && Microphone.IsRecording(_micDevice))
@@ -170,6 +360,15 @@ namespace TikTokBattleChaos.Presentation
 
             RemoteSpeaker sp = GetOrCreateSpeaker(speakerId, speakerName);
             sp.Name = string.IsNullOrWhiteSpace(speakerName) ? $"Người chơi {speakerId + 1}" : speakerName;
+
+            // Apply per-player volume (0..1 via AudioSource.volume, >1.0..2.0 via soft-limited PCM boost!)
+            float effVol = GetEffectivePlayerVolume(speakerId);
+            sp.Source.volume = Mathf.Clamp01(effVol);
+            if (effVol > 1.001f)
+                RocketVoiceCodec.ApplyPlaybackGain(pcm, effVol);
+
+            float pktRms = RocketVoiceCodec.ComputeRms(pcm, 0, pcm.Length);
+            sp.CurrentLevel = Mathf.Clamp01(pktRms * 4.2f);
 
             float now = Time.unscaledTime;
             bool freshBurst = !sp.Source.isPlaying || (now - sp.LastPacketTime) > 0.28f;
@@ -209,6 +408,8 @@ namespace TikTokBattleChaos.Presentation
                 if (kv.Value.Obj != null) Destroy(kv.Value.Obj);
             }
             _speakers.Clear();
+            _playerVolumes.Clear();
+            _mutedPlayers.Clear();
             RefreshSpeakerLabel();
         }
 
@@ -242,17 +443,11 @@ namespace TikTokBattleChaos.Presentation
                 _micLastReadPos = (_micLastReadPos + FrameSamples) % clipLen;
                 available -= FrameSamples;
 
-                // Gentle DC filter + soft boost for mobile/laptop mics
-                for (int i = 0; i < FrameSamples; i++)
-                {
-                    float s = _readBuf[i];
-                    _dcOffset = _dcOffset * 0.995f + s * 0.005f;
-                    float centered = (s - _dcOffset) * 1.45f;
-                    // Soft tanh-like clip so loud voices never crackle
-                    _readBuf[i] = Mathf.Clamp(centered, -0.96f, 0.96f);
-                }
+                // Broadcast-grade Mic Amplifier: DC removal + Noise Gate + 50%..450% gain + smooth AGC + soft tanh limiter
+                float rms = RocketVoiceCodec.ApplyMicAmplifier(
+                    _readBuf, 0, FrameSamples, _micGain, _autoBoostEnabled, ref _dcOffset, ref _agcEnvelopeGain, _noiseGate);
+                _localMicLevel = Mathf.Lerp(_localMicLevel, Mathf.Clamp01(rms * 3.8f), 0.55f);
 
-                float rms = RocketVoiceCodec.ComputeRms(_readBuf, 0, FrameSamples);
                 if (rms >= VadThresholdRms)
                 {
                     _vadHangoverTimer = VadHangoverSeconds;
@@ -263,11 +458,15 @@ namespace TikTokBattleChaos.Presentation
                 {
                     byte[] encoded = RocketVoiceCodec.Encode(_readBuf, 0, FrameSamples);
                     EncodedFrameReady?.Invoke(encoded);
+                    if (_micTestLoopbackEnabled)
+                        ReceiveRemoteVoice(LoopbackSpeakerId, "Nghe thử Mic", encoded);
                 }
             }
 
             if (_vadHangoverTimer > 0f)
                 _vadHangoverTimer = Mathf.Max(0f, _vadHangoverTimer - Time.unscaledDeltaTime);
+            else
+                _localMicLevel = Mathf.MoveTowards(_localMicLevel, 0f, Time.unscaledDeltaTime * 3.5f);
 
             bool nowSpeaking = spokeThisUpdate || _vadHangoverTimer > 0f;
             if (nowSpeaking != _localSpeaking)
@@ -319,6 +518,7 @@ namespace TikTokBattleChaos.Presentation
             {
                 foreach (var kv in _speakers)
                 {
+                    if (kv.Key == LoopbackSpeakerId) continue;
                     if (kv.Value.Source != null && kv.Value.Source.isPlaying && (now - kv.Value.LastVoiceTime) < 0.65f)
                     {
                         talking = $"{kv.Value.Name} đang nói...";
@@ -345,7 +545,7 @@ namespace TikTokBattleChaos.Presentation
             src.playOnAwake = false;
             src.loop = true;
             src.spatialBlend = 0f; // Clear 2D party voice chat!
-            src.volume = 1f;
+            src.volume = Mathf.Clamp01(GetEffectivePlayerVolume(speakerId));
             src.priority = 32;
 
             AudioClip clip = AudioClip.Create("VoiceClip_" + speakerId, PlaybackRingSamples, 1, SampleRate, false);

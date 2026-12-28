@@ -3,6 +3,7 @@ using System.Collections;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
+using System.Threading.Tasks;
 using TikTokBattleChaos.Core;
 using UnityEngine;
 using UnityEngine.Networking;
@@ -43,7 +44,7 @@ namespace TikTokBattleChaos.Presentation
         public void StartDownloadAndInstall()
         {
             if (IsDownloading || LatestInfo == null) return;
-            if (string.IsNullOrEmpty(LatestInfo.DownloadUrl))
+            if (string.IsNullOrEmpty(LatestInfo.DownloadUrl) && string.IsNullOrEmpty(LatestInfo.PatchDownloadUrl))
             {
                 OpenReleasePageFallback();
                 return;
@@ -109,7 +110,12 @@ namespace TikTokBattleChaos.Presentation
 
                 LatestInfo = info;
                 if (info.IsNewer)
-                    StatusMessage?.Invoke($"Có bản mới v{info.NormalizedVersion} ({RocketUpdateLogic.FormatBytes(info.AssetSizeBytes)})!");
+                {
+                    if (info.HasSmartPatch)
+                        StatusMessage?.Invoke($"Có bản mới v{info.NormalizedVersion}! Bản vá nhẹ chỉ {RocketUpdateLogic.FormatBytes(info.PatchSizeBytes)} (tiết kiệm {info.SavedPercent}%)!");
+                    else
+                        StatusMessage?.Invoke($"Có bản mới v{info.NormalizedVersion} ({RocketUpdateLogic.FormatBytes(info.AssetSizeBytes)})!");
+                }
                 else if (isManual)
                     StatusMessage?.Invoke($"Bạn đang dùng bản mới nhất (v{CurrentVersion})!");
 
@@ -134,51 +140,108 @@ namespace TikTokBattleChaos.Presentation
                 yield break;
             }
 
-            string targetFile = Path.Combine(updatesDir, isAndroid ? "GheTenLua_Update.apk" : "GheTenLua_Update.zip");
-            try { if (File.Exists(targetFile)) File.Delete(targetFile); } catch { }
+            string androidBaseApk = isAndroid ? GetAndroidInstalledApkPath() : string.Empty;
+            bool trySmartPatch = info.HasSmartPatch && (!isAndroid || !string.IsNullOrEmpty(androidBaseApk));
 
-            StatusMessage?.Invoke($"Đang tải bản v{info.NormalizedVersion}...");
-            using (UnityWebRequest req = UnityWebRequest.Get(info.DownloadUrl))
+            if (trySmartPatch)
             {
-                _activeDownloadReq = req;
-                req.timeout = 0; // allow slow mobile connections without cutting off large APK/ZIP
-                req.SetRequestHeader("User-Agent", "GheTenLua-AutoUpdater/" + CurrentVersion);
-                var dh = new DownloadHandlerFile(targetFile) { removeFileOnAbort = true };
-                req.downloadHandler = dh;
+                string patchFile = Path.Combine(updatesDir, isAndroid ? "GheTenLua_Update.rpatch" : "GheTenLua_Patch.zip");
+                StatusMessage?.Invoke($"⚡ Đang tải bản vá nhẹ v{info.NormalizedVersion} ({RocketUpdateLogic.FormatBytes(info.PatchSizeBytes)}, tiết kiệm {info.SavedPercent}%)...");
 
-                UnityWebRequestAsyncOperation op = req.SendWebRequest();
-                while (!op.isDone)
+                bool dlOk = false;
+                string dlErr = string.Empty;
+                yield return DownloadFileToDiskRoutine(info.PatchDownloadUrl, patchFile, info.PatchSizeBytes,
+                    (ok, err) => { dlOk = ok; dlErr = err; });
+
+                if (dlOk)
                 {
-                    long total = info.AssetSizeBytes > 0 ? info.AssetSizeBytes : 1;
-                    long got = (long)req.downloadedBytes;
-                    float pct = info.AssetSizeBytes > 0
-                        ? Mathf.Clamp01((float)((double)got / total))
-                        : Mathf.Clamp01(req.downloadProgress);
-                    DownloadProgress?.Invoke(pct, got, info.AssetSizeBytes);
-                    yield return null;
+                    if (isAndroid)
+                    {
+                        if (RocketDeltaPatcher.IsValidPatchHeader(patchFile))
+                        {
+                            string targetApk = Path.Combine(updatesDir, "GheTenLua_Update.apk");
+                            StatusMessage?.Invoke("Đang ghép bản vá thông minh vào APK (kiểm tra SHA-256)...");
+                            float applyProgress = 0f;
+                            string applyErr = string.Empty;
+                            var applyTask = Task.Run(() =>
+                            {
+                                bool ok = RocketDeltaPatcher.ApplyPatch(androidBaseApk, patchFile, targetApk, out string err,
+                                    p => applyProgress = p);
+                                applyErr = err;
+                                return ok;
+                            });
+                            while (!applyTask.IsCompleted)
+                            {
+                                DownloadProgress?.Invoke(Mathf.Clamp01(applyProgress), 0, 0);
+                                yield return null;
+                            }
+                            try { if (File.Exists(patchFile)) File.Delete(patchFile); } catch { }
+
+                            if (!applyTask.IsFaulted && applyTask.Result && File.Exists(targetApk))
+                            {
+                                DownloadProgress?.Invoke(1f, info.PatchSizeBytes, info.PatchSizeBytes);
+                                IsDownloading = false;
+                                BusyChanged?.Invoke(false);
+                                InstallAndroidApk(targetApk, info);
+                                yield break;
+                            }
+                            UnityEngine.Debug.LogWarning("[GheTenLua AutoUpdater] Android delta patch fallback -> Full APK: " + applyErr);
+                        }
+                        else
+                        {
+                            try { if (File.Exists(patchFile)) File.Delete(patchFile); } catch { }
+                        }
+                    }
+                    else if (HasZipMagicHeader(patchFile))
+                    {
+                        DownloadProgress?.Invoke(1f, info.PatchSizeBytes, info.PatchSizeBytes);
+                        IsDownloading = false;
+                        BusyChanged?.Invoke(false);
+                        if (UnityEngine.Application.platform == RuntimePlatform.WindowsPlayer)
+                        {
+                            ApplyWindowsZipUpdateAndRelaunch(patchFile, updatesDir, isPatchOverlay: true);
+                        }
+                        else
+                        {
+                            StatusMessage?.Invoke($"Đã tải xong bản vá v{info.NormalizedVersion} tại {patchFile} (chạy trong Editor không tự ghi đè).");
+                            OpenReleasePageFallback();
+                        }
+                        yield break;
+                    }
                 }
 
-                _activeDownloadReq = null;
-                if (req.result != UnityWebRequest.Result.Success)
+                // Seamless automatic fallback to Full package if patch was incompatible or unavailable!
+                if (string.IsNullOrEmpty(info.DownloadUrl))
                 {
-                    FinishDownloadWithError("Lỗi tải bản cập nhật: " + req.error);
+                    FinishDownloadWithError(string.IsNullOrEmpty(dlErr) ? "Không thể áp dụng bản vá." : dlErr);
                     yield break;
                 }
+                StatusMessage?.Invoke("Đang chuyển sang tải gói đầy đủ để đảm bảo an toàn...");
             }
 
-            if (!File.Exists(targetFile) || new FileInfo(targetFile).Length < 512 * 1024)
+            // Full build download path (first-time update from older versions or fallback)
+            if (string.IsNullOrEmpty(info.DownloadUrl))
             {
-                FinishDownloadWithError("File tải về không hợp lệ hoặc bị gián đoạn.");
+                FinishDownloadWithError("Không tìm thấy đường dẫn tải bản cập nhật.");
                 yield break;
             }
 
-            // Basic ZIP / APK magic header check ("PK")
-            byte[] header = new byte[2];
-            using (FileStream fs = File.OpenRead(targetFile))
-                fs.Read(header, 0, 2);
-            if (header[0] != (byte)'P' || header[1] != (byte)'K')
+            string targetFile = Path.Combine(updatesDir, isAndroid ? "GheTenLua_Update.apk" : "GheTenLua_Update.zip");
+            StatusMessage?.Invoke($"Đang tải bản đầy đủ v{info.NormalizedVersion} ({RocketUpdateLogic.FormatBytes(info.AssetSizeBytes)})...");
+
+            bool fullOk = false;
+            string fullErr = string.Empty;
+            yield return DownloadFileToDiskRoutine(info.DownloadUrl, targetFile, info.AssetSizeBytes,
+                (ok, err) => { fullOk = ok; fullErr = err; });
+            if (!fullOk)
             {
-                FinishDownloadWithError("Gói cập nhật tải về bị lỗi định dạng — hãy thử tải lại.");
+                FinishDownloadWithError(fullErr);
+                yield break;
+            }
+
+            if (!File.Exists(targetFile) || new FileInfo(targetFile).Length < 512 * 1024 || !HasZipMagicHeader(targetFile))
+            {
+                FinishDownloadWithError("Gói cập nhật tải về không hợp lệ hoặc bị gián đoạn — hãy thử tải lại.");
                 yield break;
             }
 
@@ -192,7 +255,7 @@ namespace TikTokBattleChaos.Presentation
             }
             else if (UnityEngine.Application.platform == RuntimePlatform.WindowsPlayer)
             {
-                ApplyWindowsZipUpdateAndRelaunch(targetFile, updatesDir);
+                ApplyWindowsZipUpdateAndRelaunch(targetFile, updatesDir, isPatchOverlay: false);
             }
             else
             {
@@ -200,6 +263,75 @@ namespace TikTokBattleChaos.Presentation
                 StatusMessage?.Invoke($"Đã tải xong gói v{info.NormalizedVersion} tại {targetFile} (chạy trong Editor không tự ghi đè).");
                 OpenReleasePageFallback();
             }
+        }
+
+        private IEnumerator DownloadFileToDiskRoutine(string url, string targetFile, long expectedBytes, Action<bool, string> done)
+        {
+            try { if (File.Exists(targetFile)) File.Delete(targetFile); } catch { }
+
+            using (UnityWebRequest req = UnityWebRequest.Get(url))
+            {
+                _activeDownloadReq = req;
+                req.timeout = 0; // allow slow mobile connections without cutting off large APK/ZIP
+                req.SetRequestHeader("User-Agent", "GheTenLua-AutoUpdater/" + CurrentVersion);
+                var dh = new DownloadHandlerFile(targetFile) { removeFileOnAbort = true };
+                req.downloadHandler = dh;
+
+                UnityWebRequestAsyncOperation op = req.SendWebRequest();
+                while (!op.isDone)
+                {
+                    long total = expectedBytes > 0 ? expectedBytes : 1;
+                    long got = (long)req.downloadedBytes;
+                    float pct = expectedBytes > 0
+                        ? Mathf.Clamp01((float)((double)got / total))
+                        : Mathf.Clamp01(req.downloadProgress);
+                    DownloadProgress?.Invoke(pct, got, expectedBytes);
+                    yield return null;
+                }
+
+                _activeDownloadReq = null;
+                if (req.result != UnityWebRequest.Result.Success)
+                {
+                    done?.Invoke(false, "Lỗi tải bản cập nhật: " + req.error);
+                    yield break;
+                }
+            }
+
+            done?.Invoke(File.Exists(targetFile) && new FileInfo(targetFile).Length > 0, string.Empty);
+        }
+
+        private static bool HasZipMagicHeader(string filePath)
+        {
+            try
+            {
+                if (!File.Exists(filePath) || new FileInfo(filePath).Length < 4) return false;
+                byte[] header = new byte[2];
+                using (FileStream fs = File.OpenRead(filePath))
+                    fs.Read(header, 0, 2);
+                return header[0] == (byte)'P' && header[1] == (byte)'K';
+            }
+            catch { return false; }
+        }
+
+        private static string GetAndroidInstalledApkPath()
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            try
+            {
+                using (var unityPlayer = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
+                using (var activity = unityPlayer.GetStatic<AndroidJavaObject>("currentActivity"))
+                using (var appInfo = activity?.Call<AndroidJavaObject>("getApplicationInfo"))
+                {
+                    string src = appInfo?.Get<string>("sourceDir");
+                    if (!string.IsNullOrEmpty(src) && File.Exists(src)) return src;
+                }
+            }
+            catch (Exception ex)
+            {
+                UnityEngine.Debug.LogWarning("[GheTenLua AutoUpdater] Could not read installed APK sourceDir: " + ex.Message);
+            }
+#endif
+            return string.Empty;
         }
 
         private void FinishDownloadWithError(string message)
@@ -210,11 +342,11 @@ namespace TikTokBattleChaos.Presentation
             StatusMessage?.Invoke(message);
         }
 
-        private void ApplyWindowsZipUpdateAndRelaunch(string zipPath, string updatesDir)
+        private void ApplyWindowsZipUpdateAndRelaunch(string zipPath, string updatesDir, bool isPatchOverlay)
         {
             try
             {
-                // Application.dataPath = "<GameDir>/GheTenLua_Data" -> parent is "<GameDir>" containing GheTenLua.exe
+                // Application.dataPath = "<GameDir>/GheTenLua_Data" -> parent is "<GameDir>" containing game EXE
                 string gameDir = Directory.GetParent(UnityEngine.Application.dataPath)?.FullName;
                 if (string.IsNullOrEmpty(gameDir) || !Directory.Exists(gameDir))
                 {
@@ -223,11 +355,21 @@ namespace TikTokBattleChaos.Presentation
                     return;
                 }
 
-                string exePath = Path.Combine(gameDir, "GheTenLua.exe");
-                if (!File.Exists(exePath))
+                string exePath = Process.GetCurrentProcess().MainModule?.FileName;
+                if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath))
                 {
-                    string[] exes = Directory.GetFiles(gameDir, "*.exe");
-                    if (exes.Length > 0) exePath = exes[0];
+                    exePath = Path.Combine(gameDir, "GheTenLua.exe");
+                    if (!File.Exists(exePath))
+                    {
+                        foreach (string cand in Directory.GetFiles(gameDir, "*.exe"))
+                        {
+                            if (!Path.GetFileName(cand).StartsWith("UnityCrashHandler", StringComparison.OrdinalIgnoreCase))
+                            {
+                                exePath = cand;
+                                break;
+                            }
+                        }
+                    }
                 }
 
                 int currentPid = Process.GetCurrentProcess().Id;
@@ -242,6 +384,7 @@ $zipPath = '{Esc(zipPath)}'
 $stageDir = '{Esc(stageDir)}'
 $gameDir = '{Esc(gameDir)}'
 $exePath = '{Esc(exePath)}'
+$isPatch = {(isPatchOverlay ? "$true" : "$false")}
 
 try {{ Wait-Process -Id $pidToWait -Timeout 20 -ErrorAction SilentlyContinue }} catch {{}}
 Start-Sleep -Milliseconds 600
@@ -249,10 +392,27 @@ Start-Sleep -Milliseconds 600
 if (Test-Path $stageDir) {{ Remove-Item $stageDir -Recurse -Force -ErrorAction SilentlyContinue }}
 Expand-Archive -Path $zipPath -DestinationPath $stageDir -Force
 
-$exeFound = Get-ChildItem -Path $stageDir -Filter 'GheTenLua.exe' -Recurse | Select-Object -First 1
-$srcRoot = if ($exeFound) {{ $exeFound.Directory.FullName }} else {{ $stageDir }}
+$srcRoot = $stageDir
+if (-not $isPatch) {{
+    $exeFound = Get-ChildItem -Path $stageDir -Filter '*.exe' -Recurse | Where-Object {{ $_.Name -notlike 'UnityCrashHandler*' }} | Select-Object -First 1
+    if ($exeFound) {{ $srcRoot = $exeFound.Directory.FullName }}
+}}
 
-Get-ChildItem -Path $srcRoot -Force | ForEach-Object {{
+$delList = Join-Path $srcRoot '_patch_delete.txt'
+if (Test-Path $delList) {{
+    $fullGame = [System.IO.Path]::GetFullPath($gameDir)
+    Get-Content -Path $delList -Encoding UTF8 | ForEach-Object {{
+        $rel = $_.Trim()
+        if ($rel -and (-not $rel.Contains('..'))) {{
+            $target = [System.IO.Path]::GetFullPath((Join-Path $fullGame $rel))
+            if ($target.StartsWith($fullGame, [System.StringComparison]::OrdinalIgnoreCase) -and (Test-Path $target)) {{
+                Remove-Item -Path $target -Force -ErrorAction SilentlyContinue
+            }}
+        }}
+    }}
+}}
+
+Get-ChildItem -Path $srcRoot -Force | Where-Object {{ $_.Name -ne '_patch_delete.txt' }} | ForEach-Object {{
     $dest = Join-Path $gameDir $_.Name
     Copy-Item -Path $_.FullName -Destination $dest -Recurse -Force
 }}
@@ -265,7 +425,9 @@ if (Test-Path $exePath) {{
 ";
                 File.WriteAllText(scriptPath, ps, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
 
-                StatusMessage?.Invoke("Đang cài bản mới và tự khởi động lại game...");
+                StatusMessage?.Invoke(isPatchOverlay
+                    ? "⚡ Đang vá file thay đổi và tự khởi động lại game..."
+                    : "Đang cài bản mới và tự khởi động lại game...");
                 var psi = new ProcessStartInfo
                 {
                     FileName = "powershell.exe",

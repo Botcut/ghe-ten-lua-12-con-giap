@@ -17,7 +17,17 @@ namespace TikTokBattleChaos.Core
         public string DownloadUrl = string.Empty;
         public string AssetName = string.Empty;
         public long AssetSizeBytes;
+        public string PatchDownloadUrl = string.Empty;
+        public string PatchAssetName = string.Empty;
+        public long PatchSizeBytes;
         public bool IsNewer;
+
+        public bool HasSmartPatch => !string.IsNullOrEmpty(PatchDownloadUrl) && PatchSizeBytes > 0 &&
+            (AssetSizeBytes <= 0 || PatchSizeBytes < AssetSizeBytes);
+        public long EffectiveDownloadBytes => HasSmartPatch ? PatchSizeBytes : AssetSizeBytes;
+        public int SavedPercent => (HasSmartPatch && AssetSizeBytes > 0)
+            ? Mathf.Clamp(Mathf.RoundToInt((1f - (float)PatchSizeBytes / AssetSizeBytes) * 100f), 1, 99)
+            : 0;
     }
 
     /// <summary>
@@ -26,8 +36,8 @@ namespace TikTokBattleChaos.Core
     /// </summary>
     public static class RocketUpdateLogic
     {
-        public const string CurrentAppVersion = "2.4.2";
-        public const int CurrentAndroidVersionCode = 242;
+        public const string CurrentAppVersion = "2.5.0";
+        public const int CurrentAndroidVersionCode = 250;
         public const string GitHubOwner = "Botcut";
         public const string GitHubRepo = "ghe-ten-lua-12-con-giap";
         public const string LatestReleaseApiUrl = "https://api.github.com/repos/" + GitHubOwner + "/" + GitHubRepo + "/releases/latest";
@@ -117,6 +127,14 @@ namespace TikTokBattleChaos.Core
                     info.DownloadUrl = picked.browser_download_url ?? string.Empty;
                     info.AssetSizeBytes = picked.size;
                 }
+
+                GhAssetDto patch = PickSmartPatchAsset(dto.assets, currentVersion, normRemote, isAndroid);
+                if (patch != null)
+                {
+                    info.PatchAssetName = patch.name ?? string.Empty;
+                    info.PatchDownloadUrl = patch.browser_download_url ?? string.Empty;
+                    info.PatchSizeBytes = patch.size;
+                }
             }
 
             return info;
@@ -128,8 +146,34 @@ namespace TikTokBattleChaos.Core
             foreach (GhAssetDto a in assets)
             {
                 if (a == null || string.IsNullOrEmpty(a.name) || string.IsNullOrEmpty(a.browser_download_url)) continue;
+                // Skip smart patch packages when selecting the Full fallback build!
+                if (a.name.IndexOf("Patch", StringComparison.OrdinalIgnoreCase) >= 0) continue;
                 if (a.name.EndsWith(wantedExt, StringComparison.OrdinalIgnoreCase))
                     return a;
+            }
+            return null;
+        }
+
+        private static GhAssetDto PickSmartPatchAsset(GhAssetDto[] assets, string currentVersion, string targetVersion, bool isAndroid)
+        {
+            string curNorm = NormalizeVersion(currentVersion);
+            string tgtNorm = NormalizeVersion(targetVersion);
+            string wantedExt = isAndroid ? ".rpatch" : ".zip";
+            string platformHint = isAndroid ? "Mobile" : "Windows";
+            string fromTagA = $"from_v{curNorm}_to_v{tgtNorm}";
+            string fromTagB = $"from_{curNorm}_to_{tgtNorm}";
+
+            foreach (GhAssetDto a in assets)
+            {
+                if (a == null || string.IsNullOrEmpty(a.name) || string.IsNullOrEmpty(a.browser_download_url)) continue;
+                if (a.name.IndexOf("Patch", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                if (!a.name.EndsWith(wantedExt, StringComparison.OrdinalIgnoreCase)) continue;
+                if (a.name.IndexOf(platformHint, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                if (a.name.IndexOf(fromTagA, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    a.name.IndexOf(fromTagB, StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return a;
+                }
             }
             return null;
         }
