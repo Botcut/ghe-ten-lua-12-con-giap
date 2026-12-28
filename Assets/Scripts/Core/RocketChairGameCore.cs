@@ -1165,6 +1165,8 @@ namespace TikTokBattleChaos.Core
                     actor.Hand.Remove(card);
                     DiscardPile.Add(card);
                     LastMessage = $"😴 {actor.Name} mắt nhắm mắt mở đánh mù trúng [{RocketCardCatalog.DisplayName(card)}] — không có gì xảy ra và mất luôn lá đó! (Đã tỉnh táo!)";
+                    if (card.Type == RocketCardType.DungThoiGian)
+                        CheckThawedFrozenFire(actor, "đánh mù mất Dừng Thời Gian");
                     return true;
                 }
 
@@ -1788,6 +1790,7 @@ namespace TikTokBattleChaos.Core
                     }
                     EmitEvent(wasCounterSwapped ? RocketAnimEventKind.CounterSwapAttack : RocketAnimEventKind.CardEffect,
                         RocketCardType.CuongPhong, 0, actor.Id, evTargetId, LastMessage, countValue: 1);
+                    CheckThawedFrozenFire(effectiveVictim, "bị Cuồng Phong thổi mất Dừng Thời Gian");
                     break;
                 }
 
@@ -1881,6 +1884,8 @@ namespace TikTokBattleChaos.Core
                             extraTargets: new[] { d1, d2, d3 },
                             randomVariant: won ? 1 : 0,
                             countValue: 3);
+                        if (!won && bet.Type == RocketCardType.DungThoiGian)
+                            CheckThawedFrozenFire(actor, "mất Dừng Thời Gian khi thua Ván Cược Hoàng Kim");
                     }
                     else
                     {
@@ -1998,10 +2003,16 @@ namespace TikTokBattleChaos.Core
                         RocketCard take = target.Hand[takeIdx];
                         actor.Hand.Remove(give);
                         target.Hand.RemoveAt(takeIdx);
-                        actor.Hand.Add(take);
-                        target.Hand.Add(give);
+                        if (take.Type != RocketCardType.DotLua) actor.Hand.Add(take);
+                        if (give.Type != RocketCardType.DotLua) target.Hand.Add(give);
                         LastMessage = $"{actor.Name} nhanh tay THẦN BỊP hoán đổi 1 lá bài với {target.Name} trong chớp mắt!";
                         EmitEvent(RocketAnimEventKind.CardEffect, RocketCardType.ThanBip, 0, actor.Id, target.Id, LastMessage, countValue: 2);
+                        if (give.Type == RocketCardType.DotLua)
+                            TriggerFrozenFireOnRecipient(target, actor, give, "bị Thần Bịp tráo lá Đốt Lửa đóng băng");
+                        if (take.Type == RocketCardType.DotLua)
+                            TriggerFrozenFireOnRecipient(actor, target, take, "tráo trúng lá Đốt Lửa đóng băng");
+                        CheckThawedFrozenFire(actor, "mất Dừng Thời Gian khi tráo Thần Bịp");
+                        CheckThawedFrozenFire(target, "mất Dừng Thời Gian khi bị tráo Thần Bịp");
                     }
                     else
                     {
@@ -2211,6 +2222,7 @@ namespace TikTokBattleChaos.Core
                 extraTargets: new[] { d1, d2, d3 },
                 randomVariant: won ? 1 : 0,
                 countValue: 2);
+            if (!won) CheckThawedFrozenFire(actor, "mất Dừng Thời Gian khi thua Ván Cược Hoàng Kim");
             return true;
         }
 
@@ -2276,11 +2288,17 @@ namespace TikTokBattleChaos.Core
 
             actor.Hand.Remove(give);
             target.Hand.RemoveAt(idx);
-            actor.Hand.Add(take);
-            target.Hand.Add(give);
+            if (take.Type != RocketCardType.DotLua) actor.Hand.Add(take);
+            if (give.Type != RocketCardType.DotLua) target.Hand.Add(give);
 
             LastMessage = $"{actor.Name} nhanh tay THẦN BỊP hoán đổi 1 lá bài với {target.Name} trong chớp mắt!";
             EmitEvent(RocketAnimEventKind.CardEffect, RocketCardType.ThanBip, 0, actor.Id, target.Id, LastMessage, countValue: 2);
+            if (give.Type == RocketCardType.DotLua)
+                TriggerFrozenFireOnRecipient(target, actor, give, "bị Thần Bịp tráo lá Đốt Lửa đóng băng");
+            if (take.Type == RocketCardType.DotLua)
+                TriggerFrozenFireOnRecipient(actor, target, take, "tráo trúng lá Đốt Lửa đóng băng");
+            CheckThawedFrozenFire(actor, "mất Dừng Thời Gian khi tráo Thần Bịp");
+            CheckThawedFrozenFire(target, "mất Dừng Thời Gian khi bị tráo Thần Bịp");
             return true;
         }
 
@@ -2335,7 +2353,8 @@ namespace TikTokBattleChaos.Core
         private void TransferStealCard(RocketPlayerState actor, RocketPlayerState target, RocketCard stolen, RocketCardType viaCard)
         {
             target.Hand.Remove(stolen);
-            actor.Hand.Add(stolen);
+            if (stolen.Type != RocketCardType.DotLua)
+                actor.Hand.Add(stolen);
             switch (viaCard)
             {
                 case RocketCardType.AnMay:
@@ -2349,6 +2368,65 @@ namespace TikTokBattleChaos.Core
                     break;
             }
             EmitEvent(RocketAnimEventKind.CardEffect, viaCard, 0, actor.Id, target.Id, LastMessage, countValue: 2);
+            if (stolen.Type == RocketCardType.DotLua)
+                TriggerFrozenFireOnRecipient(actor, target, stolen, $"bốc phải Đốt Lửa đóng băng qua {RocketCardCatalog.DisplayName(viaCard)}");
+            else if (stolen.Type == RocketCardType.DungThoiGian)
+                CheckThawedFrozenFire(target, $"bị lấy mất Dừng Thời Gian qua {RocketCardCatalog.DisplayName(viaCard)}");
+        }
+
+        private void TriggerFrozenFireOnRecipient(RocketPlayerState recipient, RocketPlayerState sourceOwner, RocketCard fireCard, string viaDesc)
+        {
+            if (fireCard != null)
+            {
+                recipient?.Hand.Remove(fireCard);
+                DiscardPile.Add(fireCard);
+            }
+            // Source holder's Time Stop finishes its job once the frozen fire is sprung onto a rival
+            if (sourceOwner != null && sourceOwner != recipient && !sourceOwner.IsEliminated)
+            {
+                RocketCard ts = sourceOwner.Hand.FirstOrDefault(c => c.Type == RocketCardType.DungThoiGian);
+                if (ts != null)
+                {
+                    sourceOwner.Hand.Remove(ts);
+                    DiscardPile.Add(ts);
+                }
+            }
+            if (recipient == null || recipient.IsEliminated) return;
+
+            EmitEvent(RocketAnimEventKind.CardDraw, RocketCardType.DotLua, 0, recipient.Id, recipient.Id,
+                $"🔥 BẪY ĐÓNG BĂNG! {recipient.Name} dính [Đốt Lửa] ({viaDesc})!", countValue: 1);
+
+            if (recipient.IsOiled)
+            {
+                LastMessage = $"🔥 BẪY ĐỐNG BĂNG NỔ LỚN! {recipient.Name} đang DÍNH DẦU lại dính ĐỐT LỬA ({viaDesc}) — PHÓNG NGAY!";
+                TriggerRocketLaunch(recipient, "dính bẫy Đốt Lửa đóng băng khi đang dính dầu!", isOilCombo: true, isOilAndPersonFire: true);
+            }
+            else if (recipient.FuseTurns > 0)
+            {
+                LastMessage = $"🔥 BẪY ĐÓNG BĂNG NỔ LỚN! {recipient.Name} đang cháy lại dính thêm ĐỐT LỬA ({viaDesc}) — PHÓNG NGAY!";
+                TriggerRocketLaunch(recipient, "dính bẫy Đốt Lửa đóng băng khi đang cháy!", isOilCombo: false);
+            }
+            else
+            {
+                IgniteFuse(recipient);
+                LastMessage = $"🔥 BẪY ĐÓNG BĂNG! {recipient.Name} dính [Đốt Lửa] ({viaDesc}) — BỊ ĐỐT LỬA NGAY LẬP TỨC ({recipient.FuseTurns} vòng)!";
+                EmitEvent(RocketAnimEventKind.DotLuaIgnite, RocketCardType.DotLua, 0, recipient.Id, recipient.Id, LastMessage);
+            }
+
+            CheckWinner();
+            if (!IsFinished && recipient.IsEliminated && CurrentPlayerId == recipient.Id)
+                AdvanceToNextAliveFrom(recipient.SeatSlot);
+        }
+
+        private void CheckThawedFrozenFire(RocketPlayerState owner, string lostReason)
+        {
+            if (owner == null || owner.IsEliminated) return;
+            if (owner.CountCards(RocketCardType.DungThoiGian) > 0) return;
+            RocketCard frozenFire = owner.Hand.FirstOrDefault(c => c.Type == RocketCardType.DotLua);
+            if (frozenFire == null) return;
+
+            owner.Hand.Remove(frozenFire);
+            TriggerFrozenFireOnRecipient(owner, null, frozenFire, lostReason);
         }
 
         // ============================================================
@@ -2479,6 +2557,22 @@ namespace TikTokBattleChaos.Core
         private void HandleDrawnHazard(RocketPlayerState actor, RocketCard drawn, bool isForcedMultiDraw,
             int remainingForcedDraws = 0, int resumePassFromSeat = -1)
         {
+            // PASSIVE STEALTH RELIC: DỪNG THỜI GIAN!
+            // While holding DungThoiGian in hand (max 1 frozen DotLua, NOT ChayLan):
+            // Silently freezes DotLua inside actor's hand WITHOUT removing DungThoiGian and WITHOUT public fire alert!
+            // - If another player steals/swaps that frozen DotLua -> immediately triggers DotLua on recipient!
+            // - If holder loses their last DungThoiGian while still holding DotLua -> immediately ignites holder!
+            if (drawn.Type == RocketCardType.DotLua &&
+                actor.CountCards(RocketCardType.DungThoiGian) > 0 &&
+                actor.CountCards(RocketCardType.DotLua) == 0)
+            {
+                actor.Hand.Add(drawn);
+                LastMessage = $"{actor.Name} rút 1 lá bài an toàn.";
+                EmitEvent(RocketAnimEventKind.CardDraw, drawn.Type, drawn.Variant, actor.Id, -1, LastMessage, countValue: 0);
+                if (!isForcedMultiDraw) AdvanceTurnOrNextPlayer(actor);
+                return;
+            }
+
             // Always emit a dramatic hazard CardDraw reveal FIRST so players clearly see the drawn DotLua/DoDau card BEFORE any launch/ignite animation!
             EmitEvent(RocketAnimEventKind.CardDraw, drawn.Type, drawn.Variant, actor.Id, actor.Id,
                 $"{actor.Name} vừa bốc trúng [{RocketCardCatalog.DisplayName(drawn)}]!", countValue: 1);
@@ -2514,21 +2608,6 @@ namespace TikTokBattleChaos.Core
             }
 
             // drawn.Type == RocketCardType.DotLua
-            // PASSIVE RELIC: DỪNG THỜI GIAN!
-            // If holding DungThoiGian AND holding 0 DotLua in hand -> freeze time, keep DotLua safely in hand, NO fire & NO launch!
-            // (Strictly max 1 held DotLua and does NOT apply to ChayLan!)
-            if (actor.CountCards(RocketCardType.DungThoiGian) > 0 && actor.CountCards(RocketCardType.DotLua) == 0)
-            {
-                RocketCard timeStop = actor.Hand.First(c => c.Type == RocketCardType.DungThoiGian);
-                actor.Hand.Remove(timeStop);
-                DiscardPile.Add(timeStop);
-                actor.Hand.Add(drawn);
-                LastMessage = $"⏱ DỪNG THỜI GIAN! {actor.Name} đóng băng lá [Đốt Lửa] giữ gọn trên tay mà KHÔNG bị cháy!";
-                EmitEvent(RocketAnimEventKind.CardEffect, RocketCardType.DungThoiGian, 0, actor.Id, actor.Id, LastMessage, countValue: 1);
-                if (!isForcedMultiDraw) AdvanceTurnOrNextPlayer(actor);
-                return;
-            }
-
             // CASE 2 (reverse order): Chair was ALREADY OILED -> Fire hits oil -> ROCKET + PERSON BOTH BURN -> INSTANT LAUNCH (NO DAP LUA; DuCuuSinh rescues!)
             if (actor.IsOiled)
             {
@@ -2792,9 +2871,13 @@ namespace TikTokBattleChaos.Core
                     {
                         RocketCard stolen = target.Hand[_rng.NextInt(target.Hand.Count)];
                         target.Hand.Remove(stolen);
-                        actor.Hand.Add(stolen);
+                        if (stolen.Type != RocketCardType.DotLua) actor.Hand.Add(stolen);
                         LastMessage = $"{actor.Name} ghép [{comboTitle}] — rút mù 1 lá của {target.Name}!";
                         EmitEvent(RocketAnimEventKind.CardEffect, RocketCardType.NhamMatChonBua, 0, actor.Id, target.Id, LastMessage, countValue: 0);
+                        if (stolen.Type == RocketCardType.DotLua)
+                            TriggerFrozenFireOnRecipient(actor, target, stolen, comboTitle);
+                        else if (stolen.Type == RocketCardType.DungThoiGian)
+                            CheckThawedFrozenFire(target, $"mất Dừng Thời Gian do {comboTitle}");
                     }
                     else
                     {
@@ -2811,16 +2894,24 @@ namespace TikTokBattleChaos.Core
                 case RocketColorComboKind.TripleSame_Steal2:
                 {
                     int takeCount = Mathf.Min(2, target.Hand.Count);
+                    var takenList = new List<RocketCard>();
                     for (int i = 0; i < takeCount; i++)
                     {
                         RocketCard taken = target.Hand[_rng.NextInt(target.Hand.Count)];
                         target.Hand.Remove(taken);
-                        actor.Hand.Add(taken);
+                        takenList.Add(taken);
+                        if (taken.Type != RocketCardType.DotLua) actor.Hand.Add(taken);
                     }
                     LastMessage = takeCount > 0
                         ? $"{actor.Name} ghép [{comboTitle}] — cướp liền {takeCount} lá của {target.Name}!"
                         : $"{actor.Name} ghép [{comboTitle}] nhưng {target.Name} hết bài trên tay!";
                     EmitEvent(RocketAnimEventKind.CardEffect, RocketCardType.NhamMatChonBua, 0, actor.Id, target.Id, LastMessage, countValue: 0);
+                    foreach (RocketCard tk in takenList)
+                    {
+                        if (tk.Type == RocketCardType.DotLua)
+                            TriggerFrozenFireOnRecipient(actor, target, tk, comboTitle);
+                    }
+                    CheckThawedFrozenFire(target, $"mất Dừng Thời Gian do {comboTitle}");
                     break;
                 }
 
@@ -2854,9 +2945,13 @@ namespace TikTokBattleChaos.Core
                     {
                         RocketCard stolen = PickBestCardToSteal(target);
                         target.Hand.Remove(stolen);
-                        actor.Hand.Add(stolen);
+                        if (stolen.Type != RocketCardType.DotLua) actor.Hand.Add(stolen);
                         LastMessage = $"{actor.Name} ghép [{comboTitle}] — nhận 1 Dù Cứu Sinh & Mượn Thọ 1 lá của {target.Name}!";
                         EmitEvent(RocketAnimEventKind.CardEffect, RocketCardType.MuonTho, 0, actor.Id, target.Id, LastMessage, countValue: 0);
+                        if (stolen.Type == RocketCardType.DotLua)
+                            TriggerFrozenFireOnRecipient(actor, target, stolen, comboTitle);
+                        else if (stolen.Type == RocketCardType.DungThoiGian)
+                            CheckThawedFrozenFire(target, $"mất Dừng Thời Gian do {comboTitle}");
                     }
                     else
                     {
@@ -2886,6 +2981,8 @@ namespace TikTokBattleChaos.Core
                     }
                     LastMessage = $"{actor.Name} ghép [{comboTitle}] — BÃO TỐ thổi bay 1 lá khỏi tay {affected} đối thủ!";
                     EmitEvent(RocketAnimEventKind.CardEffect, RocketCardType.XaoTronTuongLai, 0, actor.Id, -1, LastMessage);
+                    foreach (RocketPlayerState other in Players)
+                        if (other.Id != actor.Id) CheckThawedFrozenFire(other, "bị Bão Tố Tứ Sắc thổi mất Dừng Thời Gian");
                     break;
                 }
             }

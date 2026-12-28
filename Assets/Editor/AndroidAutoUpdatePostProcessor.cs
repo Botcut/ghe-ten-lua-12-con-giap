@@ -100,6 +100,26 @@ namespace TikTokBattleChaos.Editor
 
             doc.Save(manifestPath);
             Debug.Log("[GheTenLua] Injected Android FileProvider & REQUEST_INSTALL_PACKAGES for in-app auto-updater.");
+
+            // 3. Also guarantee launcher legacy fallback app_icon.png uses our Rocket Cat icon (zero Unity cube fallback on any ROM!)
+            try
+            {
+                string gradleRoot = Directory.GetParent(unityLibraryPath)?.FullName;
+                string srcIcon = Path.GetFullPath(Path.Combine(UnityEngine.Application.dataPath, "Resources", "Splash", "RocketCatAppIcon.png"));
+                if (!string.IsNullOrEmpty(gradleRoot) && File.Exists(srcIcon))
+                {
+                    string launcherRes = Path.Combine(gradleRoot, "launcher", "src", "main", "res");
+                    if (Directory.Exists(launcherRes))
+                    {
+                        foreach (string oldIcon in Directory.GetFiles(launcherRes, "app_icon.png", SearchOption.AllDirectories))
+                            File.Copy(srcIcon, oldIcon, overwrite: true);
+                    }
+                }
+            }
+            catch (System.Exception ex)
+            {
+                Debug.LogWarning("[GheTenLua] Legacy launcher app_icon sync skipped: " + ex.Message);
+            }
         }
     }
 }

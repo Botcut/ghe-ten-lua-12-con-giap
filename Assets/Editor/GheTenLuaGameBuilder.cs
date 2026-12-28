@@ -32,7 +32,8 @@ namespace TikTokBattleChaos.Editor
             Scene scene = BuildScene(out _);
             EditorSceneManager.SaveScene(scene, ScenePath);
 
-            // 2. Ensure URP Lit, Unlit & PlushVelvetFur shaders are ALWAYS included so runtime procedural meshes never turn pink!
+            // 2. Ensure custom Rocket Cat splash & icons + shaders are ALWAYS applied before build!
+            SplashBrandingPostProcessor.ApplyCustomSplashAndIcons();
             EnsureShadersIncluded("Universal Render Pipeline/Lit", "Universal Render Pipeline/Unlit", "GheTenLua/PlushVelvetFur");
 
             // 3. Configure convenient windowed test player settings
@@ -82,6 +83,7 @@ namespace TikTokBattleChaos.Editor
             Scene scene = BuildScene(out _);
             EditorSceneManager.SaveScene(scene, ScenePath);
 
+            SplashBrandingPostProcessor.ApplyCustomSplashAndIcons();
             EnsureShadersIncluded("Universal Render Pipeline/Lit", "Universal Render Pipeline/Unlit", "GheTenLua/PlushVelvetFur");
 
             PlayerSettings.companyName = "GheTenLuaStudio";
@@ -100,6 +102,8 @@ namespace TikTokBattleChaos.Editor
             PlayerSettings.Android.forceInternetPermission = true;
             PlayerSettings.SetScriptingBackend(UnityEditor.Build.NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);
             PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
+            PlayerSettings.SetIl2CppCodeGeneration(UnityEditor.Build.NamedBuildTarget.Android, UnityEditor.Build.Il2CppCodeGeneration.OptimizeSize);
+            PlayerSettings.SetAdditionalIl2CppArgs("--jobs=2");
             EditorUserBuildSettings.buildAppBundle = false;
 
             EditorBuildSettings.scenes = new[]

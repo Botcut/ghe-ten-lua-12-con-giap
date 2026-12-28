@@ -375,7 +375,7 @@ namespace TikTokBattleChaos.Presentation
                         yield return AnimThanBip(r, actorChair, targetChair, audio);
                         break;
                     case RocketCardType.DungThoiGian:
-                        yield return AnimDungThoiGian(r, actorChair, audio);
+                        // Strictly silent stealth passive — NO public 3D animation so rivals never know!
                         break;
                     case RocketCardType.GuongNhanBan:
                         yield return AnimGuongNhanBan(r, actorChair, (RocketCardType)ev.CountValue, ev.CardVariant, audio);
@@ -1415,9 +1415,9 @@ namespace TikTokBattleChaos.Presentation
         }
 
         // ============================================================
-        // 1f. THẦN BỊP — Lightning-fast sleight-of-hand card swap between actor & target!
-        //     Magician flourishes both cards mid-air, whips them through dizzying high-speed
-        //     figure-8 afterimage passes, then snaps each card into the opposite player's paws!
+        // 1f. THẦN BỊP — Crisp, direct high-speed sleight-of-hand card swap!
+        //     No redundant mid-air loops: both cards zip directly across in opposing curved arcs
+        //     with sleek motion-blur trails straight into the opposite player's paws!
         // ============================================================
         private IEnumerator AnimThanBip(Transform r, RocketChair3D actorChair, RocketChair3D targetChair, RocketAudioManager audio)
         {
@@ -1433,13 +1433,13 @@ namespace TikTokBattleChaos.Presentation
 
             Vector3 heroCam = mid + side * 4.85f + Vector3.up * 2.55f;
             Quaternion heroRot = Quaternion.LookRotation((mid + Vector3.up * 1.35f - heroCam).normalized);
-            yield return GlideCameraTo(heroCam, heroRot, 46f, 0.24f);
+            yield return GlideCameraTo(heroCam, heroRot, 46f, 0.22f);
 
             Vector3 aHand = GetHandWorldPos(actorChair, true, ap + actorChair.transform.forward * 0.55f + Vector3.up * 1.25f);
             Vector3 tHand = GetHandWorldPos(targetChair, true, tp + targetChair.transform.forward * 0.55f + Vector3.up * 1.25f);
-            Vector3 swapCenter = mid + Vector3.up * 1.85f;
+            Vector3 swapMid = mid + Vector3.up * 1.80f;
 
-            // Stylish floating Magician Top Hat over the trickster!
+            // Stylish Magician Top Hat over the trickster
             Transform topHat = new GameObject("TricksterTopHat").transform;
             topHat.SetParent(r, false);
             topHat.position = ap + Vector3.up * 2.48f;
@@ -1447,7 +1447,7 @@ namespace TikTokBattleChaos.Presentation
             CreateCylinder(topHat, "Crown", new Vector3(0f, 0.28f, 0f), new Vector3(0.60f, 0.28f, 0.60f), new Color(0.12f, 0.09f, 0.17f), false);
             CreateCylinder(topHat, "GoldBand", new Vector3(0f, 0.09f, 0f), new Vector3(0.63f, 0.06f, 0.63f), new Color(1f, 0.82f, 0.20f), true);
 
-            // Card A (Actor's gleaming gold-edged card) & Card B (Target's dark mysterious shadowed card!)
+            // Card A (Actor's golden card) & Card B (Target's dark shadowed card)
             Transform cardA = new GameObject("TricksterCardA").transform;
             cardA.SetParent(r, false);
             cardA.position = aHand;
@@ -1460,129 +1460,78 @@ namespace TikTokBattleChaos.Presentation
             CreateBox(cardB, "Body", Vector3.zero, new Vector3(0.62f, 0.05f, 0.90f), new Color(0.12f, 0.10f, 0.18f), true);
             CreateBox(cardB, "Rim", Vector3.zero, new Vector3(0.68f, 0.036f, 0.96f), new Color(0.86f, 0.28f, 0.92f), true);
 
-            // 6 translucent motion-blur afterimage ghost cards for blazing sleight-of-hand speed!
-            Transform[] ghosts = new Transform[6];
-            for (int i = 0; i < ghosts.Length; i++)
+            // 4 sleek motion-blur afterimages (2 per card) trailing directly behind the cross-flight!
+            Transform[] ghostsA = new Transform[2];
+            Transform[] ghostsB = new Transform[2];
+            for (int i = 0; i < 2; i++)
             {
-                Color gc = (i % 2 == 0) ? new Color(1f, 0.82f, 0.22f, 0.42f) : new Color(0.84f, 0.28f, 0.95f, 0.42f);
-                ghosts[i] = CreateGlassBox(r, "SwapGhost_" + i, swapCenter, new Vector3(0.58f, 0.04f, 0.84f), gc).transform;
-                ghosts[i].gameObject.SetActive(false);
+                ghostsA[i] = CreateGlassBox(r, "GhostA_" + i, aHand, new Vector3(0.58f, 0.04f, 0.84f), new Color(1f, 0.82f, 0.22f, 0.42f - i * 0.14f)).transform;
+                ghostsB[i] = CreateGlassBox(r, "GhostB_" + i, tHand, new Vector3(0.58f, 0.04f, 0.84f), new Color(0.86f, 0.30f, 0.96f, 0.42f - i * 0.14f)).transform;
             }
 
-            GameObject magicLightGo = new GameObject("TricksterLight");
-            magicLightGo.transform.SetParent(r, false);
-            magicLightGo.transform.position = swapCenter;
-            Light magicLight = magicLightGo.AddComponent<Light>();
-            magicLight.type = LightType.Point;
-            magicLight.color = new Color(0.92f, 0.42f, 1f);
-            magicLight.range = 9f;
-            magicLight.intensity = 5.5f;
-
-            var sparkles = SpawnOrbitSparkles(r, swapCenter, 14);
-
-            // Beat 1: Both cards lift swiftly to center stage!
             SetChairPose(actorChair, ZodiacPose.CastingMagic, 1f, true);
             SetChairPose(targetChair, ZodiacPose.LookLeft, 0.7f, true);
-            if (audio != null) audio.Play("magic_whoosh_cards", 0.92f);
-            SpawnWorldPopText(r, "THẦN BỊP!! TRÁO BÀI!", swapCenter + Vector3.up * 0.95f, new Color(1f, 0.84f, 0.28f));
+            SpawnWorldPopText(r, "THẦN BỊP! TRÁO BÀI!", swapMid + Vector3.up * 0.85f, new Color(1f, 0.84f, 0.28f));
 
-            Vector3 spanDir = span.sqrMagnitude > 0.01f ? span.normalized : Vector3.forward;
-            float liftDur = 0.34f;
-            float el = 0f;
-            while (el < liftDur)
-            {
-                float u = EaseInOutCubic(el / liftDur);
-                cardA.position = Vector3.Lerp(aHand, swapCenter - spanDir * 0.85f, u) + Vector3.up * Mathf.Sin(u * Mathf.PI) * 0.45f;
-                cardB.position = Vector3.Lerp(tHand, swapCenter + spanDir * 0.85f, u) + Vector3.up * Mathf.Sin(u * Mathf.PI) * 0.45f;
-                cardA.rotation = Quaternion.Euler(20f, el * 260f, 12f);
-                cardB.rotation = Quaternion.Euler(-20f, -el * 260f, -12f);
-                topHat.rotation = Quaternion.Euler(0f, el * 180f, Mathf.Sin(el * 12f) * 10f);
-                UpdateOrbitSparkles(sparkles, swapCenter, el * 5f, u);
-                StepPosedChairs();
-                el += Dt;
-                yield return null;
-            }
-
-            // Beat 2: Blazing high-speed sleight-of-hand figure-8 criss-cross swap!
             if (audio != null)
             {
-                audio.Play("card_shuffle", 1.0f);
-                audio.PlayMicro("card_bullet_zip", 0.88f, 1.18f);
+                audio.Play("magic_whoosh_cards", 0.95f);
+                audio.PlayMicro("card_bullet_zip", 0.95f, 1.22f);
             }
-            for (int i = 0; i < ghosts.Length; i++) ghosts[i].gameObject.SetActive(true);
 
-            float whirlDur = 0.88f;
-            el = 0f;
-            bool zipMidPlayed = false;
-            while (el < whirlDur)
+            // Direct high-speed opposing arc swap straight across from hand to hand!
+            Vector3 EvalArcA(float u)
             {
-                float u = el / whirlDur;
-                // 3.5 half-turns (odd number of half-turns!) so A & B genuinely finish on OPPOSITE sides!
-                float angle = u * Mathf.PI * 5f;
-                float rad = Mathf.Lerp(0.95f, 0.55f, Mathf.Sin(u * Mathf.PI));
-                Vector3 offA = spanDir * (-Mathf.Cos(angle) * rad) + side * (Mathf.Sin(angle) * rad * 0.72f) + Vector3.up * (Mathf.Sin(angle * 2f) * 0.28f);
-                Vector3 offB = -offA;
+                float s = EaseInOutCubic(u);
+                return Vector3.Lerp(aHand, tHand, s) + Vector3.up * (Mathf.Sin(s * Mathf.PI) * 1.15f) + side * (Mathf.Sin(s * Mathf.PI) * 0.55f);
+            }
+            Vector3 EvalArcB(float u)
+            {
+                float s = EaseInOutCubic(u);
+                return Vector3.Lerp(tHand, aHand, s) + Vector3.up * (Mathf.Sin(s * Mathf.PI) * 0.85f) - side * (Mathf.Sin(s * Mathf.PI) * 0.55f);
+            }
 
-                cardA.position = swapCenter + offA;
-                cardB.position = swapCenter + offB;
-                cardA.rotation = Quaternion.Euler(Mathf.Sin(angle) * 35f, angle * 120f, 18f);
-                cardB.rotation = Quaternion.Euler(-Mathf.Sin(angle) * 35f, -angle * 120f, -18f);
+            float flightDur = 0.68f;
+            float el = 0f;
+            while (el < flightDur)
+            {
+                float u = Mathf.Clamp01(el / flightDur);
+                cardA.position = EvalArcA(u);
+                cardB.position = EvalArcB(u);
+                cardA.rotation = Quaternion.Euler(Mathf.Sin(u * Mathf.PI) * 28f, u * 540f, 14f);
+                cardB.rotation = Quaternion.Euler(-Mathf.Sin(u * Mathf.PI) * 28f, -u * 540f, -14f);
 
-                for (int i = 0; i < ghosts.Length; i++)
+                for (int i = 0; i < 2; i++)
                 {
-                    float lag = (i / 2 + 1) * 0.24f;
-                    float ga = Mathf.Max(0f, angle - lag);
-                    Vector3 goff = spanDir * (-Mathf.Cos(ga) * rad) + side * (Mathf.Sin(ga) * rad * 0.72f) + Vector3.up * (Mathf.Sin(ga * 2f) * 0.28f);
-                    ghosts[i].position = swapCenter + (i % 2 == 0 ? goff : -goff);
-                    ghosts[i].rotation = Quaternion.Euler(0f, ga * 110f, 14f);
+                    float lu = Mathf.Clamp01(u - (i + 1) * 0.08f);
+                    ghostsA[i].position = EvalArcA(lu);
+                    ghostsA[i].rotation = cardA.rotation;
+                    ghostsB[i].position = EvalArcB(lu);
+                    ghostsB[i].rotation = cardB.rotation;
                 }
 
-                if (u > 0.50f && !zipMidPlayed)
-                {
-                    zipMidPlayed = true;
-                    if (audio != null) audio.PlayMicro("card_bullet_zip", 0.85f, 1.32f);
-                }
-
-                magicLight.intensity = 6.5f + Mathf.Sin(u * Mathf.PI * 10f) * 2.2f;
-                topHat.position = ap + Vector3.up * (2.48f + Mathf.Sin(u * Mathf.PI * 4f) * 0.14f);
-                UpdateOrbitSparkles(sparkles, swapCenter, el * 9f, 1f);
+                topHat.rotation = Quaternion.Euler(0f, u * 240f, Mathf.Sin(u * Mathf.PI * 2f) * 10f);
                 StepPosedChairs();
                 el += Dt;
                 yield return null;
             }
 
-            // Beat 3: SNAP! Each card zips directly into the OPPOSITE player's hands!
-            for (int i = 0; i < ghosts.Length; i++) ghosts[i].gameObject.SetActive(false);
+            // Crisp snap catch on both hands!
+            for (int i = 0; i < 2; i++) { ghostsA[i].gameObject.SetActive(false); ghostsB[i].gameObject.SetActive(false); }
+            cardA.gameObject.SetActive(false);
+            cardB.gameObject.SetActive(false);
             if (audio != null)
             {
                 audio.Play("finger_snap", 1.0f);
-                audio.PlayMicro("twinkle_ping", 0.92f, 1.15f);
+                audio.PlayMicro("twinkle_ping", 0.92f, 1.16f);
             }
             SetChairPose(actorChair, ZodiacPose.PeaceSign, 1f, true);
             actorChair.TriggerSquash(0.18f);
             SetChairPose(targetChair, ZodiacPose.CowerFear, 0.85f, true);
             targetChair.TriggerSquash(-0.14f);
 
-            Vector3 snapStartA = cardA.position;
-            Vector3 snapStartB = cardB.position;
-            float snapDur = 0.36f;
-            el = 0f;
-            while (el < snapDur)
-            {
-                float u = EaseInOutCubic(el / snapDur);
-                // Card A (actor's old card) flies into Target's hand; Card B (target's card) flies into Actor's hand!
-                cardA.position = Vector3.Lerp(snapStartA, tHand, u) + Vector3.up * Mathf.Sin(u * Mathf.PI) * 0.42f;
-                cardB.position = Vector3.Lerp(snapStartB, aHand, u) + Vector3.up * Mathf.Sin(u * Mathf.PI) * 0.42f;
-                cardA.localScale = Vector3.one * Mathf.Lerp(1.05f, 0.35f, u);
-                cardB.localScale = Vector3.one * Mathf.Lerp(1.05f, 0.35f, u);
-                UpdateOrbitSparkles(sparkles, swapCenter, el * 6f, 1f - u);
-                StepPosedChairs();
-                el += Dt;
-                yield return null;
-            }
-
-            yield return ExpandBurst(r, aHand, new Color(1f, 0.88f, 0.28f), 14, 1.35f, 0.34f);
-            yield return EaseCameraBack(0.28f);
+            yield return ExpandBurst(r, aHand, new Color(1f, 0.88f, 0.28f), 14, 1.30f, 0.30f);
+            yield return EaseCameraBack(0.24f);
         }
 
         // ============================================================

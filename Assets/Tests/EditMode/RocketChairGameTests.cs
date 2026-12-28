@@ -1312,26 +1312,32 @@ namespace TikTokBattleChaos.Tests.EditMode
 
             Assert.IsFalse(eng.PlayCard(0, ts1.Id, -1, out _), "DungThoiGian is passive and must NOT be manually playable!");
 
-            // 2. Draw 1st DotLua -> DungThoiGian consumes 1, holds DotLua safely in hand, NO fire & NO Oil launch!
+            // 2. Draw 1st DotLua -> DungThoiGian STAYS in hand freezing DotLua silently (NO fire, NO Oil launch,
+            //    ONLY announces normal safe draw — zero hazard reveal or public DungThoiGian alert)!
             var fire1 = new RocketCard(12010, RocketCardType.DotLua);
             eng.DrawPile.Insert(0, fire1);
             Assert.IsTrue(eng.DrawCard(0, out _));
             Assert.IsFalse(p0.IsEliminated, "DungThoiGian must prevent Oil+Fire launch when drawing DotLua!");
             Assert.AreEqual(0, p0.FuseTurns, "DungThoiGian must prevent fuse ignition!");
             Assert.AreEqual(1, p0.CountCards(RocketCardType.DotLua), "Drawn DotLua must now be held safely in player's hand!");
-            Assert.AreEqual(1, p0.CountCards(RocketCardType.DungThoiGian), "One DungThoiGian was consumed!");
+            Assert.AreEqual(2, p0.CountCards(RocketCardType.DungThoiGian), "DungThoiGian stays in hand keeping DotLua frozen!");
+            Assert.IsTrue(eng.LastMessage.Contains("rút 1 lá bài an toàn"), "Must announce ONLY safe draw to keep stealth surprise!");
+            Assert.IsFalse(eng.LastMessage.Contains("Đốt Lửa") || eng.LastMessage.Contains("DỪNG THỜI GIAN"), "Must NEVER reveal DotLua or DungThoiGian publicly!");
+            Assert.IsFalse(eng.EventLog.Any(ev => (RocketAnimEventKind)ev.Kind == RocketAnimEventKind.CardDraw && ev.CountValue == 1),
+                "Must NOT emit public hazard reveal CardDraw(CountValue=1)!");
+            Assert.IsFalse(eng.EventLog.Any(ev => (RocketAnimEventKind)ev.Kind == RocketAnimEventKind.CardEffect && (RocketCardType)ev.CardType == RocketCardType.DungThoiGian),
+                "Must NOT broadcast public DungThoiGian animation when triggered stealthily!");
 
-            // 3. Draw 2nd DotLua while ALREADY holding 1 DotLua -> MAX 1 rule! 2nd DungThoiGian must NOT trigger!
+            // 3. Draw 2nd DotLua while ALREADY holding 1 DotLua -> MAX 1 rule! 2nd DotLua must trigger normal fire!
             var e2 = new RocketChairGameEngine();
             e2.StartNewOfflineMatch("Minh", 3, botCount: 1, deterministicSeed: 451);
             var q0 = e2.Players[0];
             q0.Hand.Clear();
             q0.Hand.Add(new RocketCard(12020, RocketCardType.DotLua));       // Already holding 1 DotLua!
-            q0.Hand.Add(new RocketCard(12021, RocketCardType.DungThoiGian)); // Has another DungThoiGian!
+            q0.Hand.Add(new RocketCard(12021, RocketCardType.DungThoiGian)); // Has DungThoiGian!
             e2.DrawPile.Insert(0, new RocketCard(12022, RocketCardType.DotLua));
             Assert.IsTrue(e2.DrawCard(0, out _));
             Assert.AreEqual(RocketInteractionKind.FireDefusePrompt, e2.ActiveInteraction, "Max 1 held DotLua: 2nd DotLua must trigger normal fire prompt!");
-            Assert.AreEqual(1, q0.CountCards(RocketCardType.DungThoiGian), "Unused DungThoiGian must remain unconsumed!");
 
             // 4. Draw ChayLan while holding DungThoiGian -> MUST NOT trigger (not allowed for ChayLan)!
             var e3 = new RocketChairGameEngine();
@@ -1343,6 +1349,44 @@ namespace TikTokBattleChaos.Tests.EditMode
             Assert.IsTrue(e3.DrawCard(0, out _));
             Assert.AreEqual(RocketInteractionKind.FireDefusePrompt, e3.ActiveInteraction, "DungThoiGian MUST NOT stop ChayLan!");
             Assert.AreEqual(1, r0.CountCards(RocketCardType.DungThoiGian), "DungThoiGian stays in hand on ChayLan!");
+
+            // 5. TRAP ON SWAP (ThanBip) & STEAL (NhamMatChonBua): passing/stealing frozen DotLua IMMEDIATELY ignites recipient!
+            var e4 = new RocketChairGameEngine();
+            e4.StartNewOfflineMatch("Minh", 3, botCount: 1, deterministicSeed: 453);
+            var s0 = e4.Players[0];
+            var s1 = e4.Players[1];
+            s1.IsBot = false;
+            s0.Hand.Clear(); s1.Hand.Clear();
+            var frozenFire = new RocketCard(12040, RocketCardType.DotLua);
+            var tsHolder = new RocketCard(12041, RocketCardType.DungThoiGian);
+            var swapCard = new RocketCard(12042, RocketCardType.ThanBip);
+            var victimCard = new RocketCard(12043, RocketCardType.AiBietGiDau);
+            s0.Hand.Add(frozenFire); s0.Hand.Add(tsHolder); s0.Hand.Add(swapCard);
+            s1.Hand.Add(victimCard);
+
+            Assert.IsTrue(e4.PlayCard(0, swapCard.Id, s1.Id, out _, skipReactionWindow: true));
+            Assert.IsTrue(e4.ResolveTricksterPickOwn(0, frozenFire.Id));
+            Assert.IsTrue(e4.ResolveTricksterPickTarget(0, 0));
+            Assert.AreEqual(2, s1.FuseTurns, "Swapping frozen DotLua onto P1 via ThanBip must IMMEDIATELY ignite P1!");
+            Assert.AreEqual(0, s1.CountCards(RocketCardType.DotLua), "Triggered frozen DotLua is discarded, not kept in P1's hand!");
+
+            // 6. LOSING DUNGTHOIGIAN THAWS FROZEN FIRE IMMEDIATELY ON HOLDER!
+            var e5 = new RocketChairGameEngine();
+            e5.StartNewOfflineMatch("Minh", 3, botCount: 1, deterministicSeed: 454);
+            var t0 = e5.Players[0];
+            var t1 = e5.Players[1];
+            t1.IsBot = false;
+            t0.Hand.Clear(); t1.Hand.Clear();
+            var stealCard = new RocketCard(12050, RocketCardType.MuonTho);
+            var t1Freeze = new RocketCard(12051, RocketCardType.DungThoiGian);
+            var t1Fire = new RocketCard(12052, RocketCardType.DotLua);
+            t0.Hand.Add(stealCard);
+            t1.Hand.Add(t1Freeze); t1.Hand.Add(t1Fire);
+
+            Assert.IsTrue(e5.PlayCard(0, stealCard.Id, t1.Id, out _, skipReactionWindow: true));
+            Assert.IsTrue(e5.ResolveInfinityPick(0, t1Freeze.Id)); // P0 steals P1's only DungThoiGian!
+            Assert.AreEqual(2, t1.FuseTurns, "Losing last DungThoiGian while holding frozen DotLua must IMMEDIATELY ignite P1!");
+            Assert.AreEqual(0, t1.CountCards(RocketCardType.DotLua), "Thawed DotLua explodes & leaves P1's hand!");
         }
 
         [Test]
