@@ -1151,6 +1151,13 @@ namespace TikTokBattleChaos.Core
             // NOTHING happens and that card is wasted! Otherwise the active card fires normally!
             if (actor.IsVisionBlurred)
             {
+                RocketCardType blindMirrorType = default;
+                bool hasMirrorTarget = card.Type == RocketCardType.GuongNhanBan &&
+                    TryGetLastOpponentCard(actorId, out blindMirrorType, out _);
+                bool mirrorNeedsExtraCard = hasMirrorTarget &&
+                    (blindMirrorType == RocketCardType.VanCuocHoangKim || blindMirrorType == RocketCardType.ThanBip) &&
+                    actor.Hand.Count < 2;
+
                 actor.IsVisionBlurred = false; // Vision immediately restored after playing 1 blind card!
                 bool isWastedBlindCard =
                     RocketCardCatalog.Group(card.Type) == RocketCardGroup.Rescue ||
@@ -1158,7 +1165,7 @@ namespace TikTokBattleChaos.Core
                     card.Type == RocketCardType.LaThuong ||
                     RocketCardCatalog.IsHazard(card.Type) ||
                     ((card.Type == RocketCardType.VanCuocHoangKim || card.Type == RocketCardType.ThanBip) && actor.Hand.Count < 2) ||
-                    (card.Type == RocketCardType.GuongNhanBan && !TryGetLastOpponentCard(actorId, out _, out _));
+                    (card.Type == RocketCardType.GuongNhanBan && (!hasMirrorTarget || mirrorNeedsExtraCard));
 
                 if (isWastedBlindCard)
                 {
@@ -1172,7 +1179,7 @@ namespace TikTokBattleChaos.Core
 
                 // If the blind-played active card needs a target and none was provided, pick a random alive rival!
                 bool needsBlindTarget = RocketCardCatalog.NeedsTarget(card.Type) ||
-                    (card.Type == RocketCardType.GuongNhanBan && TryGetLastOpponentCard(actorId, out RocketCardType mTgt, out _) && RocketCardCatalog.NeedsTarget(mTgt));
+                    (hasMirrorTarget && RocketCardCatalog.NeedsTarget(blindMirrorType));
                 if (needsBlindTarget && targetId < 0)
                 {
                     var rivals = Players.Where(p => !p.IsEliminated && p.Id != actorId).ToList();
@@ -3044,34 +3051,45 @@ namespace TikTokBattleChaos.Core
             p.FuseStepsRemaining = Mathf.Max(2, AliveCount);
         }
 
+        private bool TryActivateParachuteRescue(RocketPlayerState p, bool isOilCombo, bool isOilAndPersonFire)
+        {
+            if (p == null || p.IsEliminated) return false;
+            RocketCard chute = p.Hand.FirstOrDefault(c => c.Type == RocketCardType.DuCuuSinh);
+            if (chute == null) return false;
+
+            p.Hand.Remove(chute);
+            DiscardPile.Add(chute);
+            // Brand new chair & rocket -> FULL RESET (clean of fire, oil, shock & sleep-blur)!
+            p.FuseTurns = 0;
+            p.FuseStepsRemaining = 0;
+            p.MaxFuseMemory = DefaultFuseTurns;
+            p.IsOiled = false;
+            p.IsVisionBlurred = false;
+            if (ShockTargetId == p.Id) { ShockTargetId = -1; ShockAttackerId = -1; }
+            LastMessage = $"{p.Name} phóng lên ngoài Trái Đất rồi bung DÙ CỨU SINH đáp 'BỊCH!' — nhận ghế & tên lửa mới reset đầy!";
+            EmitEvent(RocketAnimEventKind.ParachuteRescue, RocketCardType.DuCuuSinh, 0, p.Id, p.Id,
+                LastMessage, victimZodiac: p.ZodiacId, victimSeat: p.SeatSlot,
+                countValue: isOilCombo ? 1 : 0, isOilAndPersonFire: isOilAndPersonFire);
+            return true;
+        }
+
         private void TriggerRocketLaunch(RocketPlayerState p, string reason, bool isOilCombo, bool isOilAndPersonFire = false)
         {
-            if (p.IsEliminated) return;
+            if (p == null || p.IsEliminated) return;
 
-            // DÙ CỨU SINH: auto-triggers on ANY rocket launch (including Oil x Fire combos!), saving the player & resetting chair/oil cleanly!
-            if (p.CountCards(RocketCardType.DuCuuSinh) > 0)
-            {
-                RocketCard chute = p.Hand.First(c => c.Type == RocketCardType.DuCuuSinh);
-                p.Hand.Remove(chute);
-                DiscardPile.Add(chute);
-                // Brand new chair & rocket -> FULL RESET (clean of both fire and oil)!
-                p.FuseTurns = 0;
-                p.FuseStepsRemaining = 0;
-                p.MaxFuseMemory = DefaultFuseTurns;
-                p.IsOiled = false;
-                p.IsVisionBlurred = false;
-                LastMessage = $"{p.Name} phóng lên ngoài Trái Đất rồi bung DÙ CỨU SINH đáp 'BỊCH!' — nhận ghế & tên lửa mới reset đầy!";
-                EmitEvent(RocketAnimEventKind.ParachuteRescue, RocketCardType.DuCuuSinh, 0, p.Id, p.Id,
-                    LastMessage, victimZodiac: p.ZodiacId, victimSeat: p.SeatSlot);
+            // DÙ CỨU SINH: auto-triggers on ANY rocket launch (including Oil x Fire combos, Cháy Lan, Quạt Gió, Coin Tails, Fuse=0, Frozen Fire traps!),
+            // saving the player & resetting chair/oil cleanly!
+            if (TryActivateParachuteRescue(p, isOilCombo, isOilAndPersonFire))
                 return;
-            }
 
-            EliminatePlayer(p, reason, isOilCombo, allowParachute: false, isOilAndPersonFire: isOilAndPersonFire);
+            EliminatePlayer(p, reason, isOilCombo, allowParachute: true, isOilAndPersonFire: isOilAndPersonFire);
         }
 
         private void EliminatePlayer(RocketPlayerState p, string reason, bool isOilCombo, bool allowParachute, bool isOilAndPersonFire = false)
         {
-            if (p.IsEliminated) return;
+            if (p == null || p.IsEliminated) return;
+            if (allowParachute && TryActivateParachuteRescue(p, isOilCombo, isOilAndPersonFire))
+                return;
             p.IsEliminated = true;
             p.FuseTurns = 0;
             p.FuseStepsRemaining = 0;
@@ -3238,7 +3256,7 @@ namespace TikTokBattleChaos.Core
                 IsOilAndPersonFire = isOilAndPersonFire,
                 Summary = summary
             });
-            if (_eventLog.Count > 6) _eventLog.RemoveAt(0);
+            if (_eventLog.Count > 24) _eventLog.RemoveAt(0);
         }
 
         // ============================================================

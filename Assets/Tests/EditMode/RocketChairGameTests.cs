@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
 using TikTokBattleChaos.Core;
+using TikTokBattleChaos.Presentation;
 using UnityEngine;
 
 namespace TikTokBattleChaos.Tests.EditMode
@@ -1550,6 +1551,194 @@ namespace TikTokBattleChaos.Tests.EditMode
             e2.TickReactionTimer(RocketChairGameEngine.DefaultReactionWindowSeconds + 1f);
             Assert.IsTrue(a0.IsVisionBlurred, "Countered Ngu8TiengTrong1Tieng must blur the original attacker!");
             Assert.IsFalse(a1.IsVisionBlurred);
+        }
+
+        [Test]
+        public void VisionBlurred_All31CardTypesPlayCleanly_AndGameViewOneTapUnblursWithNonBlockingOverlay()
+        {
+            // 1. Core exhaustive check: EVERY single one of the 31 RocketCardTypes must succeed when played blind
+            //    while vision-blurred (even GuongNhanBan copying VanCuocHoangKim/ThanBip with only 1 card in hand!).
+            foreach (RocketCardType cardType in System.Enum.GetValues(typeof(RocketCardType)))
+            {
+                var eng = new RocketChairGameEngine();
+                eng.StartNewOfflineMatch("Minh", 3, botCount: 2, deterministicSeed: 700 + (int)cardType);
+                var p0 = eng.Players[0];
+                var p1 = eng.Players[1];
+                p1.IsBot = false;
+                eng.Players[2].IsBot = false;
+
+                // Seed last opponent play as VanCuocHoangKim so GuongNhanBan with Hand.Count == 1 exercises the exact edge case!
+                p1.Hand.Clear();
+                p1.Hand.Add(new RocketCard(16000 + (int)cardType, RocketCardType.VanCuocHoangKim));
+                p1.Hand.Add(new RocketCard(16100 + (int)cardType, RocketCardType.AiBietGiDau));
+                p0.Hand.Clear();
+                var testCard = new RocketCard(16200 + (int)cardType, cardType, 0);
+                p0.Hand.Add(testCard);
+                p0.IsVisionBlurred = true;
+
+                Assert.IsTrue(eng.PlayCard(0, testCard.Id, -1, out string err, skipReactionWindow: true),
+                    $"Blind-playing {cardType} while vision-blurred MUST succeed! Error: {err}");
+                Assert.IsFalse(p0.IsVisionBlurred, $"Vision MUST clear after blind-playing {cardType}!");
+            }
+
+            // Also verify GuongNhanBan when opponent literally just played VanCuocHoangKim and blurred victim has ONLY GuongNhanBan in hand!
+            var eMirror = new RocketChairGameEngine();
+            eMirror.StartNewOfflineMatch("Minh", 3, botCount: 1, deterministicSeed: 760);
+            var m0 = eMirror.Players[0];
+            var m1 = eMirror.Players[1];
+            m1.IsBot = false;
+            m0.Hand.Clear(); m1.Hand.Clear();
+            var mWager = new RocketCard(16500, RocketCardType.VanCuocHoangKim);
+            var mBet = new RocketCard(16501, RocketCardType.AiBietGiDau);
+            var mMirror = new RocketCard(16502, RocketCardType.GuongNhanBan);
+            m0.Hand.Add(mWager); m0.Hand.Add(mBet);
+            m1.Hand.Add(mMirror);
+            for (int i = 0; i < 4; i++) eMirror.DrawPile.Insert(0, new RocketCard(16510 + i, RocketCardType.AiBietGiDau));
+            Assert.IsTrue(eMirror.PlayCard(0, mWager.Id, -1, out _));
+            Assert.IsTrue(eMirror.ResolveGoldenWagerCards(0, new[] { mBet.Id }, out _));
+            Assert.IsTrue(eMirror.ResolveGoldenWagerGuess(0, true));
+            Assert.IsTrue(eMirror.ResolveGoldenWagerReveal(0));
+            Assert.IsTrue(eMirror.DrawCard(0, out _)); // Advances to P1
+            Assert.AreEqual(1, eMirror.CurrentPlayerId);
+            m1.IsVisionBlurred = true;
+            Assert.IsTrue(eMirror.PlayCard(1, mMirror.Id, -1, out string mErr),
+                $"Blind-playing solo GuongNhanBan copying VanCuocHoangKim MUST succeed (waste cleanly) instead of rejecting! Error: {mErr}");
+            Assert.IsFalse(m1.IsVisionBlurred, "Blurred player must recover vision after solo blind GuongNhanBan!");
+            Assert.AreEqual(0, m1.Hand.Count);
+
+            // 2. Live UI View verification: overlay must stay visible WITHOUT blocking raycasts, and 1-tap on any blurred card plays it!
+            GameObject hostGo = new GameObject("TestBlurredViewHost");
+            try
+            {
+                var view = hostGo.AddComponent<GheTenLuaGameView>();
+                view.InitializeAll();
+                view.StartOfflineMatch("Minh", 3, botCount: 2, seed: 777);
+
+                var session = hostGo.GetComponent<RocketOnlineSession>();
+                var engine = session.HostEngine;
+                var p0 = engine.Players[0];
+                p0.Hand.Clear();
+                p0.Hand.Add(new RocketCard(16901, RocketCardType.DuCuuSinh));
+                p0.Hand.Add(new RocketCard(16902, RocketCardType.DaoChieu));
+                p0.IsVisionBlurred = true;
+                session.BroadcastAll();
+
+                Transform overlayTr = hostGo.transform.Find("GheTenLuaCanvas/SleepBlurVisionOverlay");
+                Assert.IsNotNull(overlayTr, "SleepBlurVisionOverlay must exist in Canvas!");
+                Assert.IsTrue(overlayTr.gameObject.activeSelf, "SleepBlurVisionOverlay MUST stay active in gameplay while blurred!");
+                var overlayCg = overlayTr.GetComponent<CanvasGroup>();
+                Assert.IsNotNull(overlayCg);
+                Assert.IsFalse(overlayCg.blocksRaycasts, "SleepBlurVisionOverlay MUST NOT block clicks on hand cards!");
+
+                var handContent = hostGo.GetComponentsInChildren<RectTransform>(true)
+                    .First(rt => rt.name == "Content" && rt.parent != null && rt.parent.parent != null && rt.parent.parent.name == "HandScroll");
+                var cardButtons = handContent.GetComponentsInChildren<UnityEngine.UI.Button>(false);
+                Assert.AreEqual(2, cardButtons.Length, "Both blurred cards must be rendered in HandScroll!");
+                Assert.IsTrue(cardButtons.All(b => b.interactable), "All blurred hand cards must be interactable on player's turn!");
+
+                // Single tap on the first blurred card must IMMEDIATELY play it and clear vision blur!
+                cardButtons[0].onClick.Invoke();
+                Assert.IsFalse(p0.IsVisionBlurred, "Single tap on blurred hand card MUST play it and immediately clear IsVisionBlurred!");
+                Assert.AreEqual(1, p0.Hand.Count, "Exactly 1 blind card must be spent from hand!");
+                Assert.IsFalse(overlayTr.gameObject.activeSelf, "SleepBlurVisionOverlay must turn off right after waking up!");
+            }
+            finally
+            {
+                Object.DestroyImmediate(hostGo);
+            }
+        }
+
+        [Test]
+        public void DuCuuSinh_ActivatesAcrossAllLaunchPaths_NeverEvictedFromEventLog_AndNeverDiesHoldingParachute()
+        {
+            // 1. Fuse=0 full-round countdown with Parachute -> rescues & resets!
+            var e1 = new RocketChairGameEngine();
+            e1.StartNewOfflineMatch("Minh", 3, botCount: 1, deterministicSeed: 801);
+            var p0 = e1.Players[0];
+            p0.Hand.Clear();
+            p0.Hand.Add(new RocketCard(17001, RocketCardType.DuCuuSinh));
+            p0.FuseTurns = 1;
+            p0.FuseStepsRemaining = 1;
+            for (int i = 0; i < 6; i++) e1.DrawPile.Insert(0, new RocketCard(17010 + i, RocketCardType.AiBietGiDau));
+            Assert.IsTrue(e1.DrawCard(0, out _)); // P0 -> P1 (FuseStepsRemaining 1 -> 0)
+            Assert.IsTrue(e1.DrawCard(1, out _)); // P1 -> P0 (FuseTurns 1 -> 0 -> TriggerRocketLaunch -> Parachute!)
+            Assert.IsFalse(p0.IsEliminated, "Parachute must save P0 when fuse ticks to 0!");
+            Assert.AreEqual(0, p0.FuseTurns);
+            Assert.AreEqual(RocketChairGameEngine.DefaultFuseTurns, p0.MaxFuseMemory);
+            Assert.AreEqual(0, p0.CountCards(RocketCardType.DuCuuSinh));
+            Assert.IsTrue(e1.EventLog.Any(ev => (RocketAnimEventKind)ev.Kind == RocketAnimEventKind.ParachuteRescue));
+
+            // 2. QuatGio dropping FuseTurns 1 -> 0 with Parachute -> rescues!
+            var e2 = new RocketChairGameEngine();
+            e2.StartNewOfflineMatch("Minh", 3, botCount: 1, deterministicSeed: 802);
+            e2.Players[1].IsBot = false;
+            e2.Players[1].FuseTurns = 1;
+            e2.Players[1].MaxFuseMemory = 1;
+            e2.Players[1].Hand.Clear();
+            e2.Players[1].Hand.Add(new RocketCard(17020, RocketCardType.DuCuuSinh));
+            var fan = new RocketCard(17021, RocketCardType.QuatGio);
+            e2.Players[0].Hand.Add(fan);
+            Assert.IsTrue(e2.PlayCard(0, fan.Id, -1, out _, skipReactionWindow: true));
+            Assert.IsFalse(e2.Players[1].IsEliminated, "Parachute must save P1 when QuatGio drops fuse to 0!");
+            Assert.AreEqual(0, e2.Players[1].FuseTurns);
+            Assert.AreEqual(RocketChairGameEngine.DefaultFuseTurns, e2.Players[1].MaxFuseMemory);
+
+            // 3. Burning + DoDau AND Oiled + DotLua both activate Parachute & tag OilCombo on ParachuteRescue event!
+            var e3 = new RocketChairGameEngine();
+            e3.StartNewOfflineMatch("Minh", 3, botCount: 1, deterministicSeed: 803);
+            var b0 = e3.Players[0];
+            b0.Hand.Clear();
+            b0.Hand.Add(new RocketCard(17030, RocketCardType.DuCuuSinh));
+            b0.Hand.Add(new RocketCard(17031, RocketCardType.DuCuuSinh));
+            b0.IsOiled = true;
+            e3.DrawPile.Insert(0, new RocketCard(17032, RocketCardType.DotLua));
+            Assert.IsTrue(e3.DrawCard(0, out _));
+            Assert.IsFalse(b0.IsEliminated, "Parachute #1 must save Oiled P0 drawing DotLua!");
+            Assert.IsFalse(b0.IsOiled, "Chair reset must wash oil cleanly!");
+            Assert.AreEqual(1, b0.CountCards(RocketCardType.DuCuuSinh));
+            var oilChuteEv = e3.EventLog.Last(ev => (RocketAnimEventKind)ev.Kind == RocketAnimEventKind.ParachuteRescue);
+            Assert.AreEqual(1, oilChuteEv.CountValue, "Oil-combo ParachuteRescue event must preserve oil-combo visual flag!");
+            Assert.IsTrue(oilChuteEv.IsOilAndPersonFire);
+
+            // 4. HoiChieuTroiMua 5 forced draws hitting multiple hazards -> ParachuteRescue is NEVER evicted from EventLog!
+            var e4 = new RocketChairGameEngine();
+            e4.StartNewOfflineMatch("Minh", 3, botCount: 1, deterministicSeed: 804);
+            var r0 = e4.Players[0];
+            var r1 = e4.Players[1];
+            r0.Hand.Clear(); r1.Hand.Clear();
+            r0.IsOiled = true; r1.IsOiled = true;
+            r0.Hand.Add(new RocketCard(17040, RocketCardType.DuCuuSinh));
+            r1.Hand.Add(new RocketCard(17041, RocketCardType.DuCuuSinh));
+            var rain = new RocketCard(17042, RocketCardType.HoiChieuTroiMua);
+            r0.Hand.Add(rain);
+            e4.DrawPile.Insert(0, new RocketCard(17047, RocketCardType.AiBietGiDau));
+            e4.DrawPile.Insert(0, new RocketCard(17046, RocketCardType.DotLua));
+            e4.DrawPile.Insert(0, new RocketCard(17045, RocketCardType.DoDau));
+            e4.DrawPile.Insert(0, new RocketCard(17044, RocketCardType.DoDau));
+            e4.DrawPile.Insert(0, new RocketCard(17043, RocketCardType.DotLua)); // Draw #1 triggers Oil+Fire ParachuteRescue!
+            Assert.IsTrue(e4.PlayCard(0, rain.Id, -1, out _));
+            Assert.IsTrue(e4.EventLog.Any(ev => (RocketAnimEventKind)ev.Kind == RocketAnimEventKind.ParachuteRescue),
+                "ParachuteRescue event MUST NOT be evicted from EventLog during 5-card HoiChieuTroiMua chains!");
+
+            // 5. 25-match fuzz invariant: NO player may EVER become eliminated while holding DuCuuSinh!
+            for (int seed = 820; seed < 845; seed++)
+            {
+                var ef = new RocketChairGameEngine();
+                ef.StartNewOfflineMatch("AI0", 0, botCount: 3, deterministicSeed: seed);
+                ef.Players[0].IsBot = true;
+                for (int step = 0; step < 300 && !ef.IsFinished; step++)
+                {
+                    ef.ExecuteBotStep();
+                    foreach (var pl in ef.Players)
+                    {
+                        if (pl.IsEliminated)
+                        {
+                            Assert.AreEqual(0, pl.CountCards(RocketCardType.DuCuuSinh),
+                                $"Seed {seed} step {step}: {pl.Name} was eliminated while STILL holding DuCuuSinh!");
+                        }
+                    }
+                }
+            }
         }
     }
 }

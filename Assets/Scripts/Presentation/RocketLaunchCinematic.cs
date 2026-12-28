@@ -89,10 +89,12 @@ namespace TikTokBattleChaos.Presentation
         ///                        hops aside as floor hatch delivers a brand-new reset Rocket Chair -> leaps joyfully back into seat!
         /// </summary>
         public Coroutine PlayParachuteRescue(RocketChair3D victim, Vector3 victimBaseWorld, RocketChair3D watcher,
-            RocketChair3D[] survivors, Action onFinished = null)
+            RocketChair3D[] survivors, Action onFinished = null, bool isOilCombo = false, bool isOilAndPersonFire = false)
         {
             Stop();
             PrepareContext(victim, victimBaseWorld, watcher, survivors);
+            if (isOilCombo && victim != null) victim.SetOilFireEngulfed(true, isOilAndPersonFire);
+            if (isOilCombo && _spaceChair != null) _spaceChair.SetOilFireEngulfed(true, isOilAndPersonFire);
             _activeRoutine = StartCoroutine(PlayParachuteRoutine(onFinished));
             return _activeRoutine;
         }
@@ -206,7 +208,7 @@ namespace TikTokBattleChaos.Presentation
                     float u = st / (shot3End - Shot2End);
                     ClearTransientObjects();
                     SetSpaceVisible(true);
-                    _victim.gameObject.SetActive(false);
+                    if (_victim != null) _victim.gameObject.SetActive(false);
                     detachedCanopy.gameObject.SetActive(false);
                     dizzyStars.gameObject.SetActive(false);
                     hatchRing.gameObject.SetActive(false);
@@ -403,7 +405,7 @@ namespace TikTokBattleChaos.Presentation
                     {
                         // 4A: Graceful parachute descent from the sky into view above all 3 friends!
                         float gu = (elapsed - shot3End) / (glideEnd - shot3End);
-                        _victim.gameObject.SetActive(false);
+                        _victim?.gameObject.SetActive(false);
                         chuteRig.gameObject.SetActive(true);
                         canopy.gameObject.SetActive(true);
                         canopy.localScale = Vector3.one * 1.04f;
@@ -431,7 +433,7 @@ namespace TikTokBattleChaos.Presentation
                             detachWorldRot = canopy.rotation;
                         }
 
-                        _victim.gameObject.SetActive(false);
+                        _victim?.gameObject.SetActive(false);
                         chuteRig.gameObject.SetActive(true);
                         canopy.gameObject.SetActive(false);
 
@@ -551,11 +553,14 @@ namespace TikTokBattleChaos.Presentation
                         float smoothRise = riseU < 0.80f
                             ? Mathf.SmoothStep(0f, 1.08f, riseU / 0.80f)
                             : Mathf.Lerp(1.08f, 1.0f, (riseU - 0.80f) / 0.20f);
-                        _victim.gameObject.SetActive(riseU > 0.01f);
-                        _victim.transform.localScale = Vector3.one;
-                        _victim.transform.position = _victimBaseWorld + Vector3.up * Mathf.Lerp(-2.55f, 0f, smoothRise);
-                        _victim.ApplyGameplayStatus(fuseTurns: 0, maxFuseMemory: 2, isOiled: false);
-                        _victim.SetCharacterVisible(false); // Chair arrives EMPTY so rider visibly jumps onto it next!
+                        if (_victim != null)
+                        {
+                            _victim.gameObject.SetActive(riseU > 0.01f);
+                            _victim.transform.localScale = Vector3.one;
+                            _victim.transform.position = _victimBaseWorld + Vector3.up * Mathf.Lerp(-2.55f, 0f, smoothRise);
+                            _victim.ApplyGameplayStatus(fuseTurns: 0, maxFuseMemory: 2, isOiled: false);
+                            _victim.SetCharacterVisible(false); // Chair arrives EMPTY so rider visibly jumps onto it next!
+                        }
 
                         // Sparkles celebrating the brand-new reset chair!
                         if (riseU > 0.55f)
@@ -579,16 +584,19 @@ namespace TikTokBattleChaos.Presentation
                         float lu = (elapsed - chairDone) / (ParachuteTotalDuration - chairDone); // 0 .. 1
                         hatchRing.gameObject.SetActive(false);
                         detachedCanopy.gameObject.SetActive(false);
-                        _victim.gameObject.SetActive(true);
-                        _victim.transform.position = _victimBaseWorld;
-                        _victim.transform.localScale = Vector3.one;
-                        _victim.ApplyGameplayStatus(fuseTurns: 0, maxFuseMemory: 2, isOiled: false);
+                        if (_victim != null)
+                        {
+                            _victim.gameObject.SetActive(true);
+                            _victim.transform.position = _victimBaseWorld;
+                            _victim.transform.localScale = Vector3.one;
+                            _victim.ApplyGameplayStatus(fuseTurns: 0, maxFuseMemory: 2, isOiled: false);
+                        }
 
                         if (lu < 0.52f)
                         {
                             // High cheerful jump arc right into the new chair seat!
                             float ju = lu / 0.52f;
-                            _victim.SetCharacterVisible(false);
+                            if (_victim != null) _victim.SetCharacterVisible(false);
                             chuteRig.gameObject.SetActive(true);
                             canopy.gameObject.SetActive(false);
                             Vector3 seatTarget = _victimBaseWorld + Vector3.up * 0.68f;
@@ -604,17 +612,20 @@ namespace TikTokBattleChaos.Presentation
                             // Landed cleanly in the new chair with a cheerful squash-settle & celebratory arm cheer!
                             float su = (lu - 0.52f) / 0.48f;
                             chuteRig.gameObject.SetActive(false);
-                            _victim.SetCharacterVisible(true);
-                            if (su < 0.65f)
+                            if (_victim != null)
                             {
-                                _victim.SetPoseOverride(ZodiacPose.HappyJump, 1f, false);
-                                if (su < 0.08f) _victim.TriggerSquash(-0.22f);
+                                _victim.SetCharacterVisible(true);
+                                if (su < 0.65f)
+                                {
+                                    _victim.SetPoseOverride(ZodiacPose.HappyJump, 1f, false);
+                                    if (su < 0.08f) _victim.TriggerSquash(-0.22f);
+                                }
+                                else
+                                {
+                                    _victim.ClearPoseOverride();
+                                }
+                                if (OverrideDeltaTime > 0f) _victim.StepPlushAnimator(Dt);
                             }
-                            else
-                            {
-                                _victim.ClearPoseOverride();
-                            }
-                            if (OverrideDeltaTime > 0f) _victim.StepPlushAnimator(Dt);
                             if (su > 0.65f && resetPopText != null) { SafeDestroy(resetPopText); resetPopText = null; }
                         }
                         if (resetPopText != null) FaceCamera(resetPopText.transform);
@@ -646,11 +657,14 @@ namespace TikTokBattleChaos.Presentation
 
             SetSpaceVisible(false);
             SetSurvivorsVisible(true);
-            _victim.gameObject.SetActive(true);
-            _victim.SetCharacterVisible(true);
-            _victim.transform.localScale = Vector3.one;
-            _victim.transform.position = _victimBaseWorld;
-            _victim.ApplyGameplayStatus(0, 2, false);
+            if (_victim != null)
+            {
+                _victim.gameObject.SetActive(true);
+                _victim.SetCharacterVisible(true);
+                _victim.transform.localScale = Vector3.one;
+                _victim.transform.position = _victimBaseWorld;
+                _victim.ApplyGameplayStatus(0, 2, false);
+            }
             RestoreCamera();
             _activeRoutine = null;
             onFinished?.Invoke();

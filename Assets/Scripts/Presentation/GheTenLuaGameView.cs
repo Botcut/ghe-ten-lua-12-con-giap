@@ -1022,7 +1022,8 @@ namespace TikTokBattleChaos.Presentation
 
             if (isParachute)
             {
-                yield return _cinematic.PlayParachuteRescue(victim, victim.transform.position, watcher, survivors);
+                yield return _cinematic.PlayParachuteRescue(victim, victim.transform.position, watcher, survivors,
+                    isOilCombo: ev.CountValue > 0, isOilAndPersonFire: ev.IsOilAndPersonFire);
             }
             else
             {
@@ -2386,6 +2387,8 @@ namespace TikTokBattleChaos.Presentation
                 _showcaseStatusText.text = "👁 GÓC NHÌN NẠN NHÂN BỊ MỜ MẮT — Không đọc được bài, phải đánh mù 1 lá mới hết mờ!";
 
             _sleepBlurOverlay.SetActive(true);
+            CanvasGroup sbCg = _sleepBlurOverlay.GetComponent<CanvasGroup>();
+            if (sbCg != null) { sbCg.blocksRaycasts = true; sbCg.interactable = true; }
             _sleepBlurOverlay.transform.SetAsLastSibling();
             if (_sleepPovDemoRow != null)
             {
@@ -2414,6 +2417,8 @@ namespace TikTokBattleChaos.Presentation
                 _sleepPovDemoRow.SetActive(false);
             }
             _sleepBlurOverlay.SetActive(false);
+            CanvasGroup sbCgEnd = _sleepBlurOverlay.GetComponent<CanvasGroup>();
+            if (sbCgEnd != null) { sbCgEnd.blocksRaycasts = false; sbCgEnd.interactable = false; }
             _isBusyAnimating = false;
             _sleepPovShowcaseRoutine = null;
             if (_showcaseStatusText != null)
@@ -3943,7 +3948,7 @@ namespace TikTokBattleChaos.Presentation
             _topInfoText.text = $"{dir} · {alive}/{_pub.Players.Length} · RÚT: {_pub.DrawPileCount}{roomTag}{pingTag}";
         }
 
-        private void RefreshGameplayUI()
+        private void RefreshGameplayUI(bool preserveStatusBanner = false)
         {
             if (_pub == null || _pub.Players == null) return;
 
@@ -3959,10 +3964,7 @@ namespace TikTokBattleChaos.Presentation
             bool hasStackCard = inAttackStack && _priv?.Hand != null &&
                 _priv.Hand.Any(c => c.Type == RocketCardType.NiemVuiNhanDoi || c.Type == RocketCardType.PhatSungBatNgo);
 
-            if (_sleepBlurOverlay != null)
-                _sleepBlurOverlay.SetActive(meBlurred && (RocketGamePhase)_pub.Phase == RocketGamePhase.Playing);
-
-            if (meBlurred && !_wasBlurredLastFrame && _priv?.Hand != null)
+            if (meBlurred && (!_wasBlurredLastFrame || _blurDisplayOrderIds.Count == 0) && _priv?.Hand != null && _priv.Hand.Length > 0)
             {
                 // Scramble display order for this blur episode so slot memory cannot bypass the sleep-blur!
                 _blurDisplayOrderIds.Clear();
@@ -3974,17 +3976,24 @@ namespace TikTokBattleChaos.Presentation
                     _blurDisplayOrderIds[si] = _blurDisplayOrderIds[sj];
                     _blurDisplayOrderIds[sj] = tmp;
                 }
+                _wasBlurredLastFrame = true;
             }
             else if (!meBlurred)
             {
                 _blurDisplayOrderIds.Clear();
+                _wasBlurredLastFrame = false;
             }
-            _wasBlurredLastFrame = meBlurred;
 
-            if (meBlurred)
+            if (meShocked && meBlurred)
+            {
+                _turnBadgeText.text = "⚡ CHÍCH ĐIỆN + 😴 MỜ MẮT! BỐC HOẶC CHẶN!";
+                _turnBadgeText.color = new Color(0.70f, 0.90f, 1f);
+                if (_turnBadgeBg != null) _turnBadgeBg.color = new Color(0.16f, 0.14f, 0.34f, 0.96f);
+            }
+            else if (meBlurred)
             {
                 _turnBadgeText.text = myTurn
-                    ? "😴 MỜ MẮT! ĐÁNH MÙ 1 LÁ ĐỂ TỈNH!"
+                    ? "😴 MỜ MẮT! CHẠM ĐÁNH MÙ 1 LÁ ĐỂ TỈNH!"
                     : "😴 MẮT ĐANG MỜ (CHỜ TỚI LƯỢT ĐÁNH MÙ 1 LÁ)";
                 _turnBadgeText.color = new Color(0.86f, 0.72f, 1f);
                 if (_turnBadgeBg != null) _turnBadgeBg.color = new Color(0.24f, 0.12f, 0.36f, 0.96f);
@@ -4018,7 +4027,7 @@ namespace TikTokBattleChaos.Presentation
                 if (_turnBadgeBg != null) _turnBadgeBg.color = new Color(0.12f, 0.10f, 0.18f, 0.92f);
             }
 
-            if (!_isBusyAnimating) _statusBanner.text = _pub.LastMessage;
+            if (!_isBusyAnimating && !preserveStatusBanner) _statusBanner.text = _pub.LastMessage;
 
             // Update opponent HUD:
             //   - 2..4 players: sleek spatial Left / Top / Right edge cards
@@ -4149,7 +4158,12 @@ namespace TikTokBattleChaos.Presentation
             }
 
             for (int i = _handContent.childCount - 1; i >= 0; i--)
-                SafeDestroy(_handContent.GetChild(i).gameObject);
+            {
+                GameObject oldSlot = _handContent.GetChild(i).gameObject;
+                oldSlot.SetActive(false);
+                oldSlot.transform.SetParent(null, false);
+                SafeDestroy(oldSlot);
+            }
 
             if (_priv == null || _priv.Hand == null || _priv.Hand.Length == 0)
             {
@@ -4266,6 +4280,10 @@ namespace TikTokBattleChaos.Presentation
                     {
                         stackBadge = $"★ CHÉP: {RocketCardCatalog.DisplayName((RocketCardType)_priv.MirrorCopyCardType, _priv.MirrorCopyCardVariant)}";
                     }
+                    else if (cardType == RocketCardType.DuCuuSinh && !canPlay)
+                    {
+                        stackBadge = "🛡 TỰ BUNG KHI PHÓNG";
+                    }
                     else if (canPlay && cardType == RocketCardType.LaThuong && inter == RocketInteractionKind.None)
                     {
                         if (comboSelIdx >= 0)
@@ -4329,7 +4347,7 @@ namespace TikTokBattleChaos.Presentation
                         {
                             _isDraggingCard = false;
                             _activeDragItem = null;
-                            bool moved = RocketCardOrderHelper.MoveIndex(_handOrderIds, fromIdx, toIdx);
+                            bool moved = RocketCardOrderHelper.MoveIndex(meBlurred ? _blurDisplayOrderIds : _handOrderIds, fromIdx, toIdx);
                             if (moved && _audio != null && UnityEngine.Application.isPlaying)
                                 _audio.Play("card_draw", 0.50f, 1.18f);
                             bool needRefresh = moved || _deferredRefreshAfterDrag;
@@ -4365,13 +4383,22 @@ namespace TikTokBattleChaos.Presentation
             if (_goldenBowlPanel != null) _goldenBowlPanel.SetActive(false);
             if (_sleepPovShowcaseRoutine != null) { StopCoroutine(_sleepPovShowcaseRoutine); _sleepPovShowcaseRoutine = null; }
             if (_sleepPovDemoRow != null) _sleepPovDemoRow.SetActive(false);
-            if (_sleepBlurOverlay != null) _sleepBlurOverlay.SetActive(false);
+
+            bool showSleepOverlay = !_inShowcaseMode && !_isBusyAnimating && _animQueue.Count == 0 &&
+                _pub != null && (RocketGamePhase)_pub.Phase == RocketGamePhase.Playing &&
+                me != null && !me.IsEliminated && me.IsVisionBlurred;
+            if (_sleepBlurOverlay != null)
+            {
+                _sleepBlurOverlay.SetActive(showSleepOverlay);
+                CanvasGroup sbCg = _sleepBlurOverlay.GetComponent<CanvasGroup>();
+                if (sbCg != null) { sbCg.blocksRaycasts = false; sbCg.interactable = false; }
+            }
 
             if (_isBusyAnimating || _animQueue.Count > 0 || _pub == null) return;
             int myId = LocalPlayerId;
 
             if (inter == RocketInteractionKind.None && (RocketGamePhase)_pub.Phase == RocketGamePhase.Playing &&
-                _pub.CurrentPlayerId == myId && me != null && !me.IsEliminated && !me.IsShocked && _priv?.Hand != null)
+                _pub.CurrentPlayerId == myId && me != null && !me.IsEliminated && !me.IsShocked && !me.IsVisionBlurred && _priv?.Hand != null)
             {
                 if (_colorComboBanner != null && _selectedComboCardIds.Count > 0)
                 {
@@ -4468,12 +4495,16 @@ namespace TikTokBattleChaos.Presentation
                 case RocketInteractionKind.FireDefusePrompt:
                 {
                     int haveDap = _priv?.Hand?.Count(c => c.Type == RocketCardType.DapLua) ?? 0;
+                    int haveChute = _priv?.Hand?.Count(c => c.Type == RocketCardType.DuCuuSinh) ?? 0;
                     int fuseLen = me != null ? me.MaxFuseMemory : 2;
                     bool isSpread = _pub.LastMessage != null && _pub.LastMessage.Contains("CHÁY LAN");
                     string fireTitle = isSpread ? "BẠN RÚT TRÚNG CHÁY LAN! (Người kế cũng bốc cháy!)" : "BẠN RÚT TRÚNG ĐỐT LỬA!";
-                    _firePromptText.text = fuseLen == 1
+                    string chuteNote = haveChute > 0
+                        ? $"\n<color=#6BF5C8>🛡 Bạn có {haveChute} Dù Cứu Sinh — sẽ TỰ ĐỘNG BUNG DÙ nếu tên lửa phóng!</color>"
+                        : "";
+                    _firePromptText.text = (fuseLen == 1
                         ? $"{fireTitle}\nNgòi của bạn đã ngắn còn 1 vòng (không reset) — Dập Lửa (có {haveDap}) hay chịu cháy?"
-                        : $"{fireTitle}\nDùng Dập Lửa (có {haveDap}) để cứu mình & giấu lại, hoặc chịu Cháy Ngòi {fuseLen} vòng!";
+                        : $"{fireTitle}\nDùng Dập Lửa (có {haveDap}) để cứu mình & giấu lại, hoặc chịu Cháy Ngòi {fuseLen} vòng!") + chuteNote;
                     _fireUseDefuseBtn.interactable = haveDap > 0;
                     _fireTakeFuseBtnText.text = $"CHỊU CHÁY NGÒI ({fuseLen} vòng)";
                     _firePromptPanel.SetActive(true);
@@ -4911,7 +4942,10 @@ namespace TikTokBattleChaos.Presentation
             rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
             rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
 
-            // Dreamy misty lavender veil across screen (raycastTarget = false so player can tap blind cards!)
+            // Dreamy misty lavender veil across screen (CanvasGroup blocksRaycasts = false so player can ALWAYS tap blind cards!)
+            CanvasGroup sbCg = _sleepBlurOverlay.AddComponent<CanvasGroup>();
+            sbCg.blocksRaycasts = false;
+            sbCg.interactable = false;
             _sleepBlurVeilImg = _sleepBlurOverlay.AddComponent<Image>();
             _sleepBlurVeilImg.color = new Color(0.24f, 0.14f, 0.42f, 0.34f);
             _sleepBlurVeilImg.raycastTarget = false;
@@ -5292,19 +5326,13 @@ namespace TikTokBattleChaos.Presentation
             }
 
             // While sleep-blurred ("Ngủ 8 tiếng trong 1 tiếng"): NEVER reveal card name/type or open TargetPicker!
+            // Because every card in hand is completely unreadable ("░░░ ??? ░░░"), 1-tap immediately plays the blind card
+            // to restore clear vision (CardDragReorderItem.ShouldSuppressClick still guards against swipe/drag!).
             RocketPlayerPublicSnapshot meCheck = _pub.Players?.FirstOrDefault(p => p.Id == LocalPlayerId);
-            bool meBlurredNow = meCheck != null && meCheck.IsVisionBlurred && inter == RocketInteractionKind.None;
+            bool meBlurredNow = meCheck != null && meCheck.IsVisionBlurred && !meCheck.IsShocked && inter == RocketInteractionKind.None;
             if (meBlurredNow)
             {
                 _selectedComboCardIds.Clear();
-                if (_selectedHandCardId != cardId)
-                {
-                    _selectedHandCardId = cardId;
-                    if (_statusBanner != null)
-                        _statusBanner.text = "<b>😴 MẮT ĐANG MỜ TỊT!</b> Không thể đọc tên hay màu lá bài này — <i>Chạm lần nữa để ĐÁNH MÙ & tỉnh táo!</i>";
-                    RefreshGameplayUI();
-                    return;
-                }
                 _selectedHandCardId = -1;
                 SendOptimisticCommand("😴 Đang đánh mù 1 lá bài để tỉnh táo...");
                 _session.RequestPlayCard(cardId, -1);
@@ -5319,7 +5347,7 @@ namespace TikTokBattleChaos.Presentation
                     _selectedComboCardIds.Remove(cardId);
                 else if (_selectedComboCardIds.Count < 4)
                     _selectedComboCardIds.Add(cardId);
-                RefreshGameplayUI();
+                RefreshGameplayUI(preserveStatusBanner: true);
                 return;
             }
 
@@ -5353,7 +5381,7 @@ namespace TikTokBattleChaos.Presentation
                         _statusBanner.text = $"<b>{RocketCardCatalog.DisplayName(selCard)}</b>: {RocketCardCatalog.ShortDesc(selCard.Type, selCard.Variant)} — <i>Chạm lần nữa để ĐÁNH · Kéo thả để đổi chỗ!</i>";
                     }
                 }
-                RefreshGameplayUI();
+                RefreshGameplayUI(preserveStatusBanner: true);
                 return;
             }
 
@@ -5931,11 +5959,12 @@ namespace TikTokBattleChaos.Presentation
             Button btn = go.AddComponent<Button>();
             btn.onClick.AddListener(() => onClick?.Invoke());
 
-            // Top confirmation / attack-stack / combo highlight badge!
+            // Top confirmation / attack-stack / combo / passive shield badge!
             if (isSelected)
             {
-                string selLabel = !string.IsNullOrEmpty(highlightBadge) ? highlightBadge : "▲ CHẠM ĐỂ ĐÁNH!";
-                Color tagCol = !string.IsNullOrEmpty(highlightBadge)
+                bool isComboBadge = !string.IsNullOrEmpty(highlightBadge) && highlightBadge.StartsWith("✓");
+                string selLabel = isComboBadge ? highlightBadge : "▲ CHẠM LẦN NỮA ĐỂ ĐÁNH!";
+                Color tagCol = isComboBadge
                     ? new Color(0.24f, 0.90f, 0.72f, 1f)
                     : new Color(1f, 0.84f, 0.22f, 1f);
                 GameObject tag = MakeRoundedPanel(go.transform, "TapAgainTag", tagCol,
@@ -5953,6 +5982,15 @@ namespace TikTokBattleChaos.Presentation
                 Text tagTxt = MakeStretchText(tag.transform, "TagTxt", highlightBadge, 11,
                     new Vector2(0.03f, 0f), new Vector2(0.97f, 1f), new Color(1f, 0.97f, 0.84f), TextAnchor.MiddleCenter);
                 tagTxt.resizeTextForBestFit = true; tagTxt.resizeTextMinSize = 8; tagTxt.resizeTextMaxSize = 11;
+            }
+            else if (!canPlay && !string.IsNullOrEmpty(highlightBadge))
+            {
+                GameObject tag = MakeRoundedPanel(go.transform, "PassiveHintTag", new Color(0.14f, 0.54f, 0.48f, 0.96f),
+                    new Vector2(0.04f, 0.89f), new Vector2(0.96f, 1.045f), Vector2.zero, Vector2.zero, 10);
+                tag.GetComponent<Image>().raycastTarget = false;
+                Text tagTxt = MakeStretchText(tag.transform, "TagTxt", highlightBadge, 10,
+                    new Vector2(0.03f, 0f), new Vector2(0.97f, 1f), new Color(0.92f, 1f, 0.96f), TextAnchor.MiddleCenter);
+                tagTxt.resizeTextForBestFit = true; tagTxt.resizeTextMinSize = 8; tagTxt.resizeTextMaxSize = 10;
             }
             else if (isStopCard)
             {

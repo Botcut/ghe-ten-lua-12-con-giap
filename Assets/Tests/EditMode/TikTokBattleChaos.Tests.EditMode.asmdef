@@ -4,7 +4,9 @@
     "references": [
         "TikTokBattleChaos.Core",
         "TikTokBattleChaos.Integration",
-        "TikTokBattleChaos.Application"
+        "TikTokBattleChaos.Application",
+        "TikTokBattleChaos.Presentation",
+        "UnityEngine.UI"
     ],
     "includePlatforms": [
         "Editor"
