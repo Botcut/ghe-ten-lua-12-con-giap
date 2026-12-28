@@ -13,7 +13,6 @@ using Unity.Services.Authentication;
 using Unity.Services.Core;
 using Unity.Services.Relay;
 using Unity.Services.Relay.Models;
-using Unity.Services.Vivox;
 using UnityEngine;
 
 namespace TikTokBattleChaos.Presentation
@@ -43,6 +42,7 @@ namespace TikTokBattleChaos.Presentation
         private const string MsgError = "gtl_err_v2";
         private const string MsgChat = "gtl_chat_v2";
         private const string MsgPing = "gtl_ping_v2";
+        private const string MsgVoice = "gtl_voice_v2";
         public const int MaxPlayers = RocketChairGameEngine.MaxSupportedPlayers;
         private const ushort DefaultLanPort = 7779;
         private int _roomMaxPlayers = 4;
@@ -105,12 +105,9 @@ namespace TikTokBattleChaos.Presentation
         public int PingMs { get; private set; } = -1;
         public string RelayRegion { get; private set; } = string.Empty;
 
-        // Vivox optional voice (lazy-initialized on first Mic tap so joining Online never stalls!)
-        private bool _vivoxInit;
-        private bool _vivoxLoggedIn;
-        private bool _voiceJoined;
+        // Built-in low-latency Voice Chat over Netcode/Relay/LAN (zero external Vivox config needed!)
+        private RocketVoiceChat _voice;
         private bool _micEnabled;
-        private string _voiceChannel = string.Empty;
 
         public event Action<RocketPublicSnapshot, RocketPrivateSnapshot> StateBundleReceived;
         public event Action<RocketPublicSnapshot> PublicSnapshotReceived;
@@ -118,6 +115,7 @@ namespace TikTokBattleChaos.Presentation
         public event Action<string> StatusChanged;
         public event Action<RocketChatMessage> ChatReceived;
         public event Action<bool, string> VoiceChanged;
+        public event Action<bool, string> VoiceSpeakingChanged;
 
         public bool IsHost => _host;
         public bool IsOffline => _offline;
@@ -247,6 +245,13 @@ namespace TikTokBattleChaos.Presentation
             if (_engine == null) _engine = new RocketChairGameEngine();
             if (UnityEngine.Application.isPlaying && _nm == null)
                 ConfigureNetwork();
+            if (UnityEngine.Application.isPlaying && _voice == null)
+            {
+                _voice = gameObject.GetComponent<RocketVoiceChat>() ?? gameObject.AddComponent<RocketVoiceChat>();
+                _voice.EncodedFrameReady += OnLocalVoiceFrameReady;
+                _voice.MicStateChanged += OnLocalMicStateChanged;
+                _voice.SpeakingStateChanged += OnVoiceSpeakingStateChanged;
+            }
         }
 
         private void Update()
@@ -479,7 +484,12 @@ namespace TikTokBattleChaos.Presentation
 
         private void LeaveRoomInternal(bool silent)
         {
-            _ = LeaveVoiceAsync();
+            if (_voice != null)
+            {
+                _voice.StopMic(silent ? string.Empty : "Mic: TẮT");
+                _voice.ClearAllRemoteSpeakers();
+            }
+            _micEnabled = false;
             UnregisterMessages();
             if (_nm != null && _nm.IsListening) _nm.Shutdown();
             _host = false;
@@ -531,36 +541,95 @@ namespace TikTokBattleChaos.Presentation
             else SendToServer(MsgChat, JsonUtility.ToJson(msg));
         }
 
-        public async void ToggleMic()
+        public void ToggleMic()
         {
-            if (_offline || string.IsNullOrEmpty(_roomCode))
+            EnsureInitialized();
+            if (_voice == null)
             {
-                VoiceChanged?.Invoke(false, "Voice chat chỉ bật khi kết nối phòng Online.");
+                VoiceChanged?.Invoke(false, "Voice chat không khả dụng.");
                 return;
             }
-            if (!_voiceJoined)
+            _voice.ToggleMic();
+        }
+
+        private void OnLocalMicStateChanged(bool on, string status)
+        {
+            _micEnabled = on;
+            VoiceChanged?.Invoke(on, status);
+            if (!on || _offline) return;
+            StatusChanged?.Invoke(status);
+        }
+
+        private void OnVoiceSpeakingStateChanged(bool localSpeaking, string label)
+        {
+            VoiceSpeakingChanged?.Invoke(localSpeaking, label);
+        }
+
+        private void OnLocalVoiceFrameReady(byte[] encodedAdpcm)
+        {
+            if (encodedAdpcm == null || encodedAdpcm.Length < 6) return;
+            if (_offline || _nm == null || !_nm.IsListening) return;
+
+            if (_host)
             {
-                VoiceChanged?.Invoke(false, "Đang kết nối Voice...");
-                await JoinVoiceAsync(_localName);
-                if (!_voiceJoined)
+                foreach (ulong cid in _nm.ConnectedClientsIds)
                 {
-                    VoiceChanged?.Invoke(false, "Voice chat chỉ bật khi phòng Relay có Vivox.");
-                    return;
+                    if (cid == _nm.LocalClientId) continue;
+                    SendVoicePacket(cid, LocalPlayerId, _localName, encodedAdpcm);
                 }
             }
-            try
+            else if (_nm.IsConnectedClient)
             {
-                _micEnabled = !_micEnabled;
-                await VivoxService.Instance.SetChannelTransmissionModeAsync(
-                    _micEnabled ? TransmissionMode.Single : TransmissionMode.None,
-                    _micEnabled ? _voiceChannel : null);
-                VoiceChanged?.Invoke(_micEnabled, _micEnabled ? "Mic: BẬT" : "Mic: TẮT");
+                SendVoicePacket(NetworkManager.ServerClientId, LocalPlayerId, _localName, encodedAdpcm);
             }
-            catch (Exception ex)
+        }
+
+        private void SendVoicePacket(ulong targetClientId, int speakerId, string speakerName, byte[] encodedAdpcm)
+        {
+            if (_nm == null || !_nm.IsListening) return;
+            int cap = encodedAdpcm.Length + 96;
+            using (var w = new FastBufferWriter(cap, Allocator.Temp, 4096))
             {
-                _micEnabled = false;
-                VoiceChanged?.Invoke(false, "Lỗi mic: " + ex.Message);
+                w.WriteValueSafe(speakerId);
+                w.WriteValueSafe(speakerName ?? string.Empty);
+                w.WriteValueSafe(encodedAdpcm.Length);
+                w.WriteBytesSafe(encodedAdpcm, encodedAdpcm.Length);
+                _nm.CustomMessagingManager.SendNamedMessage(MsgVoice, targetClientId, w, NetworkDelivery.Unreliable);
             }
+        }
+
+        private void OnVoiceMsg(ulong senderId, FastBufferReader reader)
+        {
+            if (!reader.TryBeginRead(sizeof(int))) return;
+            reader.ReadValueSafe(out int speakerId);
+            reader.ReadValueSafe(out string speakerName);
+            reader.ReadValueSafe(out int len);
+            if (len <= 0 || len > 2048) return;
+            byte[] adpcm = new byte[len];
+            reader.ReadBytesSafe(ref adpcm, len);
+
+            if (_host)
+            {
+                // Resolve authoritative player ID/name on Host so remote clients see the exact speaker
+                RocketPlayerState ps = _engine?.GetPlayerByClientKey(senderId.ToString());
+                if (ps != null)
+                {
+                    speakerId = ps.Id;
+                    speakerName = ps.Name;
+                }
+                // Relay immediately to all other connected clients (skip sender so they never hear echo!)
+                if (_nm != null && _nm.IsListening)
+                {
+                    foreach (ulong cid in _nm.ConnectedClientsIds)
+                    {
+                        if (cid == _nm.LocalClientId || cid == senderId) continue;
+                        SendVoicePacket(cid, speakerId, speakerName, adpcm);
+                    }
+                }
+            }
+
+            if (_voice != null)
+                _voice.ReceiveRemoteVoice(speakerId, speakerName, adpcm);
         }
 
         // ============================================================
@@ -626,6 +695,7 @@ namespace TikTokBattleChaos.Presentation
             cm.RegisterNamedMessageHandler(MsgError, OnClientErrorMsg);
             cm.RegisterNamedMessageHandler(MsgChat, OnChatMsg);
             cm.RegisterNamedMessageHandler(MsgPing, OnPingMsg);
+            cm.RegisterNamedMessageHandler(MsgVoice, OnVoiceMsg);
             _messagesRegistered = true;
         }
 
@@ -642,6 +712,7 @@ namespace TikTokBattleChaos.Presentation
             cm.UnregisterNamedMessageHandler(MsgError);
             cm.UnregisterNamedMessageHandler(MsgChat);
             cm.UnregisterNamedMessageHandler(MsgPing);
+            cm.UnregisterNamedMessageHandler(MsgVoice);
         }
 
         private void OnClientConnected(ulong clientId)
@@ -939,36 +1010,6 @@ namespace TikTokBattleChaos.Presentation
                 await AuthenticationService.Instance.SignInAnonymouslyAsync();
         }
 
-        private async Task JoinVoiceAsync(string displayName)
-        {
-            if (string.IsNullOrEmpty(_roomCode) || _offline) return;
-            try
-            {
-                await EnsureUnityServicesAsync();
-                if (!_vivoxInit) { await VivoxService.Instance.InitializeAsync(); _vivoxInit = true; }
-                if (!_vivoxLoggedIn) { await VivoxService.Instance.LoginAsync(new LoginOptions { DisplayName = displayName }); _vivoxLoggedIn = true; }
-                _voiceChannel = "gtl_" + new string(_roomCode.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
-                await VivoxService.Instance.JoinGroupChannelAsync(_voiceChannel, ChatCapability.AudioOnly);
-                await VivoxService.Instance.SetChannelTransmissionModeAsync(TransmissionMode.None);
-                _voiceJoined = true;
-                _micEnabled = false;
-                VoiceChanged?.Invoke(false, "Voice đã nối · Mic: TẮT");
-            }
-            catch
-            {
-                _voiceJoined = false;
-            }
-        }
-
-        private async Task LeaveVoiceAsync()
-        {
-            string ch = _voiceChannel;
-            _voiceJoined = false;
-            _micEnabled = false;
-            _voiceChannel = string.Empty;
-            try { if (!string.IsNullOrEmpty(ch)) await VivoxService.Instance.LeaveChannelAsync(ch); } catch { }
-        }
-
         private static string CleanName(string n)
         {
             string s = RocketChairGameEngine.SanitizePlayerName(n);
@@ -977,6 +1018,12 @@ namespace TikTokBattleChaos.Presentation
 
         private void OnDestroy()
         {
+            if (_voice != null)
+            {
+                _voice.EncodedFrameReady -= OnLocalVoiceFrameReady;
+                _voice.MicStateChanged -= OnLocalMicStateChanged;
+                _voice.SpeakingStateChanged -= OnVoiceSpeakingStateChanged;
+            }
             LeaveRoomInternal(silent: true);
             if (_nm != null)
             {

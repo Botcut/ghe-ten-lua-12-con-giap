@@ -43,21 +43,30 @@ namespace TikTokBattleChaos.Editor
             XmlElement manifestNode = doc.DocumentElement;
             if (manifestNode == null) return;
 
-            bool hasPerm = false;
-            foreach (XmlNode node in manifestNode.SelectNodes("uses-permission"))
+            string[] requiredPerms =
             {
-                XmlAttribute nameAttr = node.Attributes?["android:name"];
-                if (nameAttr != null && nameAttr.Value == "android.permission.REQUEST_INSTALL_PACKAGES")
+                "android.permission.REQUEST_INSTALL_PACKAGES",
+                "android.permission.RECORD_AUDIO",
+                "android.permission.MODIFY_AUDIO_SETTINGS"
+            };
+            foreach (string permName in requiredPerms)
+            {
+                bool hasPerm = false;
+                foreach (XmlNode node in manifestNode.SelectNodes("uses-permission"))
                 {
-                    hasPerm = true;
-                    break;
+                    XmlAttribute nameAttr = node.Attributes?["android:name"];
+                    if (nameAttr != null && nameAttr.Value == permName)
+                    {
+                        hasPerm = true;
+                        break;
+                    }
                 }
-            }
-            if (!hasPerm)
-            {
-                XmlElement perm = doc.CreateElement("uses-permission");
-                perm.SetAttribute("name", androidNs, "android.permission.REQUEST_INSTALL_PACKAGES");
-                manifestNode.PrependChild(perm);
+                if (!hasPerm)
+                {
+                    XmlElement perm = doc.CreateElement("uses-permission");
+                    perm.SetAttribute("name", androidNs, permName);
+                    manifestNode.PrependChild(perm);
+                }
             }
 
             XmlNode appNode = manifestNode.SelectSingleNode("application");

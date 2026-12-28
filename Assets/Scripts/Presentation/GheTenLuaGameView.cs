@@ -149,6 +149,9 @@ namespace TikTokBattleChaos.Presentation
         private Text _statusBanner;
         private Text _soundToggleText;
         private Text _micToggleText;
+        private Image _micBtnBg;
+        private Text _lobbyMicBtnText;
+        private Image _lobbyMicBtnBg;
         private ScrollRect _handScrollRect;
         private RectTransform _handContent;
         private Button _drawButton;
@@ -249,6 +252,7 @@ namespace TikTokBattleChaos.Presentation
             _session.StatusChanged += OnSessionStatus;
             _session.ChatReceived += OnChatReceived;
             _session.VoiceChanged += OnVoiceChanged;
+            _session.VoiceSpeakingChanged += OnVoiceSpeakingChanged;
 
             _updater = gameObject.GetComponent<RocketAutoUpdater>() ?? gameObject.AddComponent<RocketAutoUpdater>();
             _updater.CheckCompleted += OnUpdateCheckCompleted;
@@ -532,6 +536,29 @@ namespace TikTokBattleChaos.Presentation
         {
             if (_lobbyVoiceText != null) _lobbyVoiceText.text = status;
             if (_micToggleText != null) _micToggleText.text = micOn ? "MIC: BẬT" : "MIC: TẮT";
+            if (_lobbyMicBtnText != null) _lobbyMicBtnText.text = micOn ? "MIC: BẬT" : "MIC";
+            Color micCol = micOn ? new Color(0.16f, 0.62f, 0.42f) : new Color(0.34f, 0.24f, 0.56f);
+            if (_micBtnBg != null) _micBtnBg.color = micCol;
+            if (_lobbyMicBtnBg != null) _lobbyMicBtnBg.color = micCol;
+        }
+
+        private void OnVoiceSpeakingChanged(bool localSpeaking, string speakerLabel)
+        {
+            bool micOn = _session != null && _session.IsMicEnabled;
+            if (micOn)
+            {
+                Color activeCol = localSpeaking ? new Color(0.24f, 0.78f, 0.46f) : new Color(0.16f, 0.62f, 0.42f);
+                if (_micBtnBg != null) _micBtnBg.color = activeCol;
+                if (_lobbyMicBtnBg != null) _lobbyMicBtnBg.color = activeCol;
+                if (_micToggleText != null) _micToggleText.text = localSpeaking ? "MIC: NÓI!" : "MIC: BẬT";
+                if (_lobbyMicBtnText != null) _lobbyMicBtnText.text = localSpeaking ? "ĐANG NÓI" : "MIC: BẬT";
+            }
+            if (_lobbyVoiceText != null)
+            {
+                _lobbyVoiceText.text = !string.IsNullOrEmpty(speakerLabel)
+                    ? speakerLabel
+                    : (micOn ? "Mic: BẬT (đang sẵn sàng nói)" : "Mic: TẮT");
+            }
         }
 
         // ============================================================
@@ -1534,8 +1561,10 @@ namespace TikTokBattleChaos.Presentation
                     _session.SendChat(_lobbyChatInput.text);
                     _lobbyChatInput.text = string.Empty;
                 }, radius: 12, fontSize: 16);
-            MakeAnchoredButton(chatBg.transform, "LobbyMicBtn", "MIC",
-                new Vector2(0.87f, 0.06f), new Vector2(0.97f, 0.26f), new Color(0.38f, 0.28f, 0.62f), () => _session.ToggleMic(), radius: 12, fontSize: 15);
+            Button lobbyMicBtn = MakeAnchoredButton(chatBg.transform, "LobbyMicBtn", "MIC",
+                new Vector2(0.87f, 0.06f), new Vector2(0.97f, 0.26f), new Color(0.38f, 0.28f, 0.62f), () => { PlayClick(); _session.ToggleMic(); }, radius: 12, fontSize: 15);
+            _lobbyMicBtnBg = lobbyMicBtn.GetComponent<Image>();
+            _lobbyMicBtnText = lobbyMicBtn.GetComponentInChildren<Text>();
 
             _lobbyVoiceText = MakeStretchText(safe.transform, "VoiceStatus", "Voice: TẮT", 15,
                 new Vector2(0.05f, 0.055f), new Vector2(0.95f, 0.10f), new Color(0.74f, 0.86f, 0.96f), TextAnchor.MiddleCenter);
@@ -1586,8 +1615,9 @@ namespace TikTokBattleChaos.Presentation
 
             MakeLayoutButton(utilRow.transform, "ChatToggleBtn", "CHAT", new Color(0.20f, 0.36f, 0.58f),
                 () => { PlayClick(); if (_ingameChatPanel != null) _ingameChatPanel.SetActive(!_ingameChatPanel.activeSelf); }, radius: 14);
-            Button micBtn = MakeLayoutButton(utilRow.transform, "MicBtn", "MIC", new Color(0.34f, 0.24f, 0.56f),
+            Button micBtn = MakeLayoutButton(utilRow.transform, "MicBtn", "MIC: TẮT", new Color(0.34f, 0.24f, 0.56f),
                 () => { PlayClick(); _session.ToggleMic(); }, radius: 14);
+            _micBtnBg = micBtn.GetComponent<Image>();
             _micToggleText = micBtn.GetComponentInChildren<Text>();
             Button soundBtn = MakeLayoutButton(utilRow.transform, "SoundBtn", "ÂM: BẬT", new Color(0.16f, 0.42f, 0.46f),
                 ToggleSound, radius: 14);
@@ -3478,6 +3508,7 @@ namespace TikTokBattleChaos.Presentation
                 _session.StatusChanged -= OnSessionStatus;
                 _session.ChatReceived -= OnChatReceived;
                 _session.VoiceChanged -= OnVoiceChanged;
+                _session.VoiceSpeakingChanged -= OnVoiceSpeakingChanged;
             }
             if (_updater != null)
             {

@@ -657,5 +657,36 @@ namespace TikTokBattleChaos.Tests.EditMode
             Assert.AreEqual(RocketInteractionKind.ReactionWindow, engine.ActiveInteraction);
             Assert.IsTrue(engine.CanPlayerReactCancel(2), "Any rival P2 may still cancel global non-targeted cards like DaoChieu.");
         }
+
+        [Test]
+        public void VoiceCodec_ImaAdpcm_Compresses8To1_AndPreservesSpeechWaveform()
+        {
+            float[] src = new float[RocketVoiceCodec.FrameSamples];
+            for (int i = 0; i < src.Length; i++)
+            {
+                // Multi-tone speech-band waveform (320Hz + 740Hz)
+                float t = i / (float)RocketVoiceCodec.SampleRate;
+                src[i] = 0.45f * UnityEngine.Mathf.Sin(2f * UnityEngine.Mathf.PI * 320f * t)
+                       + 0.25f * UnityEngine.Mathf.Sin(2f * UnityEngine.Mathf.PI * 740f * t);
+            }
+
+            float srcRms = RocketVoiceCodec.ComputeRms(src, 0, src.Length);
+            Assert.Greater(srcRms, 0.30f);
+
+            byte[] encoded = RocketVoiceCodec.Encode(src, 0, src.Length);
+            Assert.Less(encoded.Length, 400, "60ms ADPCM voice frame must stay well under 400 bytes for single-UDP delivery!");
+
+            float[] decoded = RocketVoiceCodec.Decode(encoded);
+            Assert.AreEqual(src.Length, decoded.Length);
+
+            double errSq = 0.0;
+            for (int i = 0; i < src.Length; i++)
+            {
+                double d = src[i] - decoded[i];
+                errSq += d * d;
+            }
+            float rmse = (float)System.Math.Sqrt(errSq / src.Length);
+            Assert.Less(rmse, 0.06f, "Decoded IMA ADPCM speech waveform should closely match original audio!");
+        }
     }
 }
