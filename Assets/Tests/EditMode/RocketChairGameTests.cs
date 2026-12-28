@@ -580,5 +580,82 @@ namespace TikTokBattleChaos.Tests.EditMode
             RocketReleaseInfo upToDate = RocketUpdateLogic.ParseGitHubReleaseJson(sampleJson, "2.3.0", isAndroid: false);
             Assert.IsFalse(upToDate.IsNewer, "Same version must NOT prompt for update.");
         }
+
+        [Test]
+        public void CancelCard_CannotBlockTargetedAttackStealOrCounter_OnBehalfOfAnotherPlayer()
+        {
+            var engine = new RocketChairGameEngine();
+            engine.StartNewOfflineMatch("P0", 0, botCount: 2, deterministicSeed: 91);
+            var p0 = engine.Players[0];
+            var p1 = engine.Players[1];
+            var p2 = engine.Players[2];
+            p1.IsBot = false;
+            p2.IsBot = false;
+            p0.Hand.Clear(); p1.Hand.Clear(); p2.Hand.Clear();
+            for (int i = 0; i < 8; i++) engine.DrawPile.Insert(0, new RocketCard(9100 + i, RocketCardType.AiBietGiDau));
+
+            // 1. P0 shoots P1, ONLY bystander P2 holds ChanDon -> window must NOT open & P1 gets 2 cards immediately!
+            var sniper = new RocketCard(9201, RocketCardType.PhatSungBatNgo);
+            var bystanderCancel = new RocketCard(9202, RocketCardType.ChanDon, 0);
+            p0.Hand.Add(sniper);
+            p2.Hand.Add(bystanderCancel);
+
+            Assert.IsTrue(engine.PlayCard(0, sniper.Id, p1.Id, out _));
+            Assert.AreEqual(RocketInteractionKind.None, engine.ActiveInteraction, "Bystander P2 must NOT trigger ReactionWindow for an attack aimed at P1!");
+            Assert.AreEqual(2, p1.Hand.Count);
+
+            // 2. P1 plays MuonTho targeting P0; BOTH P0 (target) and P2 (bystander) hold ChanDon -> ONLY P0 can cancel, P2 is rejected!
+            var gauntlet = new RocketCard(9203, RocketCardType.MuonTho);
+            var targetCancel = new RocketCard(9204, RocketCardType.ChanDon, 3);
+            p1.Hand.Add(gauntlet);
+            p0.Hand.Add(targetCancel);
+
+            Assert.IsTrue(engine.PlayCard(1, gauntlet.Id, p0.Id, out _));
+            Assert.AreEqual(RocketInteractionKind.ReactionWindow, engine.ActiveInteraction);
+            Assert.IsTrue(engine.CanPlayerReactCancel(0), "Target P0 must be able to cancel MuonTho aimed at P0.");
+            Assert.IsFalse(engine.CanPlayerReactCancel(2), "Bystander P2 must NOT be able to cancel MuonTho aimed at P0!");
+            Assert.IsFalse(engine.PlayCard(2, bystanderCancel.Id, -1, out _), "Bystander cancel play must be rejected!");
+            Assert.IsTrue(engine.PlayCard(0, targetCancel.Id, -1, out _));
+            Assert.AreEqual(RocketInteractionKind.None, engine.ActiveInteraction);
+
+            // 3. P1 attacks P0 with NiemVuiNhanDoi -> P0 Counters back onto P1 -> ONLY bystander P2 holds ChanDon -> P2 CANNOT cancel P0's Counter for P1!
+            var gift = new RocketCard(9205, RocketCardType.NiemVuiNhanDoi);
+            var counterP0 = new RocketCard(9206, RocketCardType.PhanDon, 0);
+            p1.Hand.Add(gift);
+            p0.Hand.Add(counterP0);
+
+            // Force P1 to attack P0 specifically via PhatSungBatNgo (since NiemVui goes to next seat P2 in 3p!)
+            p1.Hand.Remove(gift);
+            var sniper2 = new RocketCard(9207, RocketCardType.PhatSungBatNgo);
+            p1.Hand.Add(sniper2);
+            Assert.IsTrue(engine.PlayCard(1, sniper2.Id, p0.Id, out _));
+            Assert.AreEqual(RocketInteractionKind.ReactionWindow, engine.ActiveInteraction);
+            Assert.IsTrue(engine.PlayCard(0, counterP0.Id, -1, out _));
+            Assert.AreEqual(RocketInteractionKind.None, engine.ActiveInteraction, "Bystander P2 must NOT be able to cancel P0's Counter on behalf of P1!");
+
+            // 4. QuatGio: P0 is burning, P2 is safe with ChanDon -> P2 cannot cancel for P0!
+            engine = new RocketChairGameEngine();
+            engine.StartNewOfflineMatch("P0", 0, botCount: 2, deterministicSeed: 92);
+            p0 = engine.Players[0]; p1 = engine.Players[1]; p2 = engine.Players[2];
+            p1.IsBot = false; p2.IsBot = false;
+            p0.Hand.Clear(); p1.Hand.Clear(); p2.Hand.Clear();
+            p1.FuseTurns = 2; // Burning
+            p2.FuseTurns = 0; // Safe bystander
+            var fan = new RocketCard(9210, RocketCardType.QuatGio);
+            var safeCancel = new RocketCard(9211, RocketCardType.ChanDon, 1);
+            p0.Hand.Add(fan);
+            p2.Hand.Add(safeCancel);
+
+            Assert.IsTrue(engine.PlayCard(0, fan.Id, -1, out _));
+            Assert.AreEqual(RocketInteractionKind.None, engine.ActiveInteraction, "Safe bystander P2 must NOT cancel QuatGio for burning P1!");
+            Assert.AreEqual(1, p1.FuseTurns, "QuatGio should reduce burning P1's fuse immediately.");
+
+            // 5. Global card (DaoChieu) CAN still be cancelled by any rival P2!
+            var rev = new RocketCard(9212, RocketCardType.DaoChieu);
+            p0.Hand.Add(rev);
+            Assert.IsTrue(engine.PlayCard(0, rev.Id, -1, out _));
+            Assert.AreEqual(RocketInteractionKind.ReactionWindow, engine.ActiveInteraction);
+            Assert.IsTrue(engine.CanPlayerReactCancel(2), "Any rival P2 may still cancel global non-targeted cards like DaoChieu.");
+        }
     }
 }

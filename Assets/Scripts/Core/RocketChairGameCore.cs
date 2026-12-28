@@ -209,7 +209,7 @@ namespace TikTokBattleChaos.Core
                 case RocketCardType.DapLua: return "Dội nước tắt lửa\n(Không reset ngòi ngắn)";
                 case RocketCardType.TamXaPhong: return "Vào nhà tắm di động\nrửa sạch hoàn toàn dầu";
                 case RocketCardType.DuCuuSinh: return "Tự bung dù khi phóng\nĐốt Lửa & đổi ghế mới";
-                case RocketCardType.ChanDon: return variant == 3 ? "BIỂN STOP! Chặn &\nhủy lá đối thủ vừa đánh" : "Chặn & hủy lá bài\nđối thủ vừa đánh";
+                case RocketCardType.ChanDon: return variant == 3 ? "BIỂN STOP! Chặn bài nhắm\nvào bạn hoặc chung bàn" : "Chặn & hủy bài nhắm vào\nbạn hoặc bài chung bàn";
                 case RocketCardType.PhanDon: return "Hoán đổi chỗ ngay\ndội ngược đòn tấn công";
                 case RocketCardType.NiemVuiNhanDoi: return "Quà nổ! Người kế đi\n2 lượt (cộng dồn được)";
                 case RocketCardType.PhatSungBatNgo: return "Chọn 1 người bắn tỉa\nbắt nhận 2 lá trên cùng";
@@ -844,8 +844,8 @@ namespace TikTokBattleChaos.Core
                     DiscardPile.Add(card);
                     if (origAttacker != null && !origAttacker.IsEliminated)
                     {
-                        // Allow rivals (especially origAttacker!) to Cancel this Counter before shock reflects!
-                        if (!skipReactionWindow && HasAnyCancelReactorExcluding(actorId))
+                        // ONLY the victim of the shock reflect (origAttacker) can Cancel this Counter — bystanders cannot block for them!
+                        if (!skipReactionWindow && origAttacker.CountCards(RocketCardType.ChanDon) > 0)
                         {
                             ActiveInteraction = RocketInteractionKind.ReactionWindow;
                             InteractionOwnerId = -1;
@@ -961,23 +961,38 @@ namespace TikTokBattleChaos.Core
             return true;
         }
 
+        private static bool IsTargetedCard(RocketCardType type, int targetId)
+        {
+            return targetId >= 0 && (RocketCardCatalog.IsCounterableAttack(type) || RocketCardCatalog.NeedsTarget(type));
+        }
+
         private bool HasAnyEligibleReactor(int actorId, int targetId, RocketCardType type)
         {
+            // Targeted attacks & steals: ONLY the direct target can Cancel or Counter — bystanders CANNOT cancel on their behalf!
+            if (IsTargetedCard(type, targetId))
+            {
+                RocketPlayerState target = GetPlayer(targetId);
+                if (target == null || target.IsEliminated || target.Id == actorId) return false;
+                if (target.CountCards(RocketCardType.ChanDon) > 0) return true;
+                if (RocketCardCatalog.IsCounterableAttack(type) && target.CountCards(RocketCardType.PhanDon) > 0) return true;
+                return false;
+            }
+
+            // QuatGio only hits players currently on fire -> safe bystanders cannot cancel for burning players!
+            if (type == RocketCardType.QuatGio)
+            {
+                foreach (RocketPlayerState p in Players)
+                {
+                    if (p.IsEliminated || p.Id == actorId || p.FuseTurns <= 0) continue;
+                    if (p.CountCards(RocketCardType.ChanDon) > 0) return true;
+                }
+                return false;
+            }
+
+            // Global deck/turn cards (DaoChieu, AiBietGiDau, ThienNhan, etc.) affect everyone -> any rival may cancel
             foreach (RocketPlayerState p in Players)
             {
                 if (p.IsEliminated || p.Id == actorId) continue;
-                if (p.CountCards(RocketCardType.ChanDon) > 0) return true;
-                if (p.Id == targetId && RocketCardCatalog.IsCounterableAttack(type) && p.CountCards(RocketCardType.PhanDon) > 0)
-                    return true;
-            }
-            return false;
-        }
-
-        private bool HasAnyCancelReactorExcluding(int excludedPlayerId)
-        {
-            foreach (RocketPlayerState p in Players)
-            {
-                if (p.IsEliminated || p.Id == excludedPlayerId) continue;
                 if (p.CountCards(RocketCardType.ChanDon) > 0) return true;
             }
             return false;
@@ -1128,11 +1143,10 @@ namespace TikTokBattleChaos.Core
                 return;
             }
 
-            // Priority 2: Bot cancels threatening card (~26% chance)
+            // Priority 2: Bot cancels ONLY if eligible (never cancels targeted attacks/steals on behalf of another player!)
             foreach (RocketPlayerState p in Players)
             {
-                if (!p.IsBot || p.IsEliminated || p.Id == _pendingActActorId) continue;
-                if (p.CountCards(RocketCardType.ChanDon) == 0) continue;
+                if (!p.IsBot || p.IsEliminated || !CanPlayerReactCancel(p.Id)) continue;
                 bool highThreat = p.Id == _pendingActTargetId || (_pendingActCard.Type == RocketCardType.QuatGio && p.FuseTurns > 0);
                 if (_rng.NextInt(100) < (highThreat ? 42 : 16))
                 {
@@ -1159,16 +1173,44 @@ namespace TikTokBattleChaos.Core
         {
             if (ActiveInteraction != RocketInteractionKind.ReactionWindow || _pendingActCard == null) return false;
             RocketPlayerState p = GetPlayer(playerId);
-            if (p == null || p.IsEliminated) return false;
+            if (p == null || p.IsEliminated || p.CountCards(RocketCardType.ChanDon) <= 0) return false;
+
+            // 1. Pending Counter: ONLY the player being counter-attacked can Cancel it (and counter owner can chain-restore once cancelled)!
             if (_pendingCounterCard != null)
             {
-                // Anyone (including original attacker!) can Cancel a Counter; counter owner can only chain-cancel back once cancelled!
-                if (_pendingCounterCancelCount == 0 && p.Id == _pendingCounterActorId) return false;
-                return p.CountCards(RocketCardType.ChanDon) > 0;
+                int reflectedVictimId = _pendingShockReflect
+                    ? _pendingActActorId
+                    : (_pendingCounterSwapped ? _pendingActActorId : _pendingActTargetId);
+                if (_pendingCounterCancelCount == 0)
+                    return p.Id == reflectedVictimId;
+                return (_pendingCounterCancelCount % 2 == 1)
+                    ? p.Id == _pendingCounterActorId
+                    : p.Id == reflectedVictimId;
             }
-            // Allow even original actor to counter-cancel if someone cancelled them!
+
+            // 2. Targeted Attack or Steal: ONLY the direct target can Cancel (and actor can chain-restore once cancelled) — NO blocking for others!
+            if (IsTargetedCard(_pendingActCard.Type, _pendingActTargetId))
+            {
+                if (_pendingCancelCount == 0)
+                    return p.Id == _pendingActTargetId;
+                return (_pendingCancelCount % 2 == 1)
+                    ? p.Id == _pendingActActorId
+                    : p.Id == _pendingActTargetId;
+            }
+
+            // 3. QuatGio: ONLY players currently on fire can Cancel (and actor can chain-restore once cancelled)!
+            if (_pendingActCard.Type == RocketCardType.QuatGio)
+            {
+                if (_pendingCancelCount == 0)
+                    return p.Id != _pendingActActorId && p.FuseTurns > 0;
+                return (_pendingCancelCount % 2 == 1)
+                    ? p.Id == _pendingActActorId
+                    : (p.Id != _pendingActActorId && p.FuseTurns > 0);
+            }
+
+            // 4. Global deck/turn cards: any rival can Cancel, and original actor can chain-restore once cancelled!
             if (_pendingCancelCount == 0 && p.Id == _pendingActActorId) return false;
-            return p.CountCards(RocketCardType.ChanDon) > 0;
+            return true;
         }
 
         public bool CanPlayerReactCounter(int playerId)

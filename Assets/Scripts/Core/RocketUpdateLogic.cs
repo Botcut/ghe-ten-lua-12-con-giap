@@ -26,8 +26,8 @@ namespace TikTokBattleChaos.Core
     /// </summary>
     public static class RocketUpdateLogic
     {
-        public const string CurrentAppVersion = "2.1.0";
-        public const int CurrentAndroidVersionCode = 210;
+        public const string CurrentAppVersion = "2.2.0";
+        public const int CurrentAndroidVersionCode = 220;
         public const string GitHubOwner = "Botcut";
         public const string GitHubRepo = "ghe-ten-lua-12-con-giap";
         public const string LatestReleaseApiUrl = "https://api.github.com/repos/" + GitHubOwner + "/" + GitHubRepo + "/releases/latest";
