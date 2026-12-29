@@ -46,6 +46,17 @@ namespace TikTokBattleChaos.Presentation
         public event Action<bool, string> MicStateChanged;
         public event Action<bool, string> SpeakingStateChanged; // (localSpeaking, activeSpeakerLabel)
         public event Action VoiceSettingsChanged;
+        /// <summary>
+        /// Raised whenever Microphone permission was denied, revoked after being previously enabled,
+        /// or blocked by OS privacy settings so the UI can show the 1-tap Re-request / Open Settings modal.
+        /// Args: (bool permanentlyDeniedOrSettingsNeeded, string userMessage)
+        /// </summary>
+        public event Action<bool, string> MicPermissionRequired;
+
+        // Optional hooks so EditMode tests can simulate OS permission grant/revoke/settings return cleanly
+        public Func<bool> TestPermissionCheckOverride;
+        public Action<Action<bool, bool>> TestPermissionRequestOverride; // callback(granted, dontAskAgain)
+        public Action TestOpenSettingsOverride;
 
         public bool IsMicEnabled => _micActive;
         public bool IsLocalSpeaking => _localSpeaking;
@@ -55,12 +66,16 @@ namespace TikTokBattleChaos.Presentation
         public float NoiseGate => _noiseGate;
         public bool MicTestLoopbackEnabled => _micTestLoopbackEnabled;
         public float LocalMicLevel => _localMicLevel;
+        public bool HasMicPermission => CheckOsMicPermission();
 
         private AudioClip _micClip;
         private string _micDevice;
         private int _micLastReadPos;
         private bool _micActive;
         private bool _awaitingPermission;
+        private bool _pendingResumeMicAfterSettings;
+        private float _permissionRequestStartTime;
+        private int _deniedPermissionAttempts;
         private float _vadHangoverTimer;
         private bool _localSpeaking;
         private float _dcOffset;
@@ -244,39 +259,221 @@ namespace TikTokBattleChaos.Presentation
 
         public void ToggleMic()
         {
-            if (_micActive || _awaitingPermission)
+            if (_micActive)
+            {
+                // If OS revoked mic permission while mic appeared active, re-request immediately instead of silently stopping!
+                if (!CheckOsMicPermission())
+                {
+                    StopMic(string.Empty);
+                    StartMic();
+                    return;
+                }
                 StopMic("Mic: TẮT");
+            }
+            else if (_awaitingPermission)
+            {
+                StopMic("Mic: TẮT");
+            }
             else
+            {
                 StartMic();
+            }
         }
 
         public void StartMic()
         {
-            if (_micActive || _awaitingPermission) return;
-
-#if UNITY_ANDROID && !UNITY_EDITOR
-            if (!UnityEngine.Android.Permission.HasUserAuthorizedPermission(UnityEngine.Android.Permission.Microphone))
+            // Always verify live OS permission every time Mic is turned on — even if it was granted before and later revoked!
+            if (_micActive)
             {
-                _awaitingPermission = true;
-                MicStateChanged?.Invoke(false, "Đang xin quyền Micro trên Android...");
-                UnityEngine.Android.Permission.RequestUserPermission(UnityEngine.Android.Permission.Microphone);
-                StartCoroutine(WaitForAndroidMicPermissionRoutine());
+                if (CheckOsMicPermission()) return;
+                StopMic(string.Empty);
+            }
+            if (_awaitingPermission) return;
+
+            if (!CheckOsMicPermission())
+            {
+                RequestOsMicPermission();
                 return;
             }
-#endif
+
+            _deniedPermissionAttempts = 0;
+            _pendingResumeMicAfterSettings = false;
             BeginMicrophoneCapture();
         }
 
+        public void RequestMicPermissionAgain()
+        {
+            _awaitingPermission = false;
+            if (CheckOsMicPermission())
+            {
+                _deniedPermissionAttempts = 0;
+                _pendingResumeMicAfterSettings = false;
+                BeginMicrophoneCapture();
+                return;
+            }
+            RequestOsMicPermission();
+        }
+
+        public void OpenMicPermissionSettings()
+        {
+            _pendingResumeMicAfterSettings = true;
+            _awaitingPermission = false;
+            if (TestOpenSettingsOverride != null)
+            {
+                TestOpenSettingsOverride.Invoke();
+                return;
+            }
+
 #if UNITY_ANDROID && !UNITY_EDITOR
-        private IEnumerator WaitForAndroidMicPermissionRoutine()
+            try
+            {
+                using (var unityPlayer = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
+                using (var activity = unityPlayer.GetStatic<AndroidJavaObject>("currentActivity"))
+                using (var uriClass = new AndroidJavaClass("android.net.Uri"))
+                using (var uri = uriClass.CallStatic<AndroidJavaObject>("fromParts", "package", UnityEngine.Application.identifier, null))
+                using (var intent = new AndroidJavaObject("android.content.Intent", "android.settings.APPLICATION_DETAILS_SETTINGS", uri))
+                {
+                    intent.Call<AndroidJavaObject>("addFlags", 0x10000000); // FLAG_ACTIVITY_NEW_TASK
+                    activity.Call("startActivity", intent);
+                    MicStateChanged?.Invoke(false, "Đã mở Cài đặt ứng dụng — hãy bật quyền Micro rồi quay lại game!");
+                    return;
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning("[GheTenLua Voice] Failed to open Android app settings: " + ex.Message);
+            }
+#elif UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+            try
+            {
+                UnityEngine.Application.OpenURL("ms-settings:privacy-microphone");
+                MicStateChanged?.Invoke(false, "Đã mở Cài đặt quyền Micro Windows — hãy bật quyền rồi quay lại game!");
+                return;
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning("[GheTenLua Voice] Failed to open Windows mic privacy settings: " + ex.Message);
+            }
+#endif
+            MicStateChanged?.Invoke(false, "Hãy mở Cài đặt thiết bị để cấp quyền Micro cho Bài Nhân Phẩm rồi thử bật lại!");
+        }
+
+        public void NotifyApplicationFocus(bool hasFocus)
+        {
+            if (!hasFocus) return;
+
+            // User returned from OS App Settings after granting Microphone permission -> auto-enable Mic seamlessly!
+            if (_pendingResumeMicAfterSettings)
+            {
+                if (CheckOsMicPermission())
+                {
+                    _pendingResumeMicAfterSettings = false;
+                    _deniedPermissionAttempts = 0;
+                    BeginMicrophoneCapture();
+                    return;
+                }
+            }
+
+            // If user had Mic ON, went to Android/OS settings and revoked permission, detect immediately on return!
+            if (_micActive && !CheckOsMicPermission())
+            {
+                StopMic("Quyền Micro vừa bị tắt trong Cài đặt!");
+                MicPermissionRequired?.Invoke(true,
+                    "Quyền Micro vừa bị tắt trên thiết bị. Hãy cấp lại quyền Micro để tiếp tục nói chuyện!");
+            }
+        }
+
+        private void OnApplicationFocus(bool hasFocus) => NotifyApplicationFocus(hasFocus);
+
+        private void OnApplicationPause(bool pauseStatus)
+        {
+            if (!pauseStatus) NotifyApplicationFocus(true);
+        }
+
+        private bool CheckOsMicPermission()
+        {
+            if (TestPermissionCheckOverride != null)
+                return TestPermissionCheckOverride.Invoke();
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+            return UnityEngine.Android.Permission.HasUserAuthorizedPermission(UnityEngine.Android.Permission.Microphone);
+#else
+            return true;
+#endif
+        }
+
+        private void RequestOsMicPermission()
+        {
+            _awaitingPermission = true;
+            _permissionRequestStartTime = Time.unscaledTime;
+            MicStateChanged?.Invoke(false, "Đang yêu cầu quyền Micro...");
+
+            if (TestPermissionRequestOverride != null)
+            {
+                TestPermissionRequestOverride.Invoke(OnPermissionRequestResult);
+                return;
+            }
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+            try
+            {
+                var callbacks = new UnityEngine.Android.PermissionCallbacks();
+                callbacks.PermissionGranted += _ => OnPermissionRequestResult(granted: true, dontAskAgain: false);
+                callbacks.PermissionDenied += _ =>
+                {
+                    // On Android 11+, if user previously revoked/denied twice, OS suppresses dialog and returns Denied instantly (<0.35s)
+                    bool suppressedByOs = (Time.unscaledTime - _permissionRequestStartTime) < 0.35f || _deniedPermissionAttempts >= 1;
+                    OnPermissionRequestResult(granted: false, dontAskAgain: suppressedByOs);
+                };
+                callbacks.PermissionDeniedAndDontAskAgain += _ => OnPermissionRequestResult(granted: false, dontAskAgain: true);
+                UnityEngine.Android.Permission.RequestUserPermission(UnityEngine.Android.Permission.Microphone, callbacks);
+                StartCoroutine(WaitForAndroidMicPermissionFallbackRoutine());
+                return;
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning("[GheTenLua Voice] PermissionCallbacks request failed, falling back: " + ex.Message);
+                UnityEngine.Android.Permission.RequestUserPermission(UnityEngine.Android.Permission.Microphone);
+                StartCoroutine(WaitForAndroidMicPermissionFallbackRoutine());
+                return;
+            }
+#else
+            // Desktop / non-Android: permission cannot be requested via Android API, open guidance modal
+            OnPermissionRequestResult(granted: false, dontAskAgain: true);
+#endif
+        }
+
+        private void OnPermissionRequestResult(bool granted, bool dontAskAgain)
+        {
+            if (!_awaitingPermission && !granted) return;
+            _awaitingPermission = false;
+
+            if (granted && CheckOsMicPermission())
+            {
+                _deniedPermissionAttempts = 0;
+                _pendingResumeMicAfterSettings = false;
+                BeginMicrophoneCapture();
+                return;
+            }
+
+            _deniedPermissionAttempts++;
+            bool needsSettings = dontAskAgain || _deniedPermissionAttempts >= 2;
+            string msg = needsSettings
+                ? "Quyền Micro đang bị tắt (hoặc đã bị thu hồi trước đó). Hãy bấm [MỞ CÀI ĐẶT MICRO] để bật lại rồi quay về game!"
+                : "Bạn chưa cấp quyền Micro! Bấm [XIN LẠI QUYỀN MIC] để nói chuyện cùng bạn bè.";
+            MicStateChanged?.Invoke(false, needsSettings ? "Cần bật lại quyền Micro trong Cài đặt!" : "Chưa cấp quyền Micro!");
+            MicPermissionRequired?.Invoke(needsSettings, msg);
+        }
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+        private IEnumerator WaitForAndroidMicPermissionFallbackRoutine()
         {
             float elapsed = 0f;
             while (_awaitingPermission && elapsed < 15f)
             {
                 if (UnityEngine.Android.Permission.HasUserAuthorizedPermission(UnityEngine.Android.Permission.Microphone))
                 {
-                    _awaitingPermission = false;
-                    BeginMicrophoneCapture();
+                    OnPermissionRequestResult(granted: true, dontAskAgain: false);
                     yield break;
                 }
                 elapsed += Time.unscaledDeltaTime;
@@ -284,19 +481,24 @@ namespace TikTokBattleChaos.Presentation
             }
 
             if (_awaitingPermission)
-            {
-                _awaitingPermission = false;
-                MicStateChanged?.Invoke(false, "Chưa cấp quyền Micro! Hãy bật quyền Mic trong Cài đặt ứng dụng.");
-            }
+                OnPermissionRequestResult(granted: false, dontAskAgain: true);
         }
 #endif
 
         private void BeginMicrophoneCapture()
         {
+            if (!CheckOsMicPermission())
+            {
+                RequestOsMicPermission();
+                return;
+            }
+
             string[] devices = Microphone.devices;
             if (devices == null || devices.Length == 0)
             {
-                MicStateChanged?.Invoke(false, "Không tìm thấy Micro trên thiết bị!");
+                MicStateChanged?.Invoke(false, "Không tìm thấy Micro hoặc quyền Micro đang bị tắt!");
+                MicPermissionRequired?.Invoke(true,
+                    "Không tìm thấy Micro hoặc quyền truy cập Micro đang bị tắt trong Cài đặt hệ thống. Hãy kiểm tra quyền Micro rồi thử lại!");
                 return;
             }
 
@@ -306,7 +508,9 @@ namespace TikTokBattleChaos.Presentation
                 _micClip = Microphone.Start(_micDevice, true, MicClipLengthSec, SampleRate);
                 if (_micClip == null)
                 {
-                    MicStateChanged?.Invoke(false, "Không mở được Micro (" + _micDevice + ").");
+                    MicStateChanged?.Invoke(false, "Không mở được Micro (" + _micDevice + ") — kiểm tra quyền Micro!");
+                    MicPermissionRequired?.Invoke(true,
+                        $"Không mở được Micro ({_micDevice}) — rất có thể quyền Micro đã bị tắt trong Cài đặt thiết bị!");
                     return;
                 }
                 _micLastReadPos = 0;
@@ -344,7 +548,7 @@ namespace TikTokBattleChaos.Presentation
             catch { }
             if (_micClip != null)
             {
-                Destroy(_micClip);
+                SafeDestroy(_micClip);
                 _micClip = null;
             }
             if (wasActive || !string.IsNullOrEmpty(reason))
@@ -404,8 +608,8 @@ namespace TikTokBattleChaos.Presentation
             foreach (var kv in _speakers)
             {
                 if (kv.Value.Source != null) kv.Value.Source.Stop();
-                if (kv.Value.Clip != null) Destroy(kv.Value.Clip);
-                if (kv.Value.Obj != null) Destroy(kv.Value.Obj);
+                if (kv.Value.Clip != null) SafeDestroy(kv.Value.Clip);
+                if (kv.Value.Obj != null) SafeDestroy(kv.Value.Obj);
             }
             _speakers.Clear();
             _playerVolumes.Clear();
@@ -423,6 +627,14 @@ namespace TikTokBattleChaos.Presentation
 
         private void PumpMicrophoneFrames()
         {
+            if (!CheckOsMicPermission())
+            {
+                StopMic("Quyền Micro đã bị tắt!");
+                MicPermissionRequired?.Invoke(true,
+                    "Quyền Micro vừa bị tắt trên thiết bị. Hãy cấp lại quyền Micro để tiếp tục nói chuyện!");
+                return;
+            }
+
             int micPos = Microphone.GetPosition(_micDevice);
             if (micPos < 0) return;
 
@@ -622,6 +834,13 @@ namespace TikTokBattleChaos.Presentation
         }
 
         private void ClearWholeClip(AudioClip clip) => ZeroRingRange(clip, 0, PlaybackRingSamples);
+
+        private static void SafeDestroy(UnityEngine.Object obj)
+        {
+            if (obj == null) return;
+            if (UnityEngine.Application.isPlaying) UnityEngine.Object.Destroy(obj);
+            else UnityEngine.Object.DestroyImmediate(obj);
+        }
 
         private void OnDestroy()
         {

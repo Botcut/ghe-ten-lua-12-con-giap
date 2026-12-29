@@ -175,12 +175,15 @@ namespace TikTokBattleChaos.Presentation
         public event Action<bool, string> VoiceChanged;
         public event Action<bool, string> VoiceSpeakingChanged;
         public event Action VoiceSettingsChanged;
+        public event Action<bool, string> MicPermissionRequired;
 
         public bool IsHost => _host;
         public bool IsOffline => _offline;
         public bool IsConnected => _offline || (_nm != null && _nm.IsListening);
         public string RoomCode => _roomCode;
         public bool IsMicEnabled => _micEnabled;
+        public bool HasMicPermission => _voice == null || _voice.HasMicPermission;
+        public RocketVoiceChat VoiceChat => _voice;
         public bool IsLocalSpeaking => _voice != null && _voice.IsLocalSpeaking;
         public float MicGain => _voice != null ? _voice.MicGain : RocketVoiceCodec.DefaultMicGain;
         public bool AutoBoostEnabled => _voice == null || _voice.AutoBoostEnabled;
@@ -318,6 +321,7 @@ namespace TikTokBattleChaos.Presentation
                 _voice.MicStateChanged += OnLocalMicStateChanged;
                 _voice.SpeakingStateChanged += OnVoiceSpeakingStateChanged;
                 _voice.VoiceSettingsChanged += OnVoiceSettingsChanged;
+                _voice.MicPermissionRequired += OnMicPermissionRequired;
             }
         }
 
@@ -728,6 +732,23 @@ namespace TikTokBattleChaos.Presentation
                 return;
             }
             _voice.ToggleMic();
+        }
+
+        public void RequestMicPermissionAgain()
+        {
+            EnsureInitialized();
+            _voice?.RequestMicPermissionAgain();
+        }
+
+        public void OpenMicPermissionSettings()
+        {
+            EnsureInitialized();
+            _voice?.OpenMicPermissionSettings();
+        }
+
+        private void OnMicPermissionRequired(bool needsSettings, string msg)
+        {
+            MicPermissionRequired?.Invoke(needsSettings, msg);
         }
 
         public void SetMicGain(float gain)

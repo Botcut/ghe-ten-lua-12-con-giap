@@ -47,7 +47,8 @@ namespace TikTokBattleChaos.Editor
             {
                 "android.permission.REQUEST_INSTALL_PACKAGES",
                 "android.permission.RECORD_AUDIO",
-                "android.permission.MODIFY_AUDIO_SETTINGS"
+                "android.permission.MODIFY_AUDIO_SETTINGS",
+                "android.permission.VIBRATE"
             };
             foreach (string permName in requiredPerms)
             {

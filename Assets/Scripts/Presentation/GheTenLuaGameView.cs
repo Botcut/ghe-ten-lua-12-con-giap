@@ -319,6 +319,12 @@ namespace TikTokBattleChaos.Presentation
         private readonly List<(Button btn, Image border, GameObject page)> _rulesTabs = new List<(Button, Image, GameObject)>();
         private int _rulesActiveTab;
 
+        // Mic Permission Request / Re-enable Modal (when revoked, denied, or blocked by OS settings!)
+        private GameObject _micPermModalPanel;
+        private Text _micPermBodyText;
+        private Button _micPermRetryBtn;
+        private Button _micPermSettingsBtn;
+
         // Room Rules buttons (Home Offline / CreateRoomModal / Lobby)
         private readonly List<(string key, Button btn, Image bg, Text txt)> _homeRuleBtns = new List<(string, Button, Image, Text)>();
         private readonly List<(string key, Button btn, Image bg, Text txt)> _createRuleBtns = new List<(string, Button, Image, Text)>();
@@ -456,6 +462,7 @@ namespace TikTokBattleChaos.Presentation
             _session.VoiceChanged += OnVoiceChanged;
             _session.VoiceSpeakingChanged += OnVoiceSpeakingChanged;
             _session.VoiceSettingsChanged += OnVoiceSettingsChanged;
+            _session.MicPermissionRequired += OnMicPermissionRequired;
 
             _updater = gameObject.GetComponent<RocketAutoUpdater>() ?? gameObject.AddComponent<RocketAutoUpdater>();
             _updater.CheckCompleted += OnUpdateCheckCompleted;
@@ -679,6 +686,7 @@ namespace TikTokBattleChaos.Presentation
             if (_nameModalPanel != null) _nameModalPanel.SetActive(false);
             if (_createRoomModalPanel != null) _createRoomModalPanel.SetActive(false);
             if (_updateModalPanel != null) _updateModalPanel.SetActive(false);
+            if (_micPermModalPanel != null) _micPermModalPanel.SetActive(false);
             if (_voiceMixerPanel != null) _voiceMixerPanel.SetActive(false);
             if (_drawnRevealPanel != null) _drawnRevealPanel.SetActive(false);
             _animQueue.Clear();
@@ -903,6 +911,8 @@ namespace TikTokBattleChaos.Presentation
 
         private void OnVoiceChanged(bool micOn, string status)
         {
+            if (micOn && _micPermModalPanel != null && _micPermModalPanel.activeSelf)
+                _micPermModalPanel.SetActive(false);
             if (_lobbyVoiceText != null) _lobbyVoiceText.text = status;
             if (_micToggleText != null) _micToggleText.text = micOn ? "MIC: BẬT" : "MIC: TẮT";
             if (_lobbyMicBtnText != null) _lobbyMicBtnText.text = micOn ? "MIC: BẬT" : "MIC";
@@ -917,6 +927,11 @@ namespace TikTokBattleChaos.Presentation
         {
             if (_voiceMixerPanel != null && _voiceMixerPanel.activeSelf && !_vmSuppressCallbacks)
                 RefreshVoiceMixerHeaderControls();
+        }
+
+        private void OnMicPermissionRequired(bool needsSettings, string message)
+        {
+            OpenMicPermissionModal(needsSettings, message);
         }
 
         private void OnVoiceSpeakingChanged(bool localSpeaking, string speakerLabel)
@@ -2156,6 +2171,7 @@ namespace TikTokBattleChaos.Presentation
             BuildNameModalUI();
             BuildUpdateModalUI();
             BuildVoiceMixerModalUI();
+            BuildMicPermissionModalUI();
             BuildRulesGuideModalUI();
             BuildDrawnRevealUI();
             BuildDragLayerUI();
@@ -3851,6 +3867,69 @@ namespace TikTokBattleChaos.Presentation
             if (_session != null && _session.MicTestLoopbackEnabled)
                 _session.SetMicTestLoopback(false);
             if (_voiceMixerPanel != null) _voiceMixerPanel.SetActive(false);
+        }
+
+        // ============================================================
+        // MICROPHONE PERMISSION REQUEST / RE-ENABLE MODAL (Android & PC)
+        // ============================================================
+        private void BuildMicPermissionModalUI()
+        {
+            _micPermModalPanel = MakePanel(_canvas.transform, "MicPermModal", new Color(0.02f, 0.03f, 0.08f, 0.84f),
+                Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+
+            GameObject card = MakeRoundedPanel(_micPermModalPanel.transform, "MicPermCard", new Color(0.07f, 0.10f, 0.19f, 0.98f),
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-385f, -195f), new Vector2(385f, 195f), 24,
+                new Color(1f, 0.72f, 0.28f, 0.85f));
+
+            Text title = MakeStretchText(card.transform, "MicPermTitle", "CẦN CẤP QUYỀN MICRO", 25,
+                new Vector2(0.05f, 0.76f), new Vector2(0.95f, 0.94f), new Color(1f, 0.86f, 0.34f), TextAnchor.MiddleCenter);
+            title.resizeTextForBestFit = true; title.resizeTextMinSize = 16; title.resizeTextMaxSize = 26;
+
+            GameObject bodyBox = MakeRoundedPanel(card.transform, "MicPermBodyBox", new Color(0.045f, 0.068f, 0.13f, 0.92f),
+                new Vector2(0.05f, 0.34f), new Vector2(0.95f, 0.73f), Vector2.zero, Vector2.zero, 14,
+                new Color(1f, 1f, 1f, 0.14f));
+            _micPermBodyText = MakeStretchText(bodyBox.transform, "MicPermBody",
+                "Quyền Micro hiện đang bị tắt (hoặc đã bị thu hồi trước đó). Hãy cấp lại quyền Micro để nói chuyện cùng cả phòng!", 15,
+                new Vector2(0.04f, 0.08f), new Vector2(0.96f, 0.92f), new Color(0.92f, 0.96f, 1f), TextAnchor.MiddleCenter);
+            _micPermBodyText.fontStyle = FontStyle.Normal;
+            _micPermBodyText.resizeTextForBestFit = true; _micPermBodyText.resizeTextMinSize = 11; _micPermBodyText.resizeTextMaxSize = 16;
+
+            _micPermRetryBtn = MakeAnchoredButton(card.transform, "MicPermRetryBtn", "XIN LẠI QUYỀN MIC",
+                new Vector2(0.05f, 0.15f), new Vector2(0.485f, 0.30f), new Color(0.16f, 0.62f, 0.44f), () =>
+                {
+                    PlayClick();
+                    _micPermModalPanel.SetActive(false);
+                    _session?.RequestMicPermissionAgain();
+                }, radius: 14, fontSize: 15);
+            UiRoundedStyle.AddBorder(_micPermRetryBtn.transform, new Color(0.58f, 1f, 0.80f, 0.75f), 14, 2);
+
+            _micPermSettingsBtn = MakeAnchoredButton(card.transform, "MicPermSettingsBtn", "MỞ CÀI ĐẶT MICRO",
+                new Vector2(0.515f, 0.15f), new Vector2(0.95f, 0.30f), new Color(0.84f, 0.50f, 0.14f), () =>
+                {
+                    PlayClick();
+                    _micPermModalPanel.SetActive(false);
+                    _session?.OpenMicPermissionSettings();
+                }, radius: 14, fontSize: 15);
+            UiRoundedStyle.AddBorder(_micPermSettingsBtn.transform, new Color(1f, 0.90f, 0.48f, 0.75f), 14, 2);
+
+            MakeAnchoredButton(card.transform, "MicPermCloseBtn", "ĐỂ SAU",
+                new Vector2(0.32f, 0.03f), new Vector2(0.68f, 0.125f), new Color(0.28f, 0.24f, 0.36f),
+                () => { PlayClick(); _micPermModalPanel.SetActive(false); }, radius: 11, fontSize: 13);
+
+            _micPermModalPanel.SetActive(false);
+        }
+
+        public void OpenMicPermissionModal(bool needsSettings, string message)
+        {
+            if (_micPermModalPanel == null) return;
+            if (_micPermBodyText != null && !string.IsNullOrWhiteSpace(message))
+                _micPermBodyText.text = message;
+            if (_micPermSettingsBtn != null)
+                _micPermSettingsBtn.GetComponent<Image>().color = needsSettings
+                    ? new Color(0.88f, 0.48f, 0.14f)
+                    : new Color(0.22f, 0.40f, 0.62f);
+            _micPermModalPanel.SetActive(true);
+            _micPermModalPanel.transform.SetAsLastSibling();
         }
 
         public void OpenVoiceMixerModal()
@@ -6876,6 +6955,7 @@ namespace TikTokBattleChaos.Presentation
             if (_nameModalPanel != null) _nameModalPanel.SetActive(false);
             if (_createRoomModalPanel != null) _createRoomModalPanel.SetActive(false);
             if (_updateModalPanel != null) _updateModalPanel.SetActive(false);
+            if (_micPermModalPanel != null) _micPermModalPanel.SetActive(false);
             HideDrawnRevealOverlay(forceStop: false);
         }
 
@@ -7509,6 +7589,7 @@ namespace TikTokBattleChaos.Presentation
                 _session.VoiceChanged -= OnVoiceChanged;
                 _session.VoiceSpeakingChanged -= OnVoiceSpeakingChanged;
                 _session.VoiceSettingsChanged -= OnVoiceSettingsChanged;
+                _session.MicPermissionRequired -= OnMicPermissionRequired;
             }
             if (_updater != null)
             {

@@ -2216,5 +2216,71 @@ namespace TikTokBattleChaos.Tests.EditMode
                 Object.DestroyImmediate(go);
             }
         }
+
+        [Test]
+        public void MicPermission_ReRequestsWhenRevokedAfterBeingEnabled_AndOpensModalAndSettingsFallback()
+        {
+            GameObject go = new GameObject("TestMicPermHost");
+            try
+            {
+                var view = go.AddComponent<GheTenLuaGameView>();
+                view.InitializeAll();
+                var session = go.GetComponent<RocketOnlineSession>();
+                var voice = session.VoiceChat;
+                Assert.IsNotNull(voice);
+
+                bool osPermGranted = false;
+                int requestCalls = 0;
+                int openSettingsCalls = 0;
+                bool simulateDontAskAgain = false;
+
+                voice.TestPermissionCheckOverride = () => osPermGranted;
+                voice.TestPermissionRequestOverride = cb =>
+                {
+                    requestCalls++;
+                    cb(osPermGranted, simulateDontAskAgain);
+                };
+                voice.TestOpenSettingsOverride = () => openSettingsCalls++;
+
+                // 1. User tries to turn on Mic when permission was previously revoked -> requests OS permission & opens MicPermModal!
+                session.ToggleMic();
+                Assert.AreEqual(1, requestCalls, "Turning on Mic without permission must immediately request OS mic permission!");
+                Transform permModal = go.transform.Find("GheTenLuaCanvas/MicPermModal");
+                Assert.IsNotNull(permModal);
+                Assert.IsTrue(permModal.gameObject.activeSelf, "MicPermModal must appear when permission is denied/revoked!");
+
+                // 2. Clicking [XIN LẠI QUYỀN MIC] re-triggers OS permission request!
+                simulateDontAskAgain = true;
+                var retryBtn = permModal.GetComponentsInChildren<UnityEngine.UI.Button>(true)
+                    .First(b => b.name == "MicPermRetryBtn");
+                retryBtn.onClick.Invoke();
+                Assert.AreEqual(2, requestCalls, "Retry button must request OS permission again!");
+                Assert.IsTrue(permModal.gameObject.activeSelf, "Permanent denial / revoked in settings must keep modal visible with Settings prompt!");
+
+                // 3. Clicking [MỞ CÀI ĐẶT MICRO] opens OS App/Privacy settings!
+                var settingsBtn = permModal.GetComponentsInChildren<UnityEngine.UI.Button>(true)
+                    .First(b => b.name == "MicPermSettingsBtn");
+                settingsBtn.onClick.Invoke();
+                Assert.AreEqual(1, openSettingsCalls, "Settings button must jump to OS Microphone permission settings!");
+                Assert.IsFalse(permModal.gameObject.activeSelf);
+
+                // 4. User re-enables Mic in Settings and returns to app -> NotifyApplicationFocus detects granted permission!
+                osPermGranted = true;
+                int stateCallbacks = 0;
+                voice.MicStateChanged += (_, _) => stateCallbacks++;
+                voice.NotifyApplicationFocus(true);
+                Assert.Greater(stateCallbacks, 0, "Returning from OS Settings with Mic permission enabled must automatically attempt to start Mic!");
+
+                // 5. Simulate permission being revoked AGAIN later -> ToggleMic MUST request permission again!
+                osPermGranted = false;
+                simulateDontAskAgain = false;
+                session.ToggleMic();
+                Assert.AreEqual(3, requestCalls, "Even after previously being granted, revoking permission must trigger re-request on next Mic enable!");
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+            }
+        }
     }
 }
