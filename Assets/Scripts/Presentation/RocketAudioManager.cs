@@ -31,11 +31,15 @@ namespace TikTokBattleChaos.Presentation
         private float _bgmTargetTension;
         private float _bgmCurrentTension;
         private float _bgmFadeFactor;
+        private bool _voiceMicDuckingActive;
+        private bool _voiceLocalSpeakingDuck;
+        private float _currentDuckFactor = 1.0f;
 
         public bool IsMuted { get; private set; }
         public float BgmVolume { get { LoadVolumePrefs(); return _bgmVolume; } }
         public float SfxVolume { get { LoadVolumePrefs(); return _sfxVolume; } }
         public float CurrentBgmTension => _bgmCurrentTension;
+        public float CurrentVoiceDuckFactor => _currentDuckFactor;
         public bool IsBgmPlaying => _bgmDesiredPlaying && !IsMuted && _bgmVolume > 0.001f;
         public System.Action<string, float> OnClipTriggered;
 
@@ -87,19 +91,36 @@ namespace TikTokBattleChaos.Presentation
 
         private void ApplySfxSourceVolumes()
         {
-            if (_sfxSource != null) _sfxSource.volume = 0.88f * _sfxVolume;
-            if (_foleySource != null) _foleySource.volume = 0.90f * _sfxVolume;
-            if (_cinematicSource != null) _cinematicSource.volume = 0.92f * _sfxVolume;
-            if (_ambientSource != null) _ambientSource.volume = 0.78f * _sfxVolume;
+            float sfxDuck = _voiceMicDuckingActive ? (_voiceLocalSpeakingDuck ? 0.65f : 0.84f) : 1.0f;
+            if (_sfxSource != null) _sfxSource.volume = 0.88f * _sfxVolume * sfxDuck;
+            if (_foleySource != null) _foleySource.volume = 0.90f * _sfxVolume * sfxDuck;
+            if (_cinematicSource != null) _cinematicSource.volume = 0.92f * _sfxVolume * sfxDuck;
+            if (_ambientSource != null) _ambientSource.volume = 0.78f * _sfxVolume * sfxDuck;
         }
 
         private void ApplyBgmSourceVolumes()
         {
-            float master = IsMuted ? 0f : _bgmVolume * _bgmFadeFactor;
+            float master = IsMuted ? 0f : _bgmVolume * _bgmFadeFactor * _currentDuckFactor;
             if (_bgmChillSource != null)
                 _bgmChillSource.volume = master * (1f - _bgmCurrentTension) * 0.65f;
             if (_bgmTenseSource != null)
                 _bgmTenseSource.volume = master * _bgmCurrentTension * 0.72f;
+        }
+
+        /// <summary>
+        /// Gently ducks game BGM & SFX while the player's microphone is open so phone speaker audio
+        /// never bleeds back into voice chat!
+        /// </summary>
+        public void SetVoiceMicDucking(bool micActive, bool localSpeaking)
+        {
+            _voiceMicDuckingActive = micActive;
+            _voiceLocalSpeakingDuck = micActive && localSpeaking;
+            if (!UnityEngine.Application.isPlaying)
+            {
+                _currentDuckFactor = _voiceMicDuckingActive ? (_voiceLocalSpeakingDuck ? 0.28f : 0.45f) : 1.0f;
+                ApplySfxSourceVolumes();
+                ApplyBgmSourceVolumes();
+            }
         }
 
         /// <summary>
@@ -133,8 +154,11 @@ namespace TikTokBattleChaos.Presentation
             if (!UnityEngine.Application.isPlaying) return;
             float dt = Time.unscaledDeltaTime;
             float targetFade = (_bgmDesiredPlaying && !IsMuted && _bgmVolume > 0.001f) ? 1f : 0f;
+            float targetDuck = _voiceMicDuckingActive ? (_voiceLocalSpeakingDuck ? 0.28f : 0.45f) : 1.0f;
+            _currentDuckFactor = Mathf.MoveTowards(_currentDuckFactor, targetDuck, dt * 2.2f);
             _bgmFadeFactor = Mathf.MoveTowards(_bgmFadeFactor, targetFade, dt * 1.4f);
             _bgmCurrentTension = Mathf.MoveTowards(_bgmCurrentTension, _bgmTargetTension, dt * 0.85f);
+            ApplySfxSourceVolumes();
             ApplyBgmSourceVolumes();
 
             if (_bgmFadeFactor <= 0.001f)

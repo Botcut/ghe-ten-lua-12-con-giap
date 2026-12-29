@@ -188,6 +188,8 @@ namespace TikTokBattleChaos.Presentation
         public float MicGain => _voice != null ? _voice.MicGain : RocketVoiceCodec.DefaultMicGain;
         public bool AutoBoostEnabled => _voice == null || _voice.AutoBoostEnabled;
         public float NoiseGate => _voice != null ? _voice.NoiseGate : RocketVoiceCodec.DefaultNoiseGate;
+        public bool EchoCancellationEnabled => _voice == null || _voice.EchoCancellationEnabled;
+        public bool IsHardwareAecActive => _voice != null && _voice.IsHardwareAecActive;
         public bool MicTestLoopbackEnabled => _voice != null && _voice.MicTestLoopbackEnabled;
         public float LocalMicLevel => _voice != null ? _voice.LocalMicLevel : 0f;
         public RocketChairGameEngine HostEngine => _host ? _engine : null;
@@ -767,6 +769,12 @@ namespace TikTokBattleChaos.Presentation
         {
             EnsureInitialized();
             _voice?.SetNoiseGate(gate);
+        }
+
+        public void SetEchoCancellation(bool enabled)
+        {
+            EnsureInitialized();
+            _voice?.SetEchoCancellation(enabled);
         }
 
         public void SetMicTestLoopback(bool enabled)

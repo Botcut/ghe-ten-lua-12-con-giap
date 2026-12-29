@@ -2282,5 +2282,116 @@ namespace TikTokBattleChaos.Tests.EditMode
                 Object.DestroyImmediate(go);
             }
         }
+
+        [Test]
+        public void EchoCancellationAndHumanVoiceIsolation_BlocksSpeakerEchoAndNonSpeech_WhilePassingHumanVoice()
+        {
+            const int sr = RocketVoiceCodec.SampleRate;
+            const int n = RocketVoiceCodec.FrameSamples;
+
+            // 1. Human-Voice Band-Pass Filter (280 - 3400 Hz) keeps 650 Hz vocal formant & rejects 60 Hz rumble + 5200 Hz hiss!
+            var voiceFilter = new RocketSpeechFilterState();
+            float[] humanVoice = new float[n];
+            for (int i = 0; i < n; i++)
+                humanVoice[i] = Mathf.Sin(2f * Mathf.PI * 650f * i / sr) * 0.28f + Mathf.Sin(2f * Mathf.PI * 1300f * i / sr) * 0.14f;
+            float voiceBefore = RocketVoiceCodec.ComputeRms(humanVoice, 0, n);
+            bool voiceAccepted = RocketVoiceCodec.ApplyHumanVoiceIsolation(humanVoice, 0, n, voiceFilter, out float voiceRatio, out float voiceZcr);
+            float voiceAfter = RocketVoiceCodec.ComputeRms(humanVoice, 0, n);
+            Assert.IsTrue(voiceAccepted, $"Human speech formant must pass! ratio={voiceRatio:F2}, zcr={voiceZcr:F2}");
+            Assert.Greater(voiceAfter, voiceBefore * 0.65f, "Human vocal band energy must remain strong!");
+
+            // Sub-bass explosion / BGM kick rumble (55 Hz) must be rejected & strongly attenuated!
+            var bassFilter = new RocketSpeechFilterState();
+            float[] subBass = new float[n];
+            for (int i = 0; i < n; i++)
+                subBass[i] = Mathf.Sin(2f * Mathf.PI * 55f * i / sr) * 0.55f;
+            float bassBefore = RocketVoiceCodec.ComputeRms(subBass, 0, n);
+            bool bassAccepted = RocketVoiceCodec.ApplyHumanVoiceIsolation(subBass, 0, n, bassFilter, out float bassRatio, out _);
+            float bassAfter = RocketVoiceCodec.ComputeRms(subBass, 0, n);
+            Assert.IsFalse(bassAccepted, $"Sub-bass rumble (55 Hz) must be rejected as non-human! ratio={bassRatio:F2}");
+            Assert.Less(bassAfter, bassBefore * 0.08f, "Sub-bass game rumble must be strongly attenuated!");
+
+            // High-frequency hiss / static (5400 Hz) must be rejected & strongly attenuated!
+            var hissFilter = new RocketSpeechFilterState();
+            float[] highHiss = new float[n];
+            for (int i = 0; i < n; i++)
+                highHiss[i] = Mathf.Sin(2f * Mathf.PI * 5400f * i / sr) * 0.45f;
+            float hissBefore = RocketVoiceCodec.ComputeRms(highHiss, 0, n);
+            bool hissAccepted = RocketVoiceCodec.ApplyHumanVoiceIsolation(highHiss, 0, n, hissFilter, out _, out float hissZcr);
+            float hissAfter = RocketVoiceCodec.ComputeRms(highHiss, 0, n);
+            Assert.IsFalse(hissAccepted, $"High-frequency static/hiss must be rejected! zcr={hissZcr:F2}");
+            Assert.Less(hissAfter, hissBefore * 0.12f, "High-frequency hiss must be strongly attenuated!");
+
+            // 2. Acoustic Echo Canceller: blocks phone speaker playback echo while allowing local human double-talk!
+            var aec = new RocketEchoCancellerState();
+            float[] speakerWave = new float[n];
+            for (int i = 0; i < n; i++)
+                speakerWave[i] = Mathf.Sin(2f * Mathf.PI * 780f * i / sr) * 0.42f + Mathf.Sin(2f * Mathf.PI * 1560f * i / sr) * 0.22f;
+
+            // Pump 4 frames of phone speaker audio + attenuated echo picked up by mic (45% acoustic bleed)
+            float echoRms = 1f;
+            for (int f = 0; f < 4; f++)
+            {
+                aec.PushSpeakerReference(speakerWave, 0, n);
+                float[] micEchoOnly = new float[n];
+                for (int i = 0; i < n; i++) micEchoOnly[i] = speakerWave[i] * 0.45f;
+                aec.ProcessMicFrame(micEchoOnly, 0, n, hardwareAecActive: false);
+                echoRms = RocketVoiceCodec.ComputeRms(micEchoOnly, 0, n);
+            }
+            Assert.IsTrue(aec.LastFrameWasEchoSuppressed, "Phone speaker echo leaking into mic MUST be detected & suppressed!");
+            Assert.Less(echoRms, 0.015f, "Suppressed speaker echo RMS must drop near zero so teammates never hear phone audio!");
+
+            // Double-talk: player speaks loudly right next to mic (0.75 amplitude) over phone speaker (0.20 amplitude)!
+            var aecDoubleTalk = new RocketEchoCancellerState();
+            float[] quietSpeaker = new float[n];
+            float[] micDoubleTalk = new float[n];
+            for (int i = 0; i < n; i++)
+            {
+                quietSpeaker[i] = Mathf.Sin(2f * Mathf.PI * 520f * i / sr) * 0.14f;
+                float localHuman = Mathf.Sin(2f * Mathf.PI * 880f * i / sr) * 0.65f;
+                micDoubleTalk[i] = localHuman + quietSpeaker[i] * 0.30f;
+            }
+            aecDoubleTalk.PushSpeakerReference(quietSpeaker, 0, n);
+            aecDoubleTalk.ProcessMicFrame(micDoubleTalk, 0, n, hardwareAecActive: false);
+            float dtRms = RocketVoiceCodec.ComputeRms(micDoubleTalk, 0, n);
+            Assert.IsFalse(aecDoubleTalk.LastFrameWasEchoSuppressed, "Local human talking over phone speaker (double-talk) must NOT be muted!");
+            Assert.Greater(dtRms, 0.28f, "Double-talk human speech must remain loud and clear!");
+
+            // 3. Linear resampler cleanly converts 16kHz Android VOICE_COMMUNICATION capture -> 12kHz codec frames!
+            float[] src16k = new float[960]; // 60ms @ 16kHz
+            for (int i = 0; i < src16k.Length; i++) src16k[i] = Mathf.Sin(2f * Mathf.PI * 600f * i / 16000f);
+            float[] dst12k = new float[n];
+            int outLen = RocketVoiceCodec.ResampleMono(src16k, src16k.Length, 16000, dst12k, 0, n);
+            Assert.AreEqual(n, outLen, "60ms @ 16kHz (960 samples) must resample to exact 720 samples @ 12kHz!");
+            Assert.Greater(RocketVoiceCodec.ComputeRms(dst12k, 0, n), 0.60f);
+
+            // 4. Smart Voice Ducking + LOA+ [CHỐNG VANG] UI Toggle & Reset
+            GameObject hostGo = new GameObject("TestAecUiHost");
+            try
+            {
+                var view = hostGo.AddComponent<GheTenLuaGameView>();
+                view.InitializeAll();
+                var session = hostGo.GetComponent<RocketOnlineSession>();
+                var audio = hostGo.GetComponent<RocketAudioManager>();
+
+                Assert.IsTrue(session.EchoCancellationEnabled, "Anti-Echo (AEC) must be ON by default!");
+                audio.SetVoiceMicDucking(micActive: true, localSpeaking: true);
+                Assert.Less(audio.CurrentVoiceDuckFactor, 0.40f, "BGM must duck while speaking with mic open!");
+                audio.SetVoiceMicDucking(micActive: false, localSpeaking: false);
+                Assert.AreEqual(1.0f, audio.CurrentVoiceDuckFactor, 0.01f);
+
+                view.OpenVoiceMixerModal();
+                Transform vm = hostGo.transform.Find("GheTenLuaCanvas/VoiceMixerModal");
+                var aecBtn = vm.GetComponentsInChildren<UnityEngine.UI.Button>(true).First(b => b.name == "VmAecBtn");
+                aecBtn.onClick.Invoke();
+                Assert.IsFalse(session.EchoCancellationEnabled, "VmAecBtn must toggle EchoCancellation off!");
+                aecBtn.onClick.Invoke();
+                Assert.IsTrue(session.EchoCancellationEnabled, "VmAecBtn must toggle EchoCancellation back on!");
+            }
+            finally
+            {
+                Object.DestroyImmediate(hostGo);
+            }
+        }
     }
 }

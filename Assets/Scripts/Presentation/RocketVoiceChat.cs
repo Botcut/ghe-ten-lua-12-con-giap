@@ -26,6 +26,7 @@ namespace TikTokBattleChaos.Presentation
         private const string PrefMicGain = "gtl_voice_mic_gain_v1";
         private const string PrefAutoBoost = "gtl_voice_auto_boost_v1";
         private const string PrefNoiseGate = "gtl_voice_noise_gate_v1";
+        private const string PrefEchoCancel = "gtl_voice_aec_v1";
         private const int LoopbackSpeakerId = -999;
 
         private sealed class RemoteSpeaker
@@ -64,6 +65,9 @@ namespace TikTokBattleChaos.Presentation
         public float MicGain => _micGain;
         public bool AutoBoostEnabled => _autoBoostEnabled;
         public float NoiseGate => _noiseGate;
+        public bool EchoCancellationEnabled => _echoCancelEnabled;
+        public bool IsHardwareAecActive => _hardwareAecActive;
+        public bool IsHardwareNsActive => _hardwareNsActive;
         public bool MicTestLoopbackEnabled => _micTestLoopbackEnabled;
         public float LocalMicLevel => _localMicLevel;
         public bool HasMicPermission => CheckOsMicPermission();
@@ -83,12 +87,27 @@ namespace TikTokBattleChaos.Presentation
         private float _micGain = RocketVoiceCodec.DefaultMicGain;
         private bool _autoBoostEnabled = true;
         private float _noiseGate = RocketVoiceCodec.DefaultNoiseGate;
+        private bool _echoCancelEnabled = true;
+        private bool _hardwareAecActive;
+        private bool _hardwareNsActive;
         private bool _micTestLoopbackEnabled;
         private float _localMicLevel;
         private bool _prefsLoaded;
         private string _activeSpeakerLabel = string.Empty;
         private readonly float[] _readBuf = new float[FrameSamples];
         private readonly float[] _zeroBuf = new float[2048];
+        private readonly float[] _speakerDrainBuf = new float[2048];
+        private readonly RocketSpeechFilterState _speechFilter = new RocketSpeechFilterState();
+        private readonly RocketEchoCancellerState _echoCanceller = new RocketEchoCancellerState();
+        private RocketSpeakerAudioTap _speakerTap;
+#if UNITY_ANDROID && !UNITY_EDITOR
+        private AndroidJavaObject _androidAecRecorder;
+        private bool _usingAndroidNativeAec;
+        private int _androidCaptureRate = 16000;
+        private readonly float[] _nativeRawFloatBuf = new float[4096];
+        private readonly float[] _native12kAccum = new float[FrameSamples * 8];
+        private int _native12kCount;
+#endif
         private readonly Dictionary<int, RemoteSpeaker> _speakers = new Dictionary<int, RemoteSpeaker>();
         private readonly Dictionary<int, float> _playerVolumes = new Dictionary<int, float>();
         private readonly HashSet<int> _mutedPlayers = new HashSet<int>();
@@ -107,12 +126,14 @@ namespace TikTokBattleChaos.Presentation
                 _micGain = RocketVoiceCodec.ClampMicGain(PlayerPrefs.GetFloat(PrefMicGain, RocketVoiceCodec.DefaultMicGain));
                 _autoBoostEnabled = PlayerPrefs.GetInt(PrefAutoBoost, 1) != 0;
                 _noiseGate = RocketVoiceCodec.ClampNoiseGate(PlayerPrefs.GetFloat(PrefNoiseGate, RocketVoiceCodec.DefaultNoiseGate));
+                _echoCancelEnabled = PlayerPrefs.GetInt(PrefEchoCancel, 1) != 0;
             }
             else
             {
                 _micGain = RocketVoiceCodec.DefaultMicGain;
                 _autoBoostEnabled = true;
                 _noiseGate = RocketVoiceCodec.DefaultNoiseGate;
+                _echoCancelEnabled = true;
             }
         }
 
@@ -158,10 +179,35 @@ namespace TikTokBattleChaos.Presentation
             VoiceSettingsChanged?.Invoke();
         }
 
+        public void SetEchoCancellation(bool enabled)
+        {
+            LoadAudioPreferences();
+            if (_echoCancelEnabled == enabled) return;
+            _echoCancelEnabled = enabled;
+            _speechFilter.Reset();
+            _echoCanceller.Reset();
+            if (UnityEngine.Application.isPlaying)
+            {
+                PlayerPrefs.SetInt(PrefEchoCancel, _echoCancelEnabled ? 1 : 0);
+                PlayerPrefs.Save();
+            }
+            SyncSpeakerTapCaptureState();
+            if (_micActive && UnityEngine.Application.isPlaying)
+            {
+                // Re-open capture pipeline so Android Hardware AEC & VOICE_COMMUNICATION switch cleanly!
+                bool keepLoopback = _micTestLoopbackEnabled;
+                StopMic(string.Empty);
+                _micTestLoopbackEnabled = keepLoopback;
+                StartMic();
+            }
+            VoiceSettingsChanged?.Invoke();
+        }
+
         public void SetMicTestLoopback(bool enabled)
         {
             if (_micTestLoopbackEnabled == enabled) return;
             _micTestLoopbackEnabled = enabled;
+            SyncSpeakerTapCaptureState();
             if (enabled)
             {
                 if (!_micActive && !_awaitingPermission && UnityEngine.Application.isPlaying)
@@ -172,6 +218,22 @@ namespace TikTokBattleChaos.Presentation
                 StopLoopbackSpeaker();
             }
             VoiceSettingsChanged?.Invoke();
+        }
+
+        private void EnsureSpeakerTap()
+        {
+            if (!UnityEngine.Application.isPlaying) return;
+            if (_speakerTap != null) return;
+            AudioListener listener = Camera.main != null ? Camera.main.GetComponent<AudioListener>() : null;
+            if (listener == null) listener = FindFirstObjectByType<AudioListener>();
+            if (listener != null)
+                _speakerTap = listener.GetComponent<RocketSpeakerAudioTap>() ?? listener.gameObject.AddComponent<RocketSpeakerAudioTap>();
+        }
+
+        private void SyncSpeakerTapCaptureState()
+        {
+            if (_speakerTap != null)
+                _speakerTap.IsCapturing = _micActive && _echoCancelEnabled && !_micTestLoopbackEnabled;
         }
 
         private void StopLoopbackSpeaker()
@@ -231,8 +293,12 @@ namespace TikTokBattleChaos.Presentation
             _micGain = RocketVoiceCodec.DefaultMicGain;
             _autoBoostEnabled = true;
             _noiseGate = RocketVoiceCodec.DefaultNoiseGate;
+            _echoCancelEnabled = true;
+            _speechFilter.Reset();
+            _echoCanceller.Reset();
             _micTestLoopbackEnabled = false;
             StopLoopbackSpeaker();
+            SyncSpeakerTapCaptureState();
             _agcEnvelopeGain = 1.0f;
             _playerVolumes.Clear();
             _mutedPlayers.Clear();
@@ -243,6 +309,7 @@ namespace TikTokBattleChaos.Presentation
                 PlayerPrefs.SetFloat(PrefMicGain, _micGain);
                 PlayerPrefs.SetInt(PrefAutoBoost, 1);
                 PlayerPrefs.SetFloat(PrefNoiseGate, _noiseGate);
+                PlayerPrefs.SetInt(PrefEchoCancel, 1);
                 PlayerPrefs.Save();
             }
             VoiceSettingsChanged?.Invoke();
@@ -493,6 +560,29 @@ namespace TikTokBattleChaos.Presentation
                 return;
             }
 
+            LoadAudioPreferences();
+            _vadHangoverTimer = 0f;
+            _dcOffset = 0f;
+            _agcEnvelopeGain = 1.0f;
+            _localMicLevel = 0f;
+            _hardwareAecActive = false;
+            _hardwareNsActive = false;
+            _speechFilter.Reset();
+            _echoCanceller.Reset();
+            EnsureSpeakerTap();
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+            // On Android with Echo Cancellation ON: prefer native VOICE_COMMUNICATION + Hardware AEC + Hardware NS!
+            if (_echoCancelEnabled && TryStartAndroidNativeAecRecorder())
+            {
+                _micActive = true;
+                SyncSpeakerTapCaptureState();
+                string aecTag = _hardwareAecActive ? "Chống vang Phần cứng + Lọc giọng" : "Chống vang + Lọc giọng";
+                MicStateChanged?.Invoke(true, $"Mic: BẬT ({aecTag} · {Mathf.RoundToInt(_micGain * 100f)}%)");
+                return;
+            }
+#endif
+
             string[] devices = Microphone.devices;
             if (devices == null || devices.Length == 0)
             {
@@ -514,13 +604,10 @@ namespace TikTokBattleChaos.Presentation
                     return;
                 }
                 _micLastReadPos = 0;
-                _vadHangoverTimer = 0f;
-                _dcOffset = 0f;
-                _agcEnvelopeGain = 1.0f;
-                _localMicLevel = 0f;
-                LoadAudioPreferences();
                 _micActive = true;
-                MicStateChanged?.Invoke(true, $"Mic: BẬT (Khuếch đại {Mathf.RoundToInt(_micGain * 100f)}%)");
+                SyncSpeakerTapCaptureState();
+                string modeLabel = _echoCancelEnabled ? "Chống vang + Lọc giọng" : "Thu thô";
+                MicStateChanged?.Invoke(true, $"Mic: BẬT ({modeLabel} · {Mathf.RoundToInt(_micGain * 100f)}%)");
             }
             catch (Exception ex)
             {
@@ -530,6 +617,55 @@ namespace TikTokBattleChaos.Presentation
             }
         }
 
+#if UNITY_ANDROID && !UNITY_EDITOR
+        private bool TryStartAndroidNativeAecRecorder()
+        {
+            StopAndroidNativeAecRecorder();
+            try
+            {
+                using (var unityPlayer = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
+                using (var activity = unityPlayer.GetStatic<AndroidJavaObject>("currentActivity"))
+                using (var context = activity?.Call<AndroidJavaObject>("getApplicationContext"))
+                {
+                    if (context == null) return false;
+                    _androidAecRecorder = new AndroidJavaObject("com.ghetenlua.voice.RocketAndroidAecRecorder");
+                    bool ok = _androidAecRecorder.Call<bool>("start", context);
+                    if (!ok)
+                    {
+                        StopAndroidNativeAecRecorder();
+                        return false;
+                    }
+                    _usingAndroidNativeAec = true;
+                    _androidCaptureRate = Math.Max(8000, _androidAecRecorder.Call<int>("getActualSampleRate"));
+                    _hardwareAecActive = _androidAecRecorder.Call<bool>("isHardwareAecEnabled");
+                    _hardwareNsActive = _androidAecRecorder.Call<bool>("isHardwareNsEnabled");
+                    _native12kCount = 0;
+                    return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning("[GheTenLua Voice] Native Android AEC unavailable, falling back to Unity Microphone + Software AEC: " + ex.Message);
+                StopAndroidNativeAecRecorder();
+                return false;
+            }
+        }
+
+        private void StopAndroidNativeAecRecorder()
+        {
+            _usingAndroidNativeAec = false;
+            _hardwareAecActive = false;
+            _hardwareNsActive = false;
+            _native12kCount = 0;
+            if (_androidAecRecorder != null)
+            {
+                try { _androidAecRecorder.Call("stop"); } catch { }
+                try { _androidAecRecorder.Dispose(); } catch { }
+                _androidAecRecorder = null;
+            }
+        }
+#endif
+
         public void StopMic(string reason = "Mic: TẮT")
         {
             _awaitingPermission = false;
@@ -537,9 +673,15 @@ namespace TikTokBattleChaos.Presentation
             _micActive = false;
             _micTestLoopbackEnabled = false;
             StopLoopbackSpeaker();
+            SyncSpeakerTapCaptureState();
             _localSpeaking = false;
             _vadHangoverTimer = 0f;
             _localMicLevel = 0f;
+            _hardwareAecActive = false;
+            _hardwareNsActive = false;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            StopAndroidNativeAecRecorder();
+#endif
             try
             {
                 if (!string.IsNullOrEmpty(_micDevice) && Microphone.IsRecording(_micDevice))
@@ -573,6 +715,22 @@ namespace TikTokBattleChaos.Presentation
 
             float pktRms = RocketVoiceCodec.ComputeRms(pcm, 0, pcm.Length);
             sp.CurrentLevel = Mathf.Clamp01(pktRms * 4.2f);
+
+            // Feed teammate speech directly into the far-end echo canceller reference (skip own loopback test!)
+            if (speakerId != LoopbackSpeakerId && _echoCancelEnabled && effVol > 0.01f)
+            {
+                float volScale = Mathf.Clamp01(effVol);
+                if (volScale < 0.99f)
+                {
+                    float[] scaledRef = new float[pcm.Length];
+                    for (int i = 0; i < pcm.Length; i++) scaledRef[i] = pcm[i] * volScale;
+                    _echoCanceller.PushSpeakerReference(scaledRef, 0, scaledRef.Length);
+                }
+                else
+                {
+                    _echoCanceller.PushSpeakerReference(pcm, 0, pcm.Length);
+                }
+            }
 
             float now = Time.unscaledTime;
             bool freshBurst = !sp.Source.isPlaying || (now - sp.LastPacketTime) > 0.28f;
@@ -619,11 +777,127 @@ namespace TikTokBattleChaos.Presentation
 
         private void Update()
         {
-            if (_micActive && _micClip != null)
-                PumpMicrophoneFrames();
+            if (_micActive)
+            {
+                PumpSpeakerReferenceFromTap();
+#if UNITY_ANDROID && !UNITY_EDITOR
+                if (_usingAndroidNativeAec && _androidAecRecorder != null)
+                    PumpAndroidNativeAecFrames();
+                else if (_micClip != null)
+                    PumpMicrophoneFrames();
+#else
+                if (_micClip != null)
+                    PumpMicrophoneFrames();
+#endif
+            }
 
             PumpRemoteSpeakerCleanup();
         }
+
+        private void PumpSpeakerReferenceFromTap()
+        {
+            if (!_echoCancelEnabled || _micTestLoopbackEnabled) return;
+            EnsureSpeakerTap();
+            if (_speakerTap != null)
+            {
+                int drained = _speakerTap.DrainMono12k(_speakerDrainBuf, _speakerDrainBuf.Length);
+                if (drained > 0)
+                    _echoCanceller.PushSpeakerReference(_speakerDrainBuf, 0, drained);
+                else
+                    _echoCanceller.DecaySpeakerEnvelope(0.84f);
+            }
+            else
+            {
+                _echoCanceller.DecaySpeakerEnvelope(0.84f);
+            }
+        }
+
+        private bool ProcessCapturedMicFrame(float[] frameSamples)
+        {
+            bool echoSuppressed = false;
+            bool speechValid = true;
+
+            if (_echoCancelEnabled)
+            {
+                // 1. Human-Voice-Only Band-Pass Filter (280 Hz - 3,400 Hz) + Speech classifier
+                speechValid = RocketVoiceCodec.ApplyHumanVoiceIsolation(
+                    frameSamples, 0, FrameSamples, _speechFilter, out _, out _);
+
+                // 2. Software NLMS + Double-Talk-Aware Residual Echo Suppressor (skips during self-loopback test)
+                if (!_micTestLoopbackEnabled)
+                {
+                    _echoCanceller.ProcessMicFrame(frameSamples, 0, FrameSamples, _hardwareAecActive);
+                    echoSuppressed = _echoCanceller.LastFrameWasEchoSuppressed;
+                }
+            }
+
+            // 3. Broadcast-grade Mic Amplifier: DC removal + Noise Gate + 50%..450% gain + smooth AGC + soft tanh limiter
+            float rms = RocketVoiceCodec.ApplyMicAmplifier(
+                frameSamples, 0, FrameSamples, _micGain, _autoBoostEnabled, ref _dcOffset, ref _agcEnvelopeGain, _noiseGate);
+            _localMicLevel = Mathf.Lerp(_localMicLevel, Mathf.Clamp01(rms * 3.8f), 0.55f);
+
+            float effectiveVad = _echoCancelEnabled ? (VadThresholdRms + 0.004f) : VadThresholdRms;
+            bool spoke = !echoSuppressed && speechValid && rms >= effectiveVad;
+            if (spoke)
+                _vadHangoverTimer = VadHangoverSeconds;
+
+            if (_vadHangoverTimer > 0f && !echoSuppressed)
+            {
+                byte[] encoded = RocketVoiceCodec.Encode(frameSamples, 0, FrameSamples);
+                EncodedFrameReady?.Invoke(encoded);
+                if (_micTestLoopbackEnabled)
+                    ReceiveRemoteVoice(LoopbackSpeakerId, "Nghe thử Mic", encoded);
+            }
+
+            return spoke;
+        }
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+        private void PumpAndroidNativeAecFrames()
+        {
+            if (!CheckOsMicPermission())
+            {
+                StopMic("Quyền Micro đã bị tắt!");
+                MicPermissionRequired?.Invoke(true,
+                    "Quyền Micro vừa bị tắt trên thiết bị. Hãy cấp lại quyền Micro để tiếp tục nói chuyện!");
+                return;
+            }
+
+            bool spokeThisUpdate = false;
+            byte[] pcmBytes = _androidAecRecorder.Call<byte[]>("pollPcmBytes", _nativeRawFloatBuf.Length * 2);
+            if (pcmBytes != null && pcmBytes.Length >= 2)
+            {
+                int rawCount = Math.Min(pcmBytes.Length / 2, _nativeRawFloatBuf.Length);
+                for (int i = 0; i < rawCount; i++)
+                {
+                    short s = (short)(pcmBytes[i * 2] | (pcmBytes[i * 2 + 1] << 8));
+                    _nativeRawFloatBuf[i] = s / 32768f;
+                }
+
+                int space = _native12kAccum.Length - _native12kCount;
+                int resampled = RocketVoiceCodec.ResampleMono(
+                    _nativeRawFloatBuf, rawCount, _androidCaptureRate, _native12kAccum, _native12kCount, space);
+                _native12kCount += resampled;
+
+                int consumed = 0;
+                while (_native12kCount - consumed >= FrameSamples)
+                {
+                    Array.Copy(_native12kAccum, consumed, _readBuf, 0, FrameSamples);
+                    consumed += FrameSamples;
+                    if (ProcessCapturedMicFrame(_readBuf)) spokeThisUpdate = true;
+                }
+
+                if (consumed > 0)
+                {
+                    int rem = _native12kCount - consumed;
+                    if (rem > 0) Array.Copy(_native12kAccum, consumed, _native12kAccum, 0, rem);
+                    _native12kCount = rem;
+                }
+            }
+
+            FinishMicVadUpdate(spokeThisUpdate);
+        }
+#endif
 
         private void PumpMicrophoneFrames()
         {
@@ -655,26 +929,14 @@ namespace TikTokBattleChaos.Presentation
                 _micLastReadPos = (_micLastReadPos + FrameSamples) % clipLen;
                 available -= FrameSamples;
 
-                // Broadcast-grade Mic Amplifier: DC removal + Noise Gate + 50%..450% gain + smooth AGC + soft tanh limiter
-                float rms = RocketVoiceCodec.ApplyMicAmplifier(
-                    _readBuf, 0, FrameSamples, _micGain, _autoBoostEnabled, ref _dcOffset, ref _agcEnvelopeGain, _noiseGate);
-                _localMicLevel = Mathf.Lerp(_localMicLevel, Mathf.Clamp01(rms * 3.8f), 0.55f);
-
-                if (rms >= VadThresholdRms)
-                {
-                    _vadHangoverTimer = VadHangoverSeconds;
-                    spokeThisUpdate = true;
-                }
-
-                if (_vadHangoverTimer > 0f)
-                {
-                    byte[] encoded = RocketVoiceCodec.Encode(_readBuf, 0, FrameSamples);
-                    EncodedFrameReady?.Invoke(encoded);
-                    if (_micTestLoopbackEnabled)
-                        ReceiveRemoteVoice(LoopbackSpeakerId, "Nghe thử Mic", encoded);
-                }
+                if (ProcessCapturedMicFrame(_readBuf)) spokeThisUpdate = true;
             }
 
+            FinishMicVadUpdate(spokeThisUpdate);
+        }
+
+        private void FinishMicVadUpdate(bool spokeThisUpdate)
+        {
             if (_vadHangoverTimer > 0f)
                 _vadHangoverTimer = Mathf.Max(0f, _vadHangoverTimer - Time.unscaledDeltaTime);
             else

@@ -364,6 +364,9 @@ namespace TikTokBattleChaos.Presentation
         private Button _vmAutoBoostBtn;
         private Image _vmAutoBoostBg;
         private Text _vmAutoBoostText;
+        private Button _vmAecBtn;
+        private Image _vmAecBg;
+        private Text _vmAecText;
         private Button _vmLoopbackBtn;
         private Image _vmLoopbackBg;
         private Text _vmLoopbackText;
@@ -913,6 +916,7 @@ namespace TikTokBattleChaos.Presentation
         {
             if (micOn && _micPermModalPanel != null && _micPermModalPanel.activeSelf)
                 _micPermModalPanel.SetActive(false);
+            if (_audio != null) _audio.SetVoiceMicDucking(micOn, micOn && _session != null && _session.IsLocalSpeaking);
             if (_lobbyVoiceText != null) _lobbyVoiceText.text = status;
             if (_micToggleText != null) _micToggleText.text = micOn ? "MIC: BẬT" : "MIC: TẮT";
             if (_lobbyMicBtnText != null) _lobbyMicBtnText.text = micOn ? "MIC: BẬT" : "MIC";
@@ -937,6 +941,7 @@ namespace TikTokBattleChaos.Presentation
         private void OnVoiceSpeakingChanged(bool localSpeaking, string speakerLabel)
         {
             bool micOn = _session != null && _session.IsMicEnabled;
+            if (_audio != null) _audio.SetVoiceMicDucking(micOn, localSpeaking);
             if (micOn)
             {
                 Color activeCol = localSpeaking ? new Color(0.24f, 0.78f, 0.46f) : new Color(0.16f, 0.62f, 0.42f);
@@ -3673,35 +3678,46 @@ namespace TikTokBattleChaos.Presentation
                 new Vector2(0.03f, 0.575f), new Vector2(0.97f, 0.90f), Vector2.zero, Vector2.zero, 18,
                 new Color(0.45f, 0.96f, 0.76f, 0.38f));
 
-            Text micHdr = MakeStretchText(micBox.transform, "MicHdr", "MICRO CỦA BẠN (KHUẾCH ĐẠI + LỌC TIẾNG ỒN)", 13,
-                new Vector2(0.025f, 0.80f), new Vector2(0.40f, 0.96f), new Color(0.50f, 0.98f, 0.78f), TextAnchor.MiddleLeft);
-            micHdr.resizeTextForBestFit = true; micHdr.resizeTextMinSize = 10; micHdr.resizeTextMaxSize = 14;
+            Text micHdr = MakeStretchText(micBox.transform, "MicHdr", "MICRO & LỌC GIỌNG", 12,
+                new Vector2(0.025f, 0.79f), new Vector2(0.22f, 0.96f), new Color(0.50f, 0.98f, 0.78f), TextAnchor.MiddleLeft);
+            micHdr.resizeTextForBestFit = true; micHdr.resizeTextMinSize = 10; micHdr.resizeTextMaxSize = 13;
 
             _vmMicToggleBtn = MakeAnchoredButton(micBox.transform, "VmMicBtn", "MIC: TẮT",
-                new Vector2(0.41f, 0.78f), new Vector2(0.575f, 0.96f), new Color(0.34f, 0.24f, 0.56f),
+                new Vector2(0.228f, 0.78f), new Vector2(0.388f, 0.96f), new Color(0.34f, 0.24f, 0.56f),
                 () => { PlayClick(); _session?.ToggleMic(); RefreshVoiceMixerHeaderControls(); }, radius: 10, fontSize: 12);
             _vmMicToggleBg = _vmMicToggleBtn.GetComponent<Image>();
             _vmMicToggleText = _vmMicToggleBtn.GetComponentInChildren<Text>();
 
+            _vmAecBtn = MakeAnchoredButton(micBox.transform, "VmAecBtn", "CHỐNG VANG: BẬT",
+                new Vector2(0.398f, 0.78f), new Vector2(0.608f, 0.96f), new Color(0.14f, 0.54f, 0.68f),
+                () =>
+                {
+                    PlayClick();
+                    if (_session != null) _session.SetEchoCancellation(!_session.EchoCancellationEnabled);
+                    RefreshVoiceMixerHeaderControls();
+                }, radius: 10, fontSize: 11);
+            _vmAecBg = _vmAecBtn.GetComponent<Image>();
+            _vmAecText = _vmAecBtn.GetComponentInChildren<Text>();
+
             _vmLoopbackBtn = MakeAnchoredButton(micBox.transform, "VmLoopbackBtn", "NGHE THỬ: TẮT",
-                new Vector2(0.585f, 0.78f), new Vector2(0.775f, 0.96f), new Color(0.24f, 0.28f, 0.40f),
+                new Vector2(0.618f, 0.78f), new Vector2(0.792f, 0.96f), new Color(0.24f, 0.28f, 0.40f),
                 () =>
                 {
                     PlayClick();
                     if (_session != null) _session.SetMicTestLoopback(!_session.MicTestLoopbackEnabled);
                     RefreshVoiceMixerHeaderControls();
-                }, radius: 10, fontSize: 12);
+                }, radius: 10, fontSize: 11);
             _vmLoopbackBg = _vmLoopbackBtn.GetComponent<Image>();
             _vmLoopbackText = _vmLoopbackBtn.GetComponentInChildren<Text>();
 
             _vmAutoBoostBtn = MakeAnchoredButton(micBox.transform, "VmAgcBtn", "TỰ TĂNG: BẬT",
-                new Vector2(0.785f, 0.78f), new Vector2(0.978f, 0.96f), new Color(0.16f, 0.56f, 0.44f),
+                new Vector2(0.802f, 0.78f), new Vector2(0.978f, 0.96f), new Color(0.16f, 0.56f, 0.44f),
                 () =>
                 {
                     PlayClick();
                     if (_session != null) _session.SetAutoBoost(!_session.AutoBoostEnabled);
                     RefreshVoiceMixerHeaderControls();
-                }, radius: 10, fontSize: 12);
+                }, radius: 10, fontSize: 11);
             _vmAutoBoostBg = _vmAutoBoostBtn.GetComponent<Image>();
             _vmAutoBoostText = _vmAutoBoostBtn.GetComponentInChildren<Text>();
 
@@ -3968,6 +3984,15 @@ namespace TikTokBattleChaos.Presentation
                 bool agcOn = _session.AutoBoostEnabled;
                 if (_vmAutoBoostText != null) _vmAutoBoostText.text = agcOn ? "TỰ TĂNG: BẬT" : "TỰ TĂNG: TẮT";
                 if (_vmAutoBoostBg != null) _vmAutoBoostBg.color = agcOn ? new Color(0.16f, 0.56f, 0.44f) : new Color(0.26f, 0.28f, 0.36f);
+
+                bool aecOn = _session.EchoCancellationEnabled;
+                if (_vmAecText != null)
+                {
+                    _vmAecText.text = aecOn
+                        ? (_session.IsHardwareAecActive ? "CHỐNG VANG: HW" : "CHỐNG VANG: BẬT")
+                        : "CHỐNG VANG: TẮT";
+                }
+                if (_vmAecBg != null) _vmAecBg.color = aecOn ? new Color(0.14f, 0.54f, 0.68f) : new Color(0.26f, 0.28f, 0.36f);
 
                 bool loopOn = _session.MicTestLoopbackEnabled;
                 if (_vmLoopbackText != null) _vmLoopbackText.text = loopOn ? "NGHE THỬ: ĐANG BẬT" : "NGHE THỬ: TẮT";

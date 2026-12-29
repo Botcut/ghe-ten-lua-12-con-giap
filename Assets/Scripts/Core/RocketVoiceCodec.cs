@@ -4,6 +4,262 @@ using UnityEngine;
 namespace TikTokBattleChaos.Core
 {
     /// <summary>
+    /// Stateful 2nd-order Butterworth Band-Pass filter (280 Hz - 3,400 Hz @ 12 kHz)
+    /// that isolates the human vocal formant band while rejecting deep BGM bass / rocket rumble
+    /// and high-frequency hiss / UI clicks.
+    /// </summary>
+    public sealed class RocketSpeechFilterState
+    {
+        // 2nd-order Butterworth High-Pass @ 280 Hz, fs = 12000 Hz
+        private const float HpB0 = 0.901630f;
+        private const float HpB1 = -1.803260f;
+        private const float HpB2 = 0.901630f;
+        private const float HpA1 = -1.793558f;
+        private const float HpA2 = 0.812962f;
+
+        // 2nd-order Butterworth Low-Pass @ 3400 Hz, fs = 12000 Hz
+        private const float LpB0 = 0.351571f;
+        private const float LpB1 = 0.703142f;
+        private const float LpB2 = 0.351571f;
+        private const float LpA1 = 0.233096f;
+        private const float LpA2 = 0.173188f;
+
+        private float _hpX1, _hpX2, _hpY1, _hpY2;
+        private float _lpX1, _lpX2, _lpY1, _lpY2;
+
+        public void Reset()
+        {
+            _hpX1 = _hpX2 = _hpY1 = _hpY2 = 0f;
+            _lpX1 = _lpX2 = _lpY1 = _lpY2 = 0f;
+        }
+
+        public float ProcessSample(float x)
+        {
+            float hp = HpB0 * x + HpB1 * _hpX1 + HpB2 * _hpX2 - HpA1 * _hpY1 - HpA2 * _hpY2;
+            _hpX2 = _hpX1; _hpX1 = x;
+            _hpY2 = _hpY1; _hpY1 = hp;
+
+            float lp = LpB0 * hp + LpB1 * _lpX1 + LpB2 * _lpX2 - LpA1 * _lpY1 - LpA2 * _lpY2;
+            _lpX2 = _lpX1; _lpX1 = hp;
+            _lpY2 = _lpY1; _lpY1 = lp;
+            return lp;
+        }
+    }
+
+    /// <summary>
+    /// Double-talk-aware Acoustic Echo Canceller (NLMS adaptive filter + Residual Echo Suppressor)
+    /// designed specifically for phone & laptop speakers playing game audio / remote teammates' voices.
+    /// Zero allocations per frame!
+    /// </summary>
+    public sealed class RocketEchoCancellerState
+    {
+        public const int FilterTaps = 192; // 16ms local acoustic window at 12kHz (aligned with speaker delay)
+        public const int RefHistorySize = 4096; // ~340ms far-end speaker history ring buffer
+
+        private readonly float[] _weights = new float[FilterTaps];
+        private readonly float[] _refRing = new float[RefHistorySize];
+        private int _refWritePos;
+        private float _speakerEnvelope;
+        private float _echoCouplingEstimate = 0.52f;
+        private float _suppressionGain = 1.0f;
+        private int _estimatedDelaySamples = 240; // ~20ms default speaker->mic acoustic latency
+        private int _delaySearchCounter;
+
+        public float SpeakerEnvelope => _speakerEnvelope;
+        public float LastSuppressionGain => _suppressionGain;
+        public bool LastFrameWasEchoSuppressed { get; private set; }
+
+        public void Reset()
+        {
+            Array.Clear(_weights, 0, _weights.Length);
+            Array.Clear(_refRing, 0, _refRing.Length);
+            _refWritePos = 0;
+            _speakerEnvelope = 0f;
+            _echoCouplingEstimate = 0.52f;
+            _suppressionGain = 1.0f;
+            _estimatedDelaySamples = 240;
+            _delaySearchCounter = 0;
+            LastFrameWasEchoSuppressed = false;
+        }
+
+        /// <summary>Feeds freshly played 12kHz mono speaker audio (game SFX/BGM + remote voices) into the far-end reference.</summary>
+        public void PushSpeakerReference(float[] mono12k, int offset, int count)
+        {
+            if (mono12k == null || count <= 0) return;
+            int end = Math.Min(mono12k.Length, offset + count);
+            double sumSq = 0.0;
+            int n = end - offset;
+            for (int i = offset; i < end; i++)
+            {
+                float s = mono12k[i];
+                _refRing[_refWritePos] = s;
+                _refWritePos = (_refWritePos + 1) % RefHistorySize;
+                sumSq += (double)s * s;
+            }
+            float rms = n > 0 ? (float)Math.Sqrt(sumSq / n) : 0f;
+            // Fast attack when speaker makes sound, slow release (~260ms) to cover room reverberation tail!
+            float rate = rms > _speakerEnvelope ? 0.72f : 0.16f;
+            _speakerEnvelope = Mathf.Lerp(_speakerEnvelope, rms, rate);
+        }
+
+        /// <summary>Updates speaker loudness envelope when only RMS is available (e.g. remote playback burst or fallback).</summary>
+        public void NotifySpeakerActivityRms(float speakerRms)
+        {
+            float clamped = Mathf.Clamp01(speakerRms);
+            float rate = clamped > _speakerEnvelope ? 0.75f : 0.18f;
+            _speakerEnvelope = Mathf.Lerp(_speakerEnvelope, clamped, rate);
+        }
+
+        /// <summary>Decays the speaker envelope cleanly during silence frames.</summary>
+        public void DecaySpeakerEnvelope(float factor = 0.78f)
+        {
+            _speakerEnvelope *= Mathf.Clamp(factor, 0.1f, 0.99f);
+            if (_speakerEnvelope < 0.0005f) _speakerEnvelope = 0f;
+        }
+
+        /// <summary>
+        /// Cancels acoustic echo from a 12kHz mono microphone frame in-place:
+        /// 1. Periodically aligns bulk speaker->mic delay via coarse cross-correlation (0..220ms).
+        /// 2. Runs Normalized LMS (NLMS) adaptive echo subtraction when speaker reference is active.
+        /// 3. Applies smooth Double-Talk-Aware Residual Echo Suppression (AES) so phone speaker playback
+        ///    never leaks into voice chat while close human speech still breaks through cleanly!
+        /// </summary>
+        public void ProcessMicFrame(float[] micSamples, int offset, int count, bool hardwareAecActive, float speakerRmsOverride = -1f)
+        {
+            LastFrameWasEchoSuppressed = false;
+            if (micSamples == null || count <= 0) return;
+            int end = Math.Min(micSamples.Length, offset + count);
+            int n = end - offset;
+            if (n <= 0) return;
+
+            if (speakerRmsOverride >= 0f)
+                NotifySpeakerActivityRms(speakerRmsOverride);
+
+            float spkEnv = _speakerEnvelope;
+            if (spkEnv < 0.006f)
+            {
+                // Speaker is silent: smoothly restore full 1.0x pass-through
+                _suppressionGain = Mathf.Lerp(_suppressionGain, 1.0f, 0.45f);
+                return;
+            }
+
+            // Measure pre-AEC mic RMS
+            double preSumSq = 0.0;
+            for (int i = offset; i < end; i++)
+            {
+                double v = micSamples[i];
+                preSumSq += v * v;
+            }
+            float micRmsPre = (float)Math.Sqrt(preSumSq / n);
+
+            // Step 1: Coarse delay alignment every ~6 frames (0..220ms in 24-sample steps = 2ms resolution)
+            if (++_delaySearchCounter >= 6)
+            {
+                _delaySearchCounter = 0;
+                int bestDelay = _estimatedDelaySamples;
+                float bestCorr = 0.02f;
+                int maxDelay = Math.Min(2640, RefHistorySize - n - FilterTaps - 1);
+                for (int d = 0; d <= maxDelay; d += 32)
+                {
+                    double dot = 0.0, eM = 1e-6, eR = 1e-6;
+                    int refStart = (_refWritePos - n - d + RefHistorySize * 2) % RefHistorySize;
+                    for (int i = 0; i < n; i += 4)
+                    {
+                        float m = micSamples[offset + i];
+                        float r = _refRing[(refStart + i) % RefHistorySize];
+                        dot += m * r;
+                        eM += m * m;
+                        eR += r * r;
+                    }
+                    float corr = (float)(Math.Abs(dot) / Math.Sqrt(eM * eR));
+                    if (corr > bestCorr)
+                    {
+                        bestCorr = corr;
+                        bestDelay = d;
+                    }
+                }
+                _estimatedDelaySamples = bestDelay;
+            }
+
+            // Step 2: Sample-by-sample NLMS adaptive echo cancellation (frozen during strong double-talk)
+            float echoThresholdRatio = hardwareAecActive ? 0.34f : 0.78f;
+            float predictedEchoRms = spkEnv * _echoCouplingEstimate;
+            bool likelyDoubleTalk = micRmsPre > predictedEchoRms * (hardwareAecActive ? 1.55f : 1.85f) + 0.022f;
+
+            float mu = likelyDoubleTalk ? 0.02f : 0.24f;
+            int baseRefIdx = (_refWritePos - n - _estimatedDelaySamples + RefHistorySize * 4) % RefHistorySize;
+
+            double postSumSq = 0.0;
+            for (int i = 0; i < n; i++)
+            {
+                int rHead = (baseRefIdx + i) % RefHistorySize;
+                float yHat = 0f;
+                float refPower = 0.002f;
+                // Strided 64-tap inner loop (covers 192 samples = 16ms at 3-sample stride -> super fast on mobile!)
+                for (int k = 0; k < FilterTaps; k += 3)
+                {
+                    int idx = (rHead - k + RefHistorySize) % RefHistorySize;
+                    float rv = _refRing[idx];
+                    yHat += _weights[k] * rv;
+                    refPower += rv * rv;
+                }
+
+                float err = micSamples[offset + i] - yHat;
+                float step = (mu * err) / refPower;
+                if (step > 0.15f) step = 0.15f;
+                else if (step < -0.15f) step = -0.15f;
+
+                for (int k = 0; k < FilterTaps; k += 3)
+                {
+                    int idx = (rHead - k + RefHistorySize) % RefHistorySize;
+                    _weights[k] = Mathf.Clamp(_weights[k] * 0.9997f + step * _refRing[idx], -1.5f, 1.5f);
+                }
+
+                micSamples[offset + i] = err;
+                postSumSq += (double)err * err;
+            }
+            float micRmsPost = (float)Math.Sqrt(postSumSq / n);
+
+            // Step 3: Double-Talk-Aware Residual Echo Suppressor (AES)
+            // When speaker is playing and mic energy stays below the speaker-bleed ceiling, cleanly gate out echo!
+            float bleedCeiling = spkEnv * echoThresholdRatio + 0.004f;
+            float targetGain;
+            if (micRmsPost <= bleedCeiling)
+            {
+                // Pure speaker echo -> hard suppress so teammates NEVER hear phone audio!
+                targetGain = 0.0f;
+                LastFrameWasEchoSuppressed = true;
+                // Gently adapt acoustic coupling estimate from observed echo leakage
+                if (spkEnv > 0.02f)
+                    _echoCouplingEstimate = Mathf.Lerp(_echoCouplingEstimate, Mathf.Clamp(micRmsPre / spkEnv, 0.18f, 1.15f), 0.08f);
+            }
+            else if (micRmsPost < bleedCeiling * 1.65f)
+            {
+                // Transition knee: smooth Wiener-style partial suppression
+                float t = Mathf.InverseLerp(bleedCeiling, bleedCeiling * 1.65f, micRmsPost);
+                targetGain = t * t;
+            }
+            else
+            {
+                // Clear local human voice talking over speaker (double-talk!) -> pass through cleanly!
+                targetGain = 1.0f;
+            }
+
+            float gainRate = targetGain < _suppressionGain ? 0.80f : 0.35f;
+            _suppressionGain = Mathf.Lerp(_suppressionGain, targetGain, gainRate);
+            if (_suppressionGain < 0.04f)
+            {
+                for (int i = offset; i < end; i++) micSamples[i] = 0f;
+                LastFrameWasEchoSuppressed = true;
+            }
+            else if (_suppressionGain < 0.99f)
+            {
+                for (int i = offset; i < end; i++) micSamples[i] *= _suppressionGain;
+            }
+        }
+    }
+
+    /// <summary>
     /// Stateless per-packet 4-bit IMA ADPCM speech codec (8:1 compression vs float32 PCM).
     /// At 12,000 Hz mono with 60ms frames (720 samples), each packet is only ~364 bytes (~6 KB/s),
     /// fitting inside a single Unreliable UDP datagram over Unity Relay or LAN with zero drift on packet loss.
@@ -127,6 +383,88 @@ namespace TikTokBattleChaos.Core
             }
 
             return (float)Math.Sqrt(outSumSq / n);
+        }
+
+        /// <summary>
+        /// Isolates human speech (280 Hz - 3,400 Hz band-pass) and classifies whether the frame matches
+        /// real human vocal characteristics (speech-band energy ratio + zero-crossing rate) rather than
+        /// sub-bass game explosions, BGM thumps, or broadband static hiss.
+        /// Returns true if the frame passes human-voice classification (or is quiet).
+        /// </summary>
+        public static bool ApplyHumanVoiceIsolation(
+            float[] samples,
+            int offset,
+            int count,
+            RocketSpeechFilterState filter,
+            out float speechBandRatio,
+            out float zeroCrossingRate)
+        {
+            speechBandRatio = 1f;
+            zeroCrossingRate = 0f;
+            if (samples == null || count <= 0 || filter == null) return true;
+            int end = Math.Min(samples.Length, offset + count);
+            int n = end - offset;
+            if (n <= 1) return true;
+
+            double fullEnergy = 0.0;
+            double speechEnergy = 0.0;
+            int zc = 0;
+            float prev = 0f;
+
+            for (int i = offset; i < end; i++)
+            {
+                float raw = samples[i];
+                fullEnergy += (double)raw * raw;
+                float filtered = filter.ProcessSample(raw);
+                samples[i] = filtered;
+                speechEnergy += (double)filtered * filtered;
+
+                if (i > offset && ((filtered >= 0f && prev < 0f) || (filtered < 0f && prev >= 0f)))
+                    zc++;
+                prev = filtered;
+            }
+
+            speechBandRatio = fullEnergy > 1e-9 ? (float)Math.Sqrt(speechEnergy / fullEnergy) : 0f;
+            zeroCrossingRate = (float)zc / (n - 1);
+
+            // Human voice @ 12kHz: voiced vowels ~0.03-0.18 ZCR, unvoiced fricatives up to ~0.36 ZCR;
+            // Pure hiss/white noise sits > 0.44 ZCR; sub-bass explosions / kick drums have speechBandRatio < 0.28!
+            bool validSpeech = speechBandRatio >= 0.28f && zeroCrossingRate >= 0.015f && zeroCrossingRate <= 0.42f;
+            if (!validSpeech)
+            {
+                // Attenuate non-human rumble/hiss strongly so it cannot falsely trigger voice transmission
+                for (int i = offset; i < end; i++)
+                    samples[i] *= 0.12f;
+            }
+            return validSpeech;
+        }
+
+        /// <summary>
+        /// High-quality linear resampler converting arbitrary hardware capture rate (e.g. 16 kHz / 48 kHz)
+        /// cleanly to our 12,000 Hz ADPCM codec rate.
+        /// </summary>
+        public static int ResampleMono(float[] src, int srcCount, int srcRate, float[] dst, int dstOffset, int maxDstCount)
+        {
+            if (src == null || dst == null || srcCount <= 0 || srcRate <= 0 || maxDstCount <= 0) return 0;
+            if (srcRate == SampleRate)
+            {
+                int copy = Math.Min(srcCount, maxDstCount);
+                Array.Copy(src, 0, dst, dstOffset, copy);
+                return copy;
+            }
+
+            double ratio = (double)srcRate / SampleRate;
+            int outCount = Math.Min(maxDstCount, (int)Math.Floor(srcCount / ratio));
+            for (int i = 0; i < outCount; i++)
+            {
+                double srcPos = i * ratio;
+                int idx = (int)srcPos;
+                float frac = (float)(srcPos - idx);
+                float s0 = src[Math.Min(idx, srcCount - 1)];
+                float s1 = src[Math.Min(idx + 1, srcCount - 1)];
+                dst[dstOffset + i] = s0 + (s1 - s0) * frac;
+            }
+            return outCount;
         }
 
         /// <summary>
