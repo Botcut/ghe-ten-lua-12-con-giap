@@ -381,7 +381,10 @@ namespace TikTokBattleChaos.Presentation
                         yield return AnimGuongNhanBan(r, actorChair, (RocketCardType)ev.CountValue, ev.CardVariant, audio);
                         break;
                     case RocketCardType.Ngu8TiengTrong1Tieng:
-                        yield return AnimNgu8TiengTrong1Tieng(r, actorChair, targetChair, false, audio);
+                        if (ev.CountValue == 2)
+                            yield return AnimNgu8TiengBlindWaste(r, actorChair, (RocketCardType)ev.RandomVariant, ev.CardVariant, audio);
+                        else
+                            yield return AnimNgu8TiengTrong1Tieng(r, actorChair, targetChair, false, audio);
                         break;
                     default:
                         if (audio != null) audio.PlayCardSfx(cardType, ev.CardVariant, ev.RandomVariant);
@@ -411,6 +414,7 @@ namespace TikTokBattleChaos.Presentation
                 kind == RocketAnimEventKind.CancelMeme ||
                 kind == RocketAnimEventKind.ElectricShockStart ||
                 kind == RocketAnimEventKind.ElectricShockTick ||
+                kind == RocketAnimEventKind.CounterSwapAttack ||
                 kind == RocketAnimEventKind.RainLightningStrike ||
                 kind == RocketAnimEventKind.DeckRefillTrapdoor ||
                 kind == RocketAnimEventKind.CardDraw) yield break;
@@ -944,6 +948,13 @@ namespace TikTokBattleChaos.Presentation
             DestroyObj(cycloneRing.gameObject);
             DestroyObj(blownCard.gameObject);
             foreach (Transform sp in cardTrail) if (sp != null) DestroyObj(sp.gameObject);
+
+            if (counterSwapped && actorChair != null && targetChair != null)
+            {
+                Vector3 widePos = new Vector3(0f, 6.2f, -11.0f);
+                yield return GlideCameraTo(widePos, Quaternion.LookRotation((new Vector3(0f, 1.1f, 0f) - widePos).normalized), 48f, 0.22f);
+                yield return SwapChairsVisual(r, actorChair, targetChair, null, saveOriginal: false);
+            }
             yield return EaseCameraBack(0.30f);
         }
 
@@ -1796,7 +1807,7 @@ namespace TikTokBattleChaos.Presentation
             sleepLight.range = 9f;
             sleepLight.intensity = 6.5f;
 
-            SpawnWorldPopText(r, "NGỦ 8 TIẾNG TRONG 1 TIẾNG!!", vp + Vector3.up * 2.95f, new Color(0.84f, 0.68f, 1f));
+            GameObject titlePop = SpawnWorldPopText(r, "NGỦ 8 TIẾNG TRONG 1 TIẾNG!!", vp + Vector3.up * 2.95f, new Color(0.84f, 0.68f, 1f));
 
             // Spinning Cartoon Alarm Clock hovering above victim!
             Transform clock = new GameObject("SleepAlarmClock").transform;
@@ -1872,9 +1883,53 @@ namespace TikTokBattleChaos.Presentation
             }
 
             if (counterSwapped && actorChair != null && targetChair != null)
-                yield return SwapChairsVisual(r, actorChair, targetChair, audio);
+            {
+                if (titlePop != null) titlePop.SetActive(false);
+                if (clock != null) clock.gameObject.SetActive(false);
+                if (mistRing1 != null) mistRing1.gameObject.SetActive(false);
+                if (mistRing2 != null) mistRing2.gameObject.SetActive(false);
+                if (sleepLightGo != null) sleepLightGo.SetActive(false);
+                for (int i = 0; i < zClouds.Length; i++) if (zClouds[i] != null) zClouds[i].SetActive(false);
+                for (int i = 0; i < hazeOrbs.Length; i++) if (hazeOrbs[i] != null) hazeOrbs[i].SetActive(false);
+
+                Vector3 widePos = new Vector3(0f, 6.2f, -11.0f);
+                yield return GlideCameraTo(widePos, Quaternion.LookRotation((new Vector3(0f, 1.1f, 0f) - widePos).normalized), 48f, 0.22f);
+                yield return SwapChairsVisual(r, actorChair, targetChair, null, saveOriginal: false);
+            }
 
             yield return EaseCameraBack(0.28f);
+        }
+
+        private IEnumerator AnimNgu8TiengBlindWaste(Transform r, RocketChair3D actorChair, RocketCardType wastedType, int wastedVariant, RocketAudioManager audio)
+        {
+            if (actorChair == null) yield break;
+            Vector3 p = actorChair.transform.position;
+            Vector3 fwd = actorChair.transform.forward;
+
+            if (audio != null) audio.PlayMicro("peace_fade", 0.78f, 1.12f);
+            actorChair.TriggerSquash(0.10f);
+
+            string cardLabel = RocketCardCatalog.DisplayName(wastedType, wastedVariant);
+            SpawnWorldPopText(r, $"ĐÁNH MÙ MẤT [{cardLabel.ToUpperInvariant()}]!", p + Vector3.up * 2.55f, new Color(0.86f, 0.74f, 1f));
+
+            GameObject tossedCard = CreateBox(r, "BlindWasteCard", p + Vector3.up * 1.45f + fwd * 0.45f,
+                new Vector3(0.62f, 0.05f, 0.90f), RocketCardCatalog.GroupColor(wastedType, wastedVariant), true);
+            SpawnBurst(r, p + Vector3.up * 1.65f + fwd * 0.55f, new Color(0.76f, 0.58f, 1f), 10, 0.85f, unlit: true);
+
+            Vector3 startPos = tossedCard.transform.position;
+            Vector3 endPos = p + Vector3.up * 2.15f + fwd * 1.35f;
+            float dur = 0.58f;
+            float el = 0f;
+            while (el < dur)
+            {
+                float u = Mathf.Clamp01(el / dur);
+                tossedCard.transform.position = Vector3.Lerp(startPos, endPos, u) + Vector3.up * (Mathf.Sin(u * Mathf.PI) * 0.35f);
+                tossedCard.transform.Rotate(260f * Dt, 420f * Dt, 180f * Dt);
+                tossedCard.transform.localScale = Vector3.one * Mathf.Lerp(1f, 0.12f, u * u);
+                el += Dt;
+                yield return null;
+            }
+            tossedCard.SetActive(false);
         }
 
         // ============================================================
@@ -3439,13 +3494,13 @@ namespace TikTokBattleChaos.Presentation
             DestroyObj(coughRing1);
             DestroyObj(coughRing2);
             foreach (var w in headWisps) if (w.tr != null) DestroyObj(w.tr.gameObject);
-            RestoreSavedTransforms();
+            RestoreSingleTransform(body);
 
             if (counterSwapped && actorChair != null && targetChair != null)
             {
                 Vector3 widePos = new Vector3(0f, 6.2f, -11.0f);
                 yield return GlideCameraTo(widePos, Quaternion.LookRotation((new Vector3(0f, 1.1f, 0f) - widePos).normalized), 48f, 0.22f);
-                yield return SwapChairsVisual(r, actorChair, targetChair, null);
+                yield return SwapChairsVisual(r, actorChair, targetChair, null, saveOriginal: false);
             }
             yield return EaseCameraBack(0.34f);
         }
@@ -3795,13 +3850,13 @@ namespace TikTokBattleChaos.Presentation
 
             yield return WaitSec(0.35f);
             DestroyObj(pangText);
-            RestoreSavedTransforms();
+            RestoreSingleTransform(vBody);
 
             if (counterSwapped && actorChair != null && targetChair != null)
             {
                 Vector3 widePos = new Vector3(0f, 6.2f, -11.0f);
                 yield return GlideCameraTo(widePos, Quaternion.LookRotation((new Vector3(0f, 1.1f, 0f) - widePos).normalized), 48f, 0.22f);
-                yield return SwapChairsVisual(r, actorChair, targetChair, null);
+                yield return SwapChairsVisual(r, actorChair, targetChair, null, saveOriginal: false);
             }
             yield return EaseCameraBack(0.32f);
         }
@@ -4153,7 +4208,7 @@ namespace TikTokBattleChaos.Presentation
             }
 
             foreach (var w in ozoneWisps) if (w.tr != null) DestroyObj(w.tr.gameObject);
-            RestoreSavedTransforms();
+            RestoreSingleTransform(body);
             DestroyObj(leftGuard.gameObject);
             DestroyObj(rightGuard.gameObject);
             DestroyObj(skeleton.gameObject);
@@ -4163,7 +4218,7 @@ namespace TikTokBattleChaos.Presentation
             {
                 Vector3 widePos = new Vector3(0f, 6.2f, -11.0f);
                 yield return GlideCameraTo(widePos, Quaternion.LookRotation((new Vector3(0f, 1.1f, 0f) - widePos).normalized), 48f, 0.22f);
-                yield return SwapChairsVisual(r, actorChair, targetChair, null);
+                yield return SwapChairsVisual(r, actorChair, targetChair, null, saveOriginal: false);
             }
             yield return EaseCameraBack(0.30f);
         }
@@ -5811,15 +5866,18 @@ namespace TikTokBattleChaos.Presentation
         // ============================================================
         // SHARED MOTION & PROP BUILDERS
         // ============================================================
-        private IEnumerator SwapChairsVisual(Transform r, RocketChair3D a, RocketChair3D b, RocketAudioManager audio)
+        private IEnumerator SwapChairsVisual(Transform r, RocketChair3D a, RocketChair3D b, RocketAudioManager audio, bool saveOriginal = true)
         {
             if (audio != null)
             {
                 audio.Play("swap_whoosh", 1.0f);
                 audio.PlayMicro("magic_whoosh_cards", 0.88f, 1.10f);
             }
-            SaveTransform(a.transform);
-            SaveTransform(b.transform);
+            if (saveOriginal)
+            {
+                SaveTransform(a.transform);
+                SaveTransform(b.transform);
+            }
             Vector3 pA = a.transform.position, pB = b.transform.position;
             Quaternion rA = a.transform.rotation, rB = b.transform.rotation;
 
@@ -7116,7 +7174,25 @@ namespace TikTokBattleChaos.Presentation
         private void SaveTransform(Transform tr)
         {
             if (tr == null) return;
+            for (int i = 0; i < _savedTransforms.Count; i++)
+                if (_savedTransforms[i].tr == tr) return;
             _savedTransforms.Add((tr, tr.localPosition, tr.localRotation, tr.localScale));
+        }
+
+        private void RestoreSingleTransform(Transform tr)
+        {
+            if (tr == null) return;
+            for (int i = _savedTransforms.Count - 1; i >= 0; i--)
+            {
+                var s = _savedTransforms[i];
+                if (s.tr != tr) continue;
+                s.tr.localPosition = s.pos;
+                s.tr.localRotation = s.rot;
+                s.tr.localScale = s.scale;
+                s.tr.gameObject.SetActive(true);
+                _savedTransforms.RemoveAt(i);
+                return;
+            }
         }
 
         private void RestoreSavedTransforms()

@@ -1372,8 +1372,10 @@ namespace TikTokBattleChaos.Core
 
                         ShockTargetId = origAttacker.Id;
                         ShockAttackerId = actorId;
+                        origAttacker.TimesShocked++;
                         LastMessage = $"{actor.Name} tung [{RocketCardCatalog.DisplayName(card)}] — dội ngược CHÍCH ĐIỆN sang {origAttacker.Name}!";
-                        EmitEvent(RocketAnimEventKind.CounterSwapAttack, RocketCardType.ChichDien, card.Variant, actorId, origAttacker.Id, LastMessage);
+                        // CounterSwapAttack convention: ActorId = original attacker (NEW VICTIM hit by reflected attack!), TargetId = defender who played PhanDon!
+                        EmitEvent(RocketAnimEventKind.CounterSwapAttack, RocketCardType.ChichDien, card.Variant, origAttacker.Id, actorId, LastMessage);
                         SwitchTurnTo(origAttacker, 1, fromNormalAttack: false, tickFuse: false);
                     }
                     else
@@ -1419,19 +1421,36 @@ namespace TikTokBattleChaos.Core
                     actor.CardsPlayed++;
                     ResetTurnTimer();
                     LastMessage = $"😴 {actor.Name} mắt nhắm mắt mở đánh mù trúng [{RocketCardCatalog.DisplayName(card)}] — không có gì xảy ra và mất luôn lá đó! (Đã tỉnh táo!)";
-                    RecordActionLog(LastMessage);
+                    EmitEvent(RocketAnimEventKind.CardEffect, RocketCardType.Ngu8TiengTrong1Tieng, card.Variant,
+                        actorId, actorId, LastMessage, randomVariant: (int)card.Type, countValue: 2);
                     if (card.Type == RocketCardType.DungThoiGian)
                         CheckThawedFrozenFire(actor, "đánh mù mất Dừng Thời Gian");
                     return true;
                 }
 
-                // If the blind-played active card needs a target and none was provided, pick a random alive rival!
-                bool needsBlindTarget = RocketCardCatalog.NeedsTarget(card.Type) ||
-                    (hasMirrorTarget && RocketCardCatalog.NeedsTarget(blindMirrorType));
+                // If the blind-played active card needs a target and none was provided, pick a sensible random alive rival!
+                RocketCardType effectiveBlindType = (card.Type == RocketCardType.GuongNhanBan && hasMirrorTarget) ? blindMirrorType : card.Type;
+                bool needsBlindTarget = RocketCardCatalog.NeedsTarget(effectiveBlindType);
                 if (needsBlindTarget && targetId < 0)
                 {
                     var rivals = Players.Where(p => !p.IsEliminated && p.Id != actorId).ToList();
-                    if (rivals.Count > 0) targetId = rivals[_rng.NextInt(rivals.Count)].Id;
+                    if (rivals.Count > 0)
+                    {
+                        List<RocketPlayerState> preferred = null;
+                        if (effectiveBlindType == RocketCardType.AnMay ||
+                            effectiveBlindType == RocketCardType.NhamMatChonBua ||
+                            effectiveBlindType == RocketCardType.MuonTho ||
+                            effectiveBlindType == RocketCardType.ThanBip)
+                        {
+                            preferred = rivals.Where(p => p.Hand.Count > 0).ToList();
+                        }
+                        else if (effectiveBlindType == RocketCardType.Ngu8TiengTrong1Tieng)
+                        {
+                            preferred = rivals.Where(p => !p.IsVisionBlurred).ToList();
+                        }
+                        var pool = (preferred != null && preferred.Count > 0) ? preferred : rivals;
+                        targetId = pool[_rng.NextInt(pool.Count)].Id;
+                    }
                 }
             }
 
@@ -1531,6 +1550,9 @@ namespace TikTokBattleChaos.Core
 
                 actor.Hand.Remove(card);
                 DiscardPile.Add(card);
+                actor.CardsPlayed++;
+                if (RocketCardCatalog.Group(copiedType) == RocketCardGroup.Attack) actor.AttacksDealt++;
+                ResetTurnTimer();
                 RecordCopyablePlay(actorId, copiedType, copiedVariant);
 
                 RocketCard clonedCard = new RocketCard(card.Id, copiedType, copiedVariant);
@@ -1877,8 +1899,10 @@ namespace TikTokBattleChaos.Core
                 {
                     ShockTargetId = actor.Id;
                     ShockAttackerId = counterActor.Id;
+                    actor.TimesShocked++;
                     LastMessage = $"{counterActor.Name} tung [{RocketCardCatalog.DisplayName(counterCard)}] — dội ngược CHÍCH ĐIỆN sang {actor.Name}!";
-                    EmitEvent(RocketAnimEventKind.CounterSwapAttack, RocketCardType.ChichDien, counterCard.Variant, counterActor.Id, actor.Id, LastMessage);
+                    // CounterSwapAttack convention: ActorId = original attacker (NEW VICTIM hit by reflected attack!), TargetId = defender who played PhanDon!
+                    EmitEvent(RocketAnimEventKind.CounterSwapAttack, RocketCardType.ChichDien, counterCard.Variant, actor.Id, counterActor.Id, LastMessage);
                     SwitchTurnTo(actor, 1, fromNormalAttack: false, tickFuse: false);
                 }
                 return;
@@ -3351,6 +3375,7 @@ namespace TikTokBattleChaos.Core
             p.FuseTurns = 0;
             p.FuseStepsRemaining = 0;
             p.IsOiled = false;
+            p.IsVisionBlurred = false;
             p.TurnsRemaining = 0;
             p.InNormalAttackChain = false;
             if (ShockTargetId == p.Id) { ShockTargetId = -1; ShockAttackerId = -1; }

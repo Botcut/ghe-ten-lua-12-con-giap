@@ -1,4 +1,3 @@
-#if UNITY_ANDROID
 using System.IO;
 using System.Xml;
 using UnityEditor.Android;
@@ -7,9 +6,11 @@ using UnityEngine;
 namespace TikTokBattleChaos.Editor
 {
     /// <summary>
-    /// Injects REQUEST_INSTALL_PACKAGES and androidx.core.content.FileProvider into the
-    /// generated Gradle unityLibrary manifest (100% compatible with Unity 6 + AGP 9.x) so
+    /// Injects REQUEST_INSTALL_PACKAGES, VIBRATE, RECORD_AUDIO and androidx.core.content.FileProvider
+    /// into the generated Gradle unityLibrary manifest (100% compatible with Unity 6 + AGP 9.x) so
     /// RocketAutoUpdater can launch Android's native APK installer seamlessly on API 24+.
+    /// NOTE: Intentionally NOT wrapped in #if UNITY_ANDROID so running BuildAndroidApk immediately
+    /// after a Windows build NEVER silently skips this post-processor!
     /// </summary>
     public sealed class AndroidAutoUpdatePostProcessor : IPostGenerateGradleAndroidProject
     {
@@ -19,17 +20,17 @@ namespace TikTokBattleChaos.Editor
         {
             const string androidNs = "http://schemas.android.com/apk/res/android";
 
-            // 1. Write res/xml/gtl_file_paths.xml for FileProvider
+            // 1. Write res/xml/gtl_file_paths.xml with path="." across all app storage roots (Samsung/Xiaomi/Oppo/Vivo safe!)
             string xmlDir = Path.Combine(unityLibraryPath, "src", "main", "res", "xml");
             Directory.CreateDirectory(xmlDir);
             string pathsXml = Path.Combine(xmlDir, "gtl_file_paths.xml");
             File.WriteAllText(pathsXml,
                 "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +
                 "<paths>\n" +
-                "    <external-files-path name=\"gtl_updates\" path=\"Updates/\" />\n" +
-                "    <files-path name=\"gtl_internal_updates\" path=\"Updates/\" />\n" +
-                "    <cache-path name=\"gtl_cache_updates\" path=\"Updates/\" />\n" +
-                "    <external-cache-path name=\"gtl_ext_cache_updates\" path=\"Updates/\" />\n" +
+                "    <external-files-path name=\"gtl_ext_files\" path=\".\" />\n" +
+                "    <files-path name=\"gtl_internal_files\" path=\".\" />\n" +
+                "    <cache-path name=\"gtl_cache\" path=\".\" />\n" +
+                "    <external-cache-path name=\"gtl_ext_cache\" path=\".\" />\n" +
                 "</paths>\n");
 
             // 2. Patch unityLibrary/src/main/AndroidManifest.xml idempotently
@@ -126,4 +127,3 @@ namespace TikTokBattleChaos.Editor
         }
     }
 }
-#endif

@@ -2393,5 +2393,232 @@ namespace TikTokBattleChaos.Tests.EditMode
                 Object.DestroyImmediate(hostGo);
             }
         }
+
+        [Test]
+        public void CounterSwapAttack_AlwaysTargetsOriginalAttackerInAllAttackAndShockReflectPaths()
+        {
+            // Every CounterSwapAttack event MUST obey the RocketCardVfx3D contract:
+            //   ev.ActorId  == Original Attacker (the NEW VICTIM who eats the reflected attack!)
+            //   ev.TargetId == Defender who played PhanDon ("Hoán đổi thân phận")
+            // Verify ALL 5 counterable attacks + BOTH shock-reflect paths (immediate & reaction window)!
+            var attacks = new[]
+            {
+                RocketCardType.NiemVuiNhanDoi,
+                RocketCardType.PhatSungBatNgo,
+                RocketCardType.ChichDien,
+                RocketCardType.CuongPhong,
+                RocketCardType.Ngu8TiengTrong1Tieng
+            };
+
+            foreach (RocketCardType atkType in attacks)
+            {
+                var eng = new RocketChairGameEngine();
+                eng.StartNewOfflineMatch("Attacker", 0, botCount: 2, deterministicSeed: 515);
+                // Make P1 human so bot AI doesn't randomly react or interfere
+                eng.Players[1].IsBot = false;
+                eng.Players[2].IsBot = false;
+                eng.Players[0].Hand.Clear();
+                eng.Players[1].Hand.Clear();
+                eng.Players[2].Hand.Clear();
+
+                var atkCard = new RocketCard(5001, atkType, 0);
+                var counterCard = new RocketCard(5002, RocketCardType.PhanDon, 0);
+                eng.Players[0].Hand.Add(atkCard);
+                eng.Players[1].Hand.Add(counterCard);
+                eng.Players[1].Hand.Add(new RocketCard(5003, RocketCardType.AiBietGiDau, 0));
+
+                Assert.IsTrue(eng.PlayCard(0, atkCard.Id, 1, out string err), err);
+                Assert.AreEqual(RocketInteractionKind.ReactionWindow, eng.ActiveInteraction, $"Attack {atkType} must open ReactionWindow for P1!");
+                Assert.IsTrue(eng.PlayCard(1, counterCard.Id, -1, out err), err);
+                eng.ForceResolveReactionWindow();
+
+                var pub = eng.CreatePublicSnapshot("CS");
+                var swapEv = pub.RecentEvents.LastOrDefault(e => (RocketAnimEventKind)e.Kind == RocketAnimEventKind.CounterSwapAttack);
+                Assert.IsNotNull(swapEv, $"Counter-swapped {atkType} must emit CounterSwapAttack!");
+                Assert.AreEqual(0, swapEv.ActorId, $"{atkType}: CounterSwapAttack.ActorId MUST be Original Attacker (0 = new victim)!");
+                Assert.AreEqual(1, swapEv.TargetId, $"{atkType}: CounterSwapAttack.TargetId MUST be Counter Defender (1)!");
+            }
+
+            // Test BOTH Electric Shock Reflect paths (P1 already shocked by P0, then P1 plays PhanDon on their turn!):
+            // Path A: Immediate (P0 has no ChanDon)
+            {
+                var eng = new RocketChairGameEngine();
+                eng.StartNewOfflineMatch("Attacker", 0, botCount: 2, deterministicSeed: 516);
+                eng.Players[1].IsBot = false;
+                eng.Players[2].IsBot = false;
+                eng.Players[0].Hand.Clear();
+                eng.Players[1].Hand.Clear();
+                eng.Players[2].Hand.Clear();
+
+                var shockCard = new RocketCard(6001, RocketCardType.ChichDien, 0);
+                eng.Players[0].Hand.Add(shockCard);
+                Assert.IsTrue(eng.PlayCard(0, shockCard.Id, 1, out _, skipReactionWindow: true));
+                Assert.AreEqual(1, eng.ShockTargetId);
+                Assert.AreEqual(0, eng.ShockAttackerId);
+
+                var reflectCard = new RocketCard(6002, RocketCardType.PhanDon, 0);
+                eng.Players[1].Hand.Add(reflectCard);
+                Assert.IsTrue(eng.PlayCard(1, reflectCard.Id, -1, out string err), err);
+                Assert.AreEqual(0, eng.ShockTargetId, "P0 must now be the shocked victim!");
+
+                var pub = eng.CreatePublicSnapshot("SR1");
+                var swapEv = pub.RecentEvents.LastOrDefault(e => (RocketAnimEventKind)e.Kind == RocketAnimEventKind.CounterSwapAttack);
+                Assert.IsNotNull(swapEv, "Immediate shock reflect must emit CounterSwapAttack!");
+                Assert.AreEqual(0, swapEv.ActorId, "Immediate shock reflect: ActorId MUST be P0 (victim getting electrocuted)!");
+                Assert.AreEqual(1, swapEv.TargetId, "Immediate shock reflect: TargetId MUST be P1 (reflector)!");
+            }
+
+            // Path B: Reaction window (P0 holds ChanDon, chooses to pass -> shock reflect resolves!)
+            {
+                var eng = new RocketChairGameEngine();
+                eng.StartNewOfflineMatch("Attacker", 0, botCount: 2, deterministicSeed: 517);
+                eng.Players[1].IsBot = false;
+                eng.Players[2].IsBot = false;
+                eng.Players[0].Hand.Clear();
+                eng.Players[1].Hand.Clear();
+                eng.Players[2].Hand.Clear();
+
+                var shockCard = new RocketCard(7001, RocketCardType.ChichDien, 0);
+                eng.Players[0].Hand.Add(shockCard);
+                eng.Players[0].Hand.Add(new RocketCard(7002, RocketCardType.ChanDon, 0));
+                Assert.IsTrue(eng.PlayCard(0, shockCard.Id, 1, out _, skipReactionWindow: true));
+
+                var reflectCard = new RocketCard(7003, RocketCardType.PhanDon, 0);
+                eng.Players[1].Hand.Add(reflectCard);
+                Assert.IsTrue(eng.PlayCard(1, reflectCard.Id, -1, out string err), err);
+                Assert.AreEqual(RocketInteractionKind.ReactionWindow, eng.ActiveInteraction);
+                eng.ForceResolveReactionWindow();
+                Assert.AreEqual(0, eng.ShockTargetId);
+
+                var pub = eng.CreatePublicSnapshot("SR2");
+                var swapEv = pub.RecentEvents.LastOrDefault(e => (RocketAnimEventKind)e.Kind == RocketAnimEventKind.CounterSwapAttack);
+                Assert.IsNotNull(swapEv, "Reaction-resolved shock reflect must emit CounterSwapAttack!");
+                Assert.AreEqual(0, swapEv.ActorId, "Reaction shock reflect: ActorId MUST be P0 (victim getting electrocuted)!");
+                Assert.AreEqual(1, swapEv.TargetId, "Reaction shock reflect: TargetId MUST be P1 (reflector)!");
+            }
+        }
+
+        [Test]
+        public void Ngu8TiengTrong1Tieng_WastedEvent_SmartBlindTarget_NoCardLeaksInPopupsOrShock_AndNoDragSwallow()
+        {
+            // 1. Wasted blind card emits a clean CardEffect(Ngu8TiengTrong1Tieng, CountValue=2, RandomVariant=(int)wastedType)
+            //    for VFX/SFX/discard art without triggering rescue effects!
+            var eng = new RocketChairGameEngine();
+            eng.StartNewOfflineMatch("Minh", 0, botCount: 2, deterministicSeed: 905);
+            eng.Players[1].IsBot = false;
+            eng.Players[2].IsBot = false;
+            var p0 = eng.Players[0];
+            var p1 = eng.Players[1];
+            var p2 = eng.Players[2];
+            p0.Hand.Clear(); p1.Hand.Clear(); p2.Hand.Clear();
+
+            var dap = new RocketCard(19001, RocketCardType.DapLua);
+            p0.Hand.Add(dap);
+            p0.FuseTurns = 2;
+            p0.FuseStepsRemaining = 3;
+            p0.IsVisionBlurred = true;
+
+            Assert.IsTrue(eng.PlayCard(0, dap.Id, -1, out string err), err);
+            Assert.IsFalse(p0.IsVisionBlurred);
+            Assert.AreEqual(2, p0.FuseTurns, "Blind-played DapLua must NOT extinguish fire!");
+            var wasteEv = eng.EventLog.LastOrDefault(e =>
+                (RocketAnimEventKind)e.Kind == RocketAnimEventKind.CardEffect &&
+                (RocketCardType)e.CardType == RocketCardType.Ngu8TiengTrong1Tieng &&
+                e.CountValue == 2);
+            Assert.IsNotNull(wasteEv, "Wasted blind card MUST emit a dedicated CountValue=2 CardEffect event!");
+            Assert.AreEqual((int)RocketCardType.DapLua, wasteEv.RandomVariant, "Wasted blind event must record actual discarded card type!");
+
+            // 2. Blind-playing a steal card (NhamMatChonBua) prefers a rival WITH cards over an empty-handed rival!
+            p1.Hand.Clear();
+            p2.Hand.Add(new RocketCard(19010, RocketCardType.DaoChieu));
+            var steal = new RocketCard(19011, RocketCardType.NhamMatChonBua);
+            p0.Hand.Add(steal);
+            p0.IsVisionBlurred = true;
+            Assert.IsTrue(eng.PlayCard(0, steal.Id, -1, out err, skipReactionWindow: true), err);
+            Assert.IsFalse(p0.IsVisionBlurred);
+            Assert.AreEqual(RocketInteractionKind.BlindPickCard, eng.ActiveInteraction,
+                "Blind-played steal card must prefer rival with cards (P2) instead of empty-handed rival (P1)!");
+            Assert.IsTrue(eng.ResolveBlindPick(0, 0));
+
+            // 3. Live UI checks: blurred hand has NO CardDragReorderItem (no swallowed taps!),
+            //    AnMay (BegGivePopup) masks blurred cards, and blurred+shocked 1-tap escapes without leaking card names!
+            GameObject hostGo = new GameObject("TestSleepBlurEdgeCasesHost");
+            try
+            {
+                var view = hostGo.AddComponent<GheTenLuaGameView>();
+                view.InitializeAll();
+                view.StartOfflineMatch("Minh", 3, botCount: 2, seed: 912);
+
+                var session = hostGo.GetComponent<RocketOnlineSession>();
+                var e = session.HostEngine;
+                var vp0 = e.Players[0];
+                var vp1 = e.Players[1];
+                vp1.IsBot = false;
+                vp0.Hand.Clear();
+                var cancelCard = new RocketCard(19101, RocketCardType.ChanDon, 3); // STOP card
+                var extraCard = new RocketCard(19102, RocketCardType.DuCuuSinh, 0);
+                vp0.Hand.Add(cancelCard);
+                vp0.Hand.Add(extraCard);
+                vp0.IsVisionBlurred = true;
+                session.BroadcastAll();
+
+                // 3a. Blurred hand cards must NOT attach CardDragReorderItem (prevents drag-swallowing blind taps)
+                var handContent = hostGo.GetComponentsInChildren<RectTransform>(true)
+                    .First(rt => rt.name == "Content" && rt.parent != null && rt.parent.parent != null && rt.parent.parent.name == "HandScroll");
+                var dragItems = handContent.GetComponentsInChildren<CardDragReorderItem>(true);
+                Assert.AreEqual(0, dragItems.Length, "Blurred hand cards must NOT attach CardDragReorderItem so 1-tap blind play never drops clicks!");
+
+                // 3b. Blurred + Shocked: have P2 shock P0 cleanly via ChichDien, then tapping playable ChanDon escapes shock on 1-tap without leaking card name!
+                vp0.IsVisionBlurred = false;
+                e.DrawPile.Insert(0, new RocketCard(19150, RocketCardType.AiBietGiDau));
+                e.DrawPile.Insert(0, new RocketCard(19151, RocketCardType.AiBietGiDau));
+                Assert.IsTrue(e.DrawCard(0, out _)); // -> P1
+                Assert.IsTrue(e.DrawCard(1, out _)); // -> P2
+                Assert.AreEqual(2, e.CurrentPlayerId);
+                var vp2 = e.Players[2];
+                vp2.IsBot = false;
+                vp2.Hand.Clear();
+                var shockCard = new RocketCard(19152, RocketCardType.ChichDien);
+                vp2.Hand.Add(shockCard);
+                Assert.IsTrue(e.PlayCard(2, shockCard.Id, 0, out err, skipReactionWindow: true), err);
+                Assert.AreEqual(0, e.ShockTargetId);
+                vp0.IsVisionBlurred = true;
+                session.BroadcastAll();
+                var handBtns = handContent.GetComponentsInChildren<UnityEngine.UI.Button>(false);
+                var playableShockBtn = handBtns.FirstOrDefault(b => b.interactable);
+                Assert.IsNotNull(playableShockBtn, "ChanDon must still be interactable while blurred + shocked!");
+                playableShockBtn.onClick.Invoke();
+                Assert.AreEqual(-1, e.ShockTargetId, "1-tap on blurred+shocked ChanDon must immediately escape Electric Shock!");
+
+                // 3c. AnMay (BegGive) targeting a blurred player must mask cards as "░░░ ??? ░░░" (zero card identity leak!)
+                // Note: escaping shock via ChanDon already advanced turn to P1!
+                Assert.AreEqual(1, e.CurrentPlayerId);
+                vp0.Hand.Clear();
+                vp0.Hand.Add(new RocketCard(19201, RocketCardType.DuCuuSinh));
+                vp0.Hand.Add(new RocketCard(19202, RocketCardType.DaoChieu));
+                vp0.IsVisionBlurred = true;
+                vp1.Hand.Clear();
+                var begCard = new RocketCard(19203, RocketCardType.AnMay);
+                vp1.Hand.Add(begCard);
+                Assert.IsTrue(e.PlayCard(1, begCard.Id, 0, out err, skipReactionWindow: true), err);
+                Assert.AreEqual(RocketInteractionKind.BegGiveCard, e.ActiveInteraction);
+                session.BroadcastAll();
+
+                var choiceGrid = hostGo.GetComponentsInChildren<RectTransform>(true)
+                    .First(rt => rt.name == "Content" && rt.parent != null && rt.parent.parent != null && rt.parent.parent.name == "ChoiceScroll");
+                var choiceTexts = choiceGrid.GetComponentsInChildren<UnityEngine.UI.Text>(true).Select(t => t.text).ToArray();
+                Assert.IsTrue(choiceTexts.Any(t => t.Contains("░░░ ??? ░░░")), "BegGive popup MUST mask blurred victim's cards!");
+                Assert.IsFalse(choiceTexts.Any(t => t.Contains("Dù cứu sinh") || t.Contains("Đảo Chiều")),
+                    "BegGive popup MUST NOT leak real card names while victim is vision-blurred!");
+
+                var sleepBannerTr = hostGo.transform.Find("GheTenLuaCanvas/SleepBlurVisionOverlay/SleepBlurBanner");
+                Assert.IsNotNull(sleepBannerTr);
+                Assert.IsFalse(sleepBannerTr.gameObject.activeSelf, "SleepBlurBanner must auto-hide while center BegGive popup is open!");
+            }
+            finally
+            {
+                Object.DestroyImmediate(hostGo);
+            }
+        }
     }
 }

@@ -506,11 +506,13 @@ if (Test-Path $exePath) {{
                     _pendingAndroidInstallApkPath = string.Empty;
                     _pendingAndroidInstallInfo = null;
 
+                    using (AndroidJavaObject appContext = activity.Call<AndroidJavaObject>("getApplicationContext"))
                     using (AndroidJavaObject fileObj = new AndroidJavaObject("java.io.File", apkPath))
                     using (AndroidJavaClass fileProvider = new AndroidJavaClass("androidx.core.content.FileProvider"))
                     {
-                        string authority = UnityEngine.Application.identifier + ".gtlfileprovider";
-                        AndroidJavaObject contentUri = fileProvider.CallStatic<AndroidJavaObject>("getUriForFile", activity, authority, fileObj);
+                        string pkgName = appContext != null ? appContext.Call<string>("getPackageName") : UnityEngine.Application.identifier;
+                        string authority = pkgName + ".gtlfileprovider";
+                        AndroidJavaObject contentUri = fileProvider.CallStatic<AndroidJavaObject>("getUriForFile", appContext ?? activity, authority, fileObj);
 
                         using (AndroidJavaClass intentClass = new AndroidJavaClass("android.content.Intent"))
                         using (AndroidJavaObject intent = new AndroidJavaObject("android.content.Intent", intentClass.GetStatic<string>("ACTION_VIEW")))
