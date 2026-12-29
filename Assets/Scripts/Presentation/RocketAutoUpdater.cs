@@ -32,6 +32,8 @@ namespace TikTokBattleChaos.Presentation
 
         private UnityWebRequest _activeDownloadReq;
         private Coroutine _downloadCoroutine;
+        private string _pendingAndroidInstallApkPath = string.Empty;
+        private RocketReleaseInfo _pendingAndroidInstallInfo;
 
         public string CurrentVersion => RocketUpdateLogic.CurrentAppVersion;
 
@@ -412,10 +414,25 @@ if (Test-Path $delList) {{
     }}
 }}
 
-Get-ChildItem -Path $srcRoot -Force | Where-Object {{ $_.Name -ne '_patch_delete.txt' }} | ForEach-Object {{
-    $dest = Join-Path $gameDir $_.Name
-    Copy-Item -Path $_.FullName -Destination $dest -Recurse -Force
+# Copy EVERY file cleanly into its exact relative path (fixes PowerShell 5.1 Copy-Item nested-folder bug!)
+Get-ChildItem -Path $srcRoot -File -Recurse -Force | Where-Object {{ $_.Name -ne '_patch_delete.txt' }} | ForEach-Object {{
+    $relPath = $_.FullName.Substring($srcRoot.Length).TrimStart('\','/')
+    $destFile = Join-Path $gameDir $relPath
+    $destDir = Split-Path -Parent $destFile
+    if (-not (Test-Path $destDir)) {{ New-Item -ItemType Directory -Path $destDir -Force | Out-Null }}
+    for ($retry = 0; $retry -lt 8; $retry++) {{
+        try {{
+            Copy-Item -LiteralPath $_.FullName -Destination $destFile -Force
+            break
+        }} catch {{
+            Start-Sleep -Milliseconds 350
+        }}
+    }}
 }}
+
+# Clean up any leftover nested GheTenLua_Data\GheTenLua_Data from earlier builds
+$nestedLegacy = Join-Path $gameDir 'GheTenLua_Data\GheTenLua_Data'
+if (Test-Path $nestedLegacy) {{ Remove-Item -LiteralPath $nestedLegacy -Recurse -Force -ErrorAction SilentlyContinue }}
 
 Remove-Item $stageDir -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item $zipPath -Force -ErrorAction SilentlyContinue
@@ -453,32 +470,98 @@ if (Test-Path $exePath) {{
             {
                 using (AndroidJavaClass unityPlayer = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
                 using (AndroidJavaObject activity = unityPlayer.GetStatic<AndroidJavaObject>("currentActivity"))
-                using (AndroidJavaObject fileObj = new AndroidJavaObject("java.io.File", apkPath))
-                using (AndroidJavaClass fileProvider = new AndroidJavaClass("androidx.core.content.FileProvider"))
                 {
-                    string authority = UnityEngine.Application.identifier + ".gtlfileprovider";
-                    AndroidJavaObject contentUri = fileProvider.CallStatic<AndroidJavaObject>("getUriForFile", activity, authority, fileObj);
-
-                    using (AndroidJavaClass intentClass = new AndroidJavaClass("android.content.Intent"))
-                    using (AndroidJavaObject intent = new AndroidJavaObject("android.content.Intent", intentClass.GetStatic<string>("ACTION_VIEW")))
+                    // Android 8.0+ (API 26+): check "Install unknown apps" permission BEFORE launching installer!
+                    // Without this, Android silently blocks in-app APK installation!
+                    int sdkInt = 0;
+                    try
                     {
-                        const int flagGrantRead = 1; // Intent.FLAG_GRANT_READ_URI_PERMISSION
-                        const int flagNewTask = 0x10000000; // Intent.FLAG_ACTIVITY_NEW_TASK
-                        intent.Call<AndroidJavaObject>("setDataAndType", contentUri, "application/vnd.android.package-archive");
-                        intent.Call<AndroidJavaObject>("addFlags", flagGrantRead | flagNewTask);
-                        activity.Call("startActivity", intent);
-                        StatusMessage?.Invoke($"Đã mở trình cài đặt bản v{info.NormalizedVersion} — bấm Cài đặt / Cập nhật để hoàn tất!");
+                        using (var ver = new AndroidJavaClass("android.os.Build$VERSION"))
+                            sdkInt = ver.GetStatic<int>("SDK_INT");
+                    }
+                    catch { }
+
+                    if (sdkInt >= 26)
+                    {
+                        using (AndroidJavaObject pm = activity.Call<AndroidJavaObject>("getPackageManager"))
+                        {
+                            bool canInstall = pm != null && pm.Call<bool>("canRequestPackageInstalls");
+                            if (!canInstall)
+                            {
+                                _pendingAndroidInstallApkPath = apkPath;
+                                _pendingAndroidInstallInfo = info;
+                                using (var uriClass = new AndroidJavaClass("android.net.Uri"))
+                                using (var uri = uriClass.CallStatic<AndroidJavaObject>("parse", "package:" + UnityEngine.Application.identifier))
+                                using (var permIntent = new AndroidJavaObject("android.content.Intent", "android.settings.MANAGE_UNKNOWN_APP_SOURCES", uri))
+                                {
+                                    permIntent.Call<AndroidJavaObject>("addFlags", 0x10000000); // FLAG_ACTIVITY_NEW_TASK
+                                    activity.Call("startActivity", permIntent);
+                                }
+                                StatusMessage?.Invoke("Hãy bật [Cho phép cài ứng dụng từ nguồn này] rồi bấm Quay lại — game sẽ tự mở trình cài ngay!");
+                                return;
+                            }
+                        }
+                    }
+
+                    _pendingAndroidInstallApkPath = string.Empty;
+                    _pendingAndroidInstallInfo = null;
+
+                    using (AndroidJavaObject fileObj = new AndroidJavaObject("java.io.File", apkPath))
+                    using (AndroidJavaClass fileProvider = new AndroidJavaClass("androidx.core.content.FileProvider"))
+                    {
+                        string authority = UnityEngine.Application.identifier + ".gtlfileprovider";
+                        AndroidJavaObject contentUri = fileProvider.CallStatic<AndroidJavaObject>("getUriForFile", activity, authority, fileObj);
+
+                        using (AndroidJavaClass intentClass = new AndroidJavaClass("android.content.Intent"))
+                        using (AndroidJavaObject intent = new AndroidJavaObject("android.content.Intent", intentClass.GetStatic<string>("ACTION_VIEW")))
+                        {
+                            const int flagGrantRead = 1; // Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            const int flagNewTask = 0x10000000; // Intent.FLAG_ACTIVITY_NEW_TASK
+                            intent.Call<AndroidJavaObject>("setDataAndType", contentUri, "application/vnd.android.package-archive");
+                            intent.Call<AndroidJavaObject>("addFlags", flagGrantRead | flagNewTask);
+                            activity.Call("startActivity", intent);
+                            StatusMessage?.Invoke($"Đã mở trình cài đặt bản v{info.NormalizedVersion} — bấm Cài đặt / Cập nhật để hoàn tất!");
+                        }
                     }
                 }
             }
             catch (Exception ex)
             {
                 UnityEngine.Debug.LogError("[GheTenLua AutoUpdater] Android FileProvider install failed: " + ex);
-                StatusMessage?.Invoke("Đang mở link tải APK trực tiếp trong trình duyệt...");
+                StatusMessage?.Invoke("Không mở được trình cài APK (" + ex.Message + "). Đang mở link tải trực tiếp...");
                 UnityEngine.Application.OpenURL(info.DownloadUrl);
             }
 #else
             StatusMessage?.Invoke("Đã tải APK xong: " + apkPath);
+#endif
+        }
+
+        private void OnApplicationFocus(bool hasFocus)
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (!hasFocus || string.IsNullOrEmpty(_pendingAndroidInstallApkPath)) return;
+            if (!File.Exists(_pendingAndroidInstallApkPath))
+            {
+                _pendingAndroidInstallApkPath = string.Empty;
+                return;
+            }
+            try
+            {
+                using (var unityPlayer = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
+                using (var activity = unityPlayer.GetStatic<AndroidJavaObject>("currentActivity"))
+                using (var pm = activity?.Call<AndroidJavaObject>("getPackageManager"))
+                {
+                    if (pm != null && pm.Call<bool>("canRequestPackageInstalls"))
+                    {
+                        string apk = _pendingAndroidInstallApkPath;
+                        RocketReleaseInfo inf = _pendingAndroidInstallInfo;
+                        _pendingAndroidInstallApkPath = string.Empty;
+                        _pendingAndroidInstallInfo = null;
+                        InstallAndroidApk(apk, inf);
+                    }
+                }
+            }
+            catch { }
 #endif
         }
 

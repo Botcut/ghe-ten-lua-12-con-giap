@@ -27,7 +27,9 @@ namespace TikTokBattleChaos.Editor
                 "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +
                 "<paths>\n" +
                 "    <external-files-path name=\"gtl_updates\" path=\"Updates/\" />\n" +
+                "    <files-path name=\"gtl_internal_updates\" path=\"Updates/\" />\n" +
                 "    <cache-path name=\"gtl_cache_updates\" path=\"Updates/\" />\n" +
+                "    <external-cache-path name=\"gtl_ext_cache_updates\" path=\"Updates/\" />\n" +
                 "</paths>\n");
 
             // 2. Patch unityLibrary/src/main/AndroidManifest.xml idempotently
